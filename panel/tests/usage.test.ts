@@ -116,7 +116,7 @@ test("highCrossings announces again after the window resets and climbs back", ()
   assert.equal(again.crossings.length, 1);
 });
 
-// Regression: tailwind.config.js defines `amber` as one value, so `bg-amber-400` emitted no CSS and the 50-85 % bar stayed empty.
+// Regression: tailwind.config.js once defined `amber` as one value, so `bg-amber-400` emitted no CSS and the 50-85 % bar stayed empty.
 test("every tone's fill and text class resolves to a colour in the tailwind theme", async () => {
   const { default: resolveConfig } = await import("tailwindcss/resolveConfig.js");
   const { default: config } = await import("../tailwind.config.js");
@@ -132,5 +132,21 @@ test("every tone's fill and text class resolves to a colour in the tailwind them
     assert.ok(resolves(TONE_FILL[tone]), `${tone} fill ${TONE_FILL[tone]} has no colour`);
     assert.ok(resolves(TONE_TEXT[tone]), `${tone} text ${TONE_TEXT[tone]} has no colour`);
   }
-  assert.equal(resolves("bg-amber-400"), false); // the old class: proves the check can fail
+  assert.equal(resolves("bg-amber-975"), false); // a shade nobody defines: proves the check can fail
+});
+
+// The theme keeps the brand amber as the bare colour and the stock shades next to it: a class with a
+// shade the theme lacks compiles to nothing and the warning it styles loses its colour without any error.
+test("every amber class the components use has a colour in the tailwind theme", async () => {
+  const { readdirSync, readFileSync } = await import("node:fs");
+  const { default: resolveConfig } = await import("tailwindcss/resolveConfig.js");
+  const { default: config } = await import("../tailwind.config.js");
+  const amber = (resolveConfig(config).theme.colors as Record<string, Record<string, string>>).amber;
+  assert.equal(amber.DEFAULT, "oklch(80% 0.15 75 / <alpha-value>)"); // the placeholder is what lets `text-amber/80` compile
+  const src = new URL("../src/", import.meta.url);
+  const files = (readdirSync(src, { recursive: true }) as string[]).filter((f) => /\.tsx?$/.test(f));
+  const used = new Set<string>();
+  for (const f of files) for (const m of readFileSync(new URL(f, src), "utf8").matchAll(/[a-z]+-amber(?:-(\d{2,3}))?(?![\w-])/g)) used.add(m[1] ?? "DEFAULT");
+  assert.ok(used.size >= 3, "the scan found too few amber classes to be reading the sources");
+  for (const shade of used) assert.ok(amber[shade] !== undefined, `amber-${shade} is used but the theme has no such shade`);
 });

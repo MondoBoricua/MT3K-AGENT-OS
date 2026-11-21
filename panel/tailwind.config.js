@@ -1,3 +1,5 @@
+import colors from "tailwindcss/colors.js";
+
 /** @type {import('tailwindcss').Config} */
 export default {
   content: ["./index.html", "./src/**/*.{ts,tsx}"],
@@ -15,7 +17,8 @@ export default {
         },
         accent: "oklch(62% 0.23 25)",       // MT3K brand red (#d4202b family)
         "accent-bright": "oklch(68% 0.25 25)",
-        amber: "oklch(80% 0.15 75)",
+        // brand amber as the bare `amber`, plus the stock shades (amber-200, amber-400/40…) the components use
+        amber: { ...colors.amber, DEFAULT: "oklch(80% 0.15 75 / <alpha-value>)" },
       },
       fontFamily: {
         mono: ["ui-monospace", "SF Mono", "JetBrains Mono", "Symbols Nerd Font Mono", "monospace"],
