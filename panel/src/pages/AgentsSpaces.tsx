@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import type { AgentRow } from "../lib/api";
 import { agentKey, sendToPane } from "../lib/api";
 import {
@@ -201,27 +201,15 @@ export default function AgentsSpaces({ agents, onOpen, onOpenPane, onToast, onOp
   const hostGroups = useMemo(() => buildHostGroups(agents), [agents]);
   const statusGroups = useMemo(() => buildStatusGroups(sessions), [sessions]);
 
-  const [selected, setSelected] = useState<SpaceSession | null>(() =>
-    resolveSelectedSession(readStoredSelection(), sessions),
-  );
+  // Solo se guarda el token; la sesión se deriva de la lista viva (sin copia obsoleta entre renders)
+  const [selToken, setSelToken] = useState<string | null>(() => readStoredSelection());
+  const selected = useMemo(() => resolveSelectedSession(selToken, sessions), [selToken, sessions]);
+  const selectedKey = selected ? selectionToken(selected.agent, selected.pane.paneId) : "";
 
-  useEffect(() => {
-    setSelected((prev) => {
-      const stored = readStoredSelection();
-      const resolved = resolveSelectedSession(stored, sessions);
-      if (!resolved) return null;
-      if (prev && sessions.some((s) => selectionToken(s.agent, s.pane.paneId) === selectionToken(prev.agent, prev.pane.paneId))) {
-        const still = sessions.find((s) => selectionToken(s.agent, s.pane.paneId) === selectionToken(prev.agent, prev.pane.paneId));
-        return still ?? resolved;
-      }
-      return resolved;
-    });
-  }, [sessions]);
-
-  // Guardamos en localStorage cuál terminal está al centro (sobrevive recargas)
   const pickSession = (s: SpaceSession) => {
-    setSelected(s);
-    writeStoredSelection(selectionToken(s.agent, s.pane.paneId));
+    const token = selectionToken(s.agent, s.pane.paneId);
+    setSelToken(token);
+    writeStoredSelection(token);
     if (!isDesktop) setDrawerOpen(false);
   };
 
@@ -232,17 +220,36 @@ export default function AgentsSpaces({ agents, onOpen, onOpenPane, onToast, onOp
 
   const [lineText, setLineText] = useState("");
   const [sending, setSending] = useState(false);
+  const sendingRef = useRef(false);
+  const lineRef = useRef("");
+  lineRef.current = lineText;
+  const keyRef = useRef(selectedKey);
+  keyRef.current = selectedKey;
+
+  // El borrador pertenece a la sesión que se ve: si cambia (a mano o porque desapareció), se descarta
+  useEffect(() => { setLineText(""); }, [selectedKey]);
+
+  useEffect(() => {
+    if (!drawerOpen) return;
+    const onKey = (e: KeyboardEvent) => { if (e.key === "Escape") setDrawerOpen(false); };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [drawerOpen]);
 
   const sendLine = async () => {
-    if (!selected || sending) return;
+    if (!selected || sendingRef.current) return;
     const text = lineText.trim();
     if (!text) return;
+    const sentKey = selectedKey;
+    const sentDraft = lineText;
+    sendingRef.current = true;
     setSending(true);
     const r = await sendToPane(selected.pane.paneId, text, true, selected.agent.host);
+    sendingRef.current = false;
     setSending(false);
     if (r?.ok) {
-      setLineText("");
-      onToast?.("enviado", true);
+      if (keyRef.current === sentKey && lineRef.current === sentDraft) setLineText("");
+      onToast?.(`enviado a ${sessionDisplayName(selected)}`, true);
     } else {
       onToast?.(r?.err ? `error: ${r.err}` : "no se pudo enviar", false);
     }
@@ -295,10 +302,10 @@ export default function AgentsSpaces({ agents, onOpen, onOpenPane, onToast, onOp
         {!isDesktop && drawerOpen && (
           <>
             <div className="fixed inset-0 z-30 bg-black/55 lg:hidden" onClick={() => setDrawerOpen(false)} aria-hidden />
-            <aside className="fixed inset-y-0 left-0 z-40 flex w-[min(280px,88vw)] flex-col border-r border-ink-line bg-ink-850/98 backdrop-blur lg:hidden">
+            <aside className="fixed inset-y-0 left-0 z-40 flex w-[min(280px,88vw)] flex-col border-r border-ink-line bg-ink-850/98 pb-[env(safe-area-inset-bottom)] pl-[env(safe-area-inset-left)] pt-[env(safe-area-inset-top)] backdrop-blur lg:hidden">
               <div className="flex shrink-0 items-center justify-between border-b border-ink-line px-3 py-2">
                 <span className="font-mono text-[10px] uppercase tracking-wider text-white/40">Sesiones</span>
-                <button type="button" onClick={() => setDrawerOpen(false)} className="text-white/45 hover:text-white">
+                <button type="button" aria-label="cerrar lista de espacios" onClick={() => setDrawerOpen(false)} className="text-white/45 hover:text-white">
                   <CloseIcon className="h-5 w-5" />
                 </button>
               </div>
@@ -312,6 +319,7 @@ export default function AgentsSpaces({ agents, onOpen, onOpenPane, onToast, onOp
             <>
               <div className="flex min-h-0 flex-1 flex-col px-3 py-3 sm:px-4">
                 <PaneTile
+                  key={selectedKey}
                   session={sessionForTile}
                   focused
                   tickMs={1000}
@@ -324,16 +332,18 @@ export default function AgentsSpaces({ agents, onOpen, onOpenPane, onToast, onOp
                   onOpenPath={onOpenPath}
                 />
               </div>
-              <div className="shrink-0 border-t border-ink-line px-3 py-2 sm:px-4">
+              <div className="shrink-0 border-t border-ink-line px-3 py-2 pb-[max(0.5rem,env(safe-area-inset-bottom))] sm:px-4">
                 <div className="flex gap-2">
                   <input
                     value={lineText}
                     onChange={(e) => setLineText(e.target.value)}
                     spellCheck={false}
-                    placeholder="Escribe y Enter para enviar a la sesión…"
+                    placeholder={`Escribe y Enter para enviar a ${sessionDisplayName(sessionForTile)}…`}
+                    disabled={sending}
                     onKeyDown={(e) => {
                       if (e.key === "Enter") {
                         e.preventDefault();
+                        if (e.repeat || e.nativeEvent.isComposing) return;
                         void sendLine();
                       }
                     }}
