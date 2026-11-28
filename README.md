@@ -135,6 +135,16 @@ Set up MT3K Agent OS on this machine. Steps:
      Windows:      powershell -c "irm https://releases.herdr.dev/core/install.ps1 | iex"
    Then check that `hc ls` answers. The panel never starts Herdr itself: without `hc`, or with
    its core not running, new sessions open in tmux instead, so tmux stays required.
+   Make the core come back after a reboot (nothing starts it until an `hc` command runs):
+     Linux:   a systemd USER unit, enabled, with lingering on for that user
+              (loginctl enable-linger <user>): Type=oneshot, RemainAfterExit=yes,
+              ExecStart=%h/.local/bin/hc server start, WantedBy=default.target
+     Windows: a scheduled task "at log on" for the desktop user, not elevated, running
+              conhost.exe --headless "<path to hc.exe>" server start
+              Start it with that task (schtasks /run), never from an SSH login: a core started
+              over SSH lives in session 0 and the panel on the desktop cannot reach it.
+     macOS:   run `hc server start` after login, or open the Herdr app.
+   Confirm with GET /api/launch-backend: herdr.installed and herdr.running must both be true.
 2. Clone the repo and cd into it:
    git clone <REPO_URL> MT3K-AGENT-OS && cd MT3K-AGENT-OS
    (a fresh clone is clean by design: private data is gitignored and ships as
@@ -222,7 +232,8 @@ the panel treats Herdr terminals as panes:
 - **Close** — terminals the panel opened close with the normal confirmation. A terminal you opened
   yourself in Herdr asks a second, explicit confirmation first, and the server refuses to close it
   without it (`POST /api/kill` with `force: true`).
-- **Never starts Herdr** — the panel only talks to a core that is already running. If Herdr is
+- **Never starts Herdr** — the panel only talks to a core that is already running; to have one
+  after every reboot, see the autostart lines in [Install with an agent](#install-with-an-agent). If Herdr is
   selected but not running, the session opens in tmux and the panel says so (silently when Herdr is
   only the default and nobody picked it); if `hc` is not
   installed the option is disabled.
