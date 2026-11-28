@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { lazy, Suspense, useEffect, useMemo, useRef, useState } from "react";
 import type { AgentRow, PaneRef, PaneEvent } from "../lib/api";
 import { sendToPane, sendKey, launchAgent, resumableFor, killPane, getToken, getMacros, getHosts, uploadFile, UPLOAD_MAX_MB, paneResize, setPaneLabel, webStart, webRestart, webStop, agentKey, type FedHost } from "../lib/api";
 import { applyPaneEvent } from "../lib/pane-stream";
@@ -20,6 +20,10 @@ import { TerminalLine } from "./TerminalLines";
 import { useTerminalLinks } from "../lib/use-terminal-links";
 import { usePathPreview } from "../lib/use-path-preview";
 import { PathPreviewCard } from "./PathPreviewCard";
+
+import type { XtermViewHandle } from "./XtermView";
+
+const XtermView = lazy(() => import("./XtermView"));
 
 type Props = {
   agent: AgentRow | null; // the agent whose terminal/compose sheet is open (null = closed)
@@ -74,7 +78,12 @@ export default function AgentTerminalSheet({ agent, initialPaneId, projects = []
   const [webStarting, setWebStarting] = useState(false); // "prender UI web" in flight
   const [uploading, setUploading] = useState(false); // screenshot upload in flight
   const fileRef = useRef<HTMLInputElement>(null); // hidden file input behind the 📎 button
+  const [renderer, setRenderer] = useState<"html" | "xterm">(() => {
+    try { return localStorage.getItem("mt3k.termRenderer") === "xterm" ? "xterm" : "html"; }
+    catch { return "html"; }
+  });
   const termRef = useRef<HTMLPreElement>(null);
+  const xtermCopyRef = useRef<XtermViewHandle>(null);
   const stickToBottom = useRef(true); // auto-scroll only while the user is at the bottom — scrolling up must not fight the live feed
   const [scrolledUp, setScrolledUp] = useState(false); // mirrors stickToBottom for the "↓ al final" pill
   const host = agent?.host; // set → this agent lives on a federated host; every tmux call is proxied there
@@ -239,7 +248,7 @@ export default function AgentTerminalSheet({ agent, initialPaneId, projects = []
   useEffect(() => {
     const el = termRef.current;
     if (el && stickToBottom.current && !selectionInTerm() && !touchDown.current) el.scrollTop = el.scrollHeight;
-  }, [term]);
+  }, [term, renderer]);
 
   // Escritorio (pre ≥900 px): fuente fija 11–18 px (A−/A+, localStorage). Móvil: escala como antes hasta 20 px.
   const [userTermFont, setUserTermFont] = useState(() => {
@@ -254,7 +263,7 @@ export default function AgentTerminalSheet({ agent, initialPaneId, projects = []
   const [fittedMobileFont, setFittedMobileFont] = useState(11);
   const [termWide, setTermWide] = useState(false);
   const termFont = termWide ? userTermFont : fittedMobileFont;
-  const pathPreview = usePathPreview(termRef, host, `${paneToWatch}|${fullscreen}`);
+  const pathPreview = usePathPreview(termRef, host, `${paneToWatch}|${fullscreen}|${renderer}`);
   // Refs para que el debounce del RO no use fuente/host viejos si el efecto no se re-montó.
   const termFontLive = useRef(termFont);
   const hostLive = useRef(host);
@@ -318,10 +327,10 @@ export default function AgentTerminalSheet({ agent, initialPaneId, projects = []
     const ro = new ResizeObserver(fit);
     ro.observe(el);
     return () => ro.disconnect();
-  }, [termCols, fullscreen, paneToWatch]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [termCols, fullscreen, paneToWatch, renderer]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // re-stick whenever a different pane opens in fullscreen
-  useEffect(() => { stickToBottom.current = true; setScrolledUp(false); }, [paneToWatch, fullscreen]);
+  useEffect(() => { stickToBottom.current = true; setScrolledUp(false); }, [paneToWatch, fullscreen, renderer]);
 
   const onTermScroll = () => {
     const el = termRef.current;
@@ -471,7 +480,9 @@ export default function AgentTerminalSheet({ agent, initialPaneId, projects = []
   // gesture while the tap is still running: pick the path BEFORE any await, and after a
   // rejected clipboard.writeText just report (execCommand there would run outside the gesture).
   const copyScreen = () => {
-    const txt = termRef.current?.innerText ?? "";
+    const txt = renderer === "xterm"
+      ? (xtermCopyRef.current?.getCopyText() ?? "")
+      : (termRef.current?.innerText ?? "");
     if (!txt.trim()) { onToast?.("no hay nada que copiar", false); return; }
     if (!window.isSecureContext || !navigator.clipboard?.writeText) {
       // plain http on the LAN: synchronous textarea + execCommand fallback, still inside the tap
@@ -647,6 +658,16 @@ export default function AgentTerminalSheet({ agent, initialPaneId, projects = []
                   className="px-1.5 transition hover:text-accent disabled:opacity-30">A+</button>
               </div>
             )}
+            <button type="button" onClick={() => {
+              const next = renderer === "html" ? "xterm" : "html";
+              stickToBottom.current = true;
+              setScrolledUp(false);
+              setRenderer(next);
+              try { localStorage.setItem("mt3k.termRenderer", next); } catch { /* private mode */ }
+            }} title="cambiar renderer de terminal"
+              className="rounded-lg border border-ink-line px-2 py-1 font-mono text-[10px] text-white/55 transition hover:border-accent/50 hover:text-accent">
+              {renderer === "html" ? "xterm" : "html"}
+            </button>
             {agent.launchable && (
               <button onClick={() => { setFullscreen(false); setPaneId(null); setShowLaunch(true); }} title="abrir otra sesión"
                 className="rounded-lg border border-ink-line px-2.5 py-1 font-mono text-[10px] text-white/55 transition hover:border-accent/50 hover:text-accent">
@@ -666,6 +687,14 @@ export default function AgentTerminalSheet({ agent, initialPaneId, projects = []
 
         {/* sanitized HTML: ansiToHtml escapes all text; spans carry only numeric-derived colors */}
         <div className="relative flex min-h-0 flex-1 flex-col">
+          {renderer === "xterm" ? (
+            <Suspense fallback={<div className="flex-1 bg-black" />}>
+              <XtermView ref={xtermCopyRef} key={`${host}|${paneToWatch}`} lines={term} fontSize={termFont} onWidth={(width, cols) => {
+                setTermWide(width >= 900);
+                if (width < 900) setFittedMobileFont(Math.max(11, Math.min(20, Math.floor((width - 24) / (cols * 0.62)))));
+              }} />
+            </Suspense>
+          ) : <>
           <pre ref={termRef} onScroll={onTermScroll} onWheel={onTermWheel} onClick={links.onClick}
             onTouchStart={onTermTouchStart} onTouchEnd={onTermTouchEnd} onTouchCancel={onTermTouchEnd}
             style={{ fontSize: termFont }}
@@ -675,11 +704,12 @@ export default function AgentTerminalSheet({ agent, initialPaneId, projects = []
               : <span style={{ opacity: .4 }}>cargando terminal…</span>}
           </pre>
           <PathPreviewCard {...pathPreview} />
+          </>}
           {/* alt-screen TUI: no scrollback exists — say so, and (where it works) page the TUI itself */}
           {altPane && (
             <div className="pointer-events-none absolute right-2 top-2 flex flex-col items-end gap-1">
               <div className="rounded-full border border-ink-line bg-ink-900/85 px-2 py-0.5 font-mono text-[9px] text-white/50 backdrop-blur">
-                {altTui
+                {altTui && renderer === "html"
                   ? (useSgrWheel ? "⇅ rueda = líneas · ⇧ = página" : "⇅ scroll = páginas (TUI sin ratón)")
                   : "TUI sin scrollback"}
               </div>
@@ -699,7 +729,7 @@ export default function AgentTerminalSheet({ agent, initialPaneId, projects = []
             </div>
           )}
           {/* the live feed keeps growing while you read scrollback — one tap re-engages auto-scroll */}
-          {scrolledUp && (
+          {renderer === "html" && scrolledUp && (
             <button onClick={jumpToBottom}
               className="absolute bottom-2 left-1/2 -translate-x-1/2 rounded-full border border-ink-line bg-ink-900/90 px-3 py-1.5 font-mono text-[11px] text-white/70 shadow-lg backdrop-blur transition hover:border-accent/50 hover:text-accent">
               ↓ al final
