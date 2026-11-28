@@ -180,6 +180,9 @@ function SpacesSidebar({ hostGroups, statusGroups, selected, nowMs, onPickFolder
                   const tone = statusTone(st);
                   const active = key === selKey;
                   const ago = formatAgo(s.pane.activeMs, nowMs);
+                  const name = sessionDisplayName(s);
+                  // un shell suele titularse con su carpeta: no se repite
+                  const summary = s.pane.title && s.pane.title.toLowerCase() !== name.toLowerCase() ? s.pane.title : "";
                   return (
                     <li key={key}>
                       <button
@@ -190,9 +193,9 @@ function SpacesSidebar({ hostGroups, statusGroups, selected, nowMs, onPickFolder
                         }`}
                       >
                         <AgentLogo id={s.agent.id} logo={s.agent.logo} online={s.agent.online} className="h-4 w-4 shrink-0" />
-                        <span className={`min-w-0 truncate font-mono text-[11px] text-white ${s.pane.title ? "shrink" : "flex-1"}`}>{sessionDisplayName(s)}</span>
-                        {s.pane.title && <span title={s.pane.title} className="min-w-0 flex-1 truncate font-mono text-[10px] text-white/45">{s.pane.title}</span>}
-                        <span className="shrink-0 font-mono text-[10px] text-white/35">{s.agent.host ?? "local"}</span>
+                        <span className={`truncate font-mono text-[11px] text-white ${summary ? "max-w-[50%] shrink-0" : "min-w-0 flex-1"}`}>{name}</span>
+                        {summary && <span title={summary} className="min-w-0 flex-1 truncate font-mono text-[10px] text-white/45">{summary}</span>}
+                        {s.agent.host && <span className="shrink-0 font-mono text-[10px] text-white/35">{s.agent.host}</span>}
                         {ago && <span className="shrink-0 font-mono text-[10px] text-white/35">{ago}</span>}
                         <span title={`${statusLabel(st)}${s.pane.statusRule ? ` · ${s.pane.statusRule}` : ""}`} className={`h-2 w-2 shrink-0 rounded-full ${DOT_CLS[tone]}`} />
                       </button>
