@@ -1,4 +1,6 @@
 import { useEffect, useState } from "react";
+import { useAgentsLayout } from "../lib/agents-layout";
+import AgentsSpaces, { AgentsLayoutToggle } from "./AgentsSpaces";
 import type { AgentRow, RestoreMissingItem, RestoreState } from "../lib/api";
 import { getLogs, broadcast, agentKey, getRestore, restoreSessions } from "../lib/api";
 import { paneStatus, statusTone } from "../lib/pane-status";
@@ -25,12 +27,30 @@ function eventFromCardControl(e: { target: EventTarget | null }) {
 type Props = {
   agents: AgentRow[];
   onOpen: (a: AgentRow) => void;
+  onOpenPane?: (agent: AgentRow, paneId: string) => void;
   onOpenMosaic?: () => void;
   onToast?: (text: string, live: boolean) => void;
+  onOpenPath?: (path: string, host?: string) => void;
   focusPath?: string;
 };
 
-export default function AgentsView({ agents, onOpen, onOpenMosaic, onToast, focusPath }: Props) {
+export default function AgentsView(props: Props) {
+  const [layout] = useAgentsLayout();
+  if (layout === "spaces" && props.onOpenPane) {
+    return (
+      <AgentsSpaces
+        agents={props.agents}
+        onOpen={props.onOpen}
+        onOpenPane={props.onOpenPane}
+        onToast={props.onToast}
+        onOpenPath={props.onOpenPath}
+      />
+    );
+  }
+  return <AgentsViewClassic {...props} />;
+}
+
+function AgentsViewClassic({ agents, onOpen, onOpenMosaic, onToast, focusPath }: Props) {
   const live = agents.filter((a) => a.running).length;
   const ready = agents.filter((a) => a.online).length;
   const sessions = agents.flatMap((a) => (a.panes ?? []).map((p) => ({ agent: a, pane: p })));
@@ -151,17 +171,20 @@ export default function AgentsView({ agents, onOpen, onOpenMosaic, onToast, focu
           <p className="font-mono text-xs text-white/45">{live} codeando · {ready} listos · toca un agente para escribirle o abrirle una sesión en tmux</p>
         </div>
         {/* desktop only: the 2x2 mosaic entry point, big enough to be seen from across the room */}
-        {onOpenMosaic && (
-          <button
-            type="button"
-            onClick={onOpenMosaic}
-            disabled={sessions.length === 0}
-            title={sessions.length === 0 ? "abre una sesión primero" : "ver hasta 4 terminales a la vez"}
-            className="shrink-0 rounded-xl border border-accent/60 bg-accent/20 px-4 py-2 font-mono text-sm font-semibold text-accent shadow-[0_0_24px_-6px] shadow-accent/60 transition hover:bg-accent/30 disabled:cursor-not-allowed disabled:opacity-40"
-          >
-            ⊞ Mosaico
-          </button>
-        )}
+        <div className="flex shrink-0 flex-wrap items-center gap-2">
+          <AgentsLayoutToggle />
+          {onOpenMosaic && (
+            <button
+              type="button"
+              onClick={onOpenMosaic}
+              disabled={sessions.length === 0}
+              title={sessions.length === 0 ? "abre una sesión primero" : "ver hasta 4 terminales a la vez"}
+              className="rounded-xl border border-accent/60 bg-accent/20 px-4 py-2 font-mono text-sm font-semibold text-accent shadow-[0_0_24px_-6px] shadow-accent/60 transition hover:bg-accent/30 disabled:cursor-not-allowed disabled:opacity-40"
+            >
+              ⊞ Mosaico
+            </button>
+          )}
+        </div>
       </div>
 
       <div className="room-body relative flex-1">

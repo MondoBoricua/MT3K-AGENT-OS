@@ -255,6 +255,7 @@ export default function App() {
   // open the shared terminal sheet (from the room or the sidebar). We key by host:id so the sheet
   // tracks the live agent (panes refresh on each poll) even across federated hosts.
   const openAgent = (a: AgentRow) => { setSheetInitialPaneId(undefined); setSheetAgentId(agentKey(a)); setNavOpen(false); };
+  const openPane = (a: AgentRow, paneId: string) => { setSheetInitialPaneId(paneId); setSheetAgentId(agentKey(a)); setNavOpen(false); };
   const expandFromMosaic = (a: AgentRow, paneId: string) => { setMosaicOpen(false); setSheetInitialPaneId(paneId); setSheetAgentId(agentKey(a)); };
   // terminal links (file paths, local branches) → Files page at that path; closes the overlays on top
   const openInFiles = useCallback((path: string, host?: string) => {
@@ -404,7 +405,17 @@ export default function App() {
         {page === "Memory" && <Memory />}
         {page === "Activity" && <Activity />}
         {page === "Files" && <Files onToast={pushToast} focusPath={focus?.path} request={filesRequest} onRequestHandled={() => setFilesRequest(null)} />}
-        {page === "Agents View" && <AgentsView agents={viewAgents} onOpen={openAgent} onOpenMosaic={canMosaic ? () => setMosaicOpen(true) : undefined} onToast={pushToast} focusPath={focus?.path} />}
+        {page === "Agents View" && (
+          <AgentsView
+            agents={viewAgents}
+            onOpen={openAgent}
+            onOpenPane={openPane}
+            onOpenMosaic={canMosaic ? () => setMosaicOpen(true) : undefined}
+            onToast={pushToast}
+            onOpenPath={openInFiles}
+            focusPath={focus?.path}
+          />
+        )}
         {page === "Settings" && <Settings manifest={manifest} onChanged={() => loadManifest(`?t=${Date.now()}`)} />}
       </main>
 

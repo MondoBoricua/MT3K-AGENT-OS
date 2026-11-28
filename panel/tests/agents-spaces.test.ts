@@ -1,0 +1,127 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import type { AgentRow, PaneRef } from "../src/lib/api.ts";
+import {
+  AGENTS_SPACES_SEL_KEY,
+  basenamePath,
+  buildHostGroups,
+  buildStatusGroups,
+  compareSessions,
+  folderAccentColor,
+  folderHasBlocked,
+  folderInitial,
+  hostDisplayLabel,
+  hostKeyOf,
+  parseSelectionToken,
+  resolveSelectedSession,
+  selectionToken,
+  sessionDisplayName,
+  sortSessions,
+} from "../src/lib/agents-spaces.ts";
+import { parseAgentsLayout, AGENTS_LAYOUT_KEY } from "../src/lib/agents-layout.ts";
+
+const pane = (id: string, cwd: string, extra: Partial<PaneRef> = {}): PaneRef => ({
+  paneId: id,
+  label: id,
+  window: "w",
+  cwd,
+  ...extra,
+});
+
+const agent = (id: string, host: string | undefined, panes: PaneRef[]): AgentRow => ({
+  id,
+  name: id,
+  online: true,
+  running: panes.length > 0,
+  host,
+  panes,
+});
+
+test("agents layout key and parser default to classic", () => {
+  assert.equal(AGENTS_LAYOUT_KEY, "mt3k.agentsLayout");
+  assert.equal(parseAgentsLayout(null), "classic");
+  assert.equal(parseAgentsLayout("classic"), "classic");
+  assert.equal(parseAgentsLayout("spaces"), "spaces");
+  assert.equal(parseAgentsLayout("nope"), "classic");
+});
+
+test("basename and host labels", () => {
+  assert.equal(basenamePath("/foo/bar/baz"), "baz");
+  assert.equal(basenamePath("/foo/bar/"), "bar");
+  assert.equal(hostKeyOf({ host: "oracle" }), "oracle");
+  assert.equal(hostKeyOf({}), "local");
+  assert.equal(hostDisplayLabel("local"), "This computer");
+  assert.equal(hostDisplayLabel("o2"), "o2");
+});
+
+test("folder color and initial are stable", () => {
+  assert.equal(folderInitial("spaces"), "S");
+  assert.equal(folderInitial(""), "?");
+  const c1 = folderAccentColor("my-repo");
+  const c2 = folderAccentColor("my-repo");
+  assert.equal(c1, c2);
+  assert.match(c1, /^hsl\(\d+ /);
+});
+
+test("session sort order blocked before idle by name", () => {
+  const a = { agent: agent("a", undefined, []), pane: pane("1", "/p/x", { status: "idle", name: "zulu" }) };
+  const b = { agent: agent("b", undefined, []), pane: pane("2", "/p/y", { status: "blocked", name: "alpha" }) };
+  const c = { agent: agent("c", undefined, []), pane: pane("3", "/p/z", { status: "idle", name: "alpha" }) };
+  const sorted = sortSessions([a, b, c]);
+  assert.deepEqual(
+    sorted.map((s) => s.pane.paneId),
+    ["2", "3", "1"],
+  );
+  assert.ok(compareSessions(b, a) < 0);
+});
+
+test("buildHostGroups groups by host then folder", () => {
+  const agents: AgentRow[] = [
+    agent("claude", "o2", [pane("p1", "/work/a", { status: "working" })]),
+    agent("codex", undefined, [pane("p2", "/home/b", { waiting: true }), pane("p3", "/home/b", { status: "idle" })]),
+  ];
+  const groups = buildHostGroups(agents);
+  assert.equal(groups.length, 2);
+  assert.equal(groups[0].hostKey, "local");
+  assert.equal(groups[0].folders.length, 1);
+  assert.equal(groups[0].folders[0].basename, "b");
+  assert.equal(groups[0].folders[0].sessions.length, 2);
+  assert.equal(folderHasBlocked(groups[0].folders[0].sessions), true);
+  assert.equal(groups[1].hostKey, "o2");
+  assert.equal(groups[1].folders[0].basename, "a");
+});
+
+test("buildStatusGroups emits ordered sections with counts", () => {
+  const sessions = sortSessions([
+    { agent: agent("a", undefined, []), pane: pane("1", "/x", { status: "idle" }) },
+    { agent: agent("b", undefined, []), pane: pane("2", "/y", { status: "blocked" }) },
+    { agent: agent("c", undefined, []), pane: pane("3", "/z", { status: "idle" }) },
+  ]);
+  const groups = buildStatusGroups(sessions);
+  assert.deepEqual(
+    groups.map((g) => [g.title, g.sessions.length]),
+    [
+      ["Esperando", 1],
+      ["Idle", 2],
+    ],
+  );
+});
+
+test("selection token round-trip and resolve", () => {
+  const ag = agent("claude", "o2", [pane("pane-9", "/proj")]);
+  const sess = { agent: ag, pane: ag.panes![0] };
+  const tok = selectionToken(ag, "pane-9");
+  assert.equal(tok, "o2:claude|pane-9");
+  assert.deepEqual(parseSelectionToken(tok), { agentKey: "o2:claude", paneId: "pane-9" });
+  assert.equal(AGENTS_SPACES_SEL_KEY, "mt3k.agentsSpacesSel");
+  assert.equal(resolveSelectedSession(tok, [sess])?.pane.paneId, "pane-9");
+  assert.equal(resolveSelectedSession("bad", [sess])?.pane.paneId, "pane-9");
+  assert.equal(resolveSelectedSession(null, []), null);
+});
+
+test("sessionDisplayName prefers pane name then basename", () => {
+  const s1 = { agent: agent("a", undefined, []), pane: pane("1", "/foo/bar", { name: "feat" }) };
+  const s2 = { agent: agent("a", undefined, []), pane: pane("2", "/foo/bar") };
+  assert.equal(sessionDisplayName(s1), "feat");
+  assert.equal(sessionDisplayName(s2), "bar");
+});

@@ -23,9 +23,15 @@ type Props = {
   tickMs: number;
   onFocus: () => void;
   onExpand: () => void;
-  onRemove: () => void;
+  onRemove?: () => void;
   onToast?: (text: string, live: boolean, ms?: number) => void;
   onOpenPath?: (path: string, host?: string) => void;
+  /** Vista Espacios: oculta quitar del mosaico */
+  hideRemove?: boolean;
+  /** Vista Espacios: el expandir vive fuera del tile */
+  hideHeaderExpand?: boolean;
+  /** Llena el alto del contenedor padre (flex) */
+  fillHeight?: boolean;
 };
 
 const TONE_CLS = {
@@ -37,7 +43,7 @@ const TONE_CLS = {
 
 const TILE_FONT_PX = 12;
 
-export default function PaneTile({ session, focused, tickMs, onFocus, onExpand, onRemove, onToast, onOpenPath }: Props) {
+export default function PaneTile({ session, focused, tickMs, onFocus, onExpand, onRemove, onToast, onOpenPath, hideRemove, hideHeaderExpand, fillHeight }: Props) {
   const { agent, pane } = session;
   const host = agent.host;
   const links = useTerminalLinks({ cwd: pane.cwd, host, onOpenPath });
@@ -163,8 +169,8 @@ export default function PaneTile({ session, focused, tickMs, onFocus, onExpand, 
     <div
       onClick={onFocus}
       className={`mosaic-tile flex min-h-0 min-w-0 flex-col overflow-hidden rounded-xl border border-ink-line bg-ink-900/90 ${
-        focused ? "ring-2 ring-accent/60" : ""
-      }`}
+        fillHeight ? "h-full min-h-0 flex-1" : ""
+      } ${focused ? "ring-2 ring-accent/60" : ""}`}
     >
       <header className="flex shrink-0 items-center justify-between gap-2 border-b border-ink-line bg-ink-850/60 px-2.5 py-1.5">
         <div className="flex min-w-0 items-center gap-1.5">
@@ -202,30 +208,34 @@ export default function PaneTile({ session, focused, tickMs, onFocus, onExpand, 
           >
             ✎
           </button>
-          <button
-            type="button"
-            onClick={(e) => {
-              e.stopPropagation();
-              onExpand();
-            }}
-            title="ampliar a pantalla completa"
-            aria-label="ampliar a pantalla completa"
-            className="rounded border border-ink-line px-1.5 py-0.5 font-mono text-[10px] text-white/60 transition hover:border-accent/50 hover:text-accent"
-          >
-            ⤢
-          </button>
-          <button
-            type="button"
-            onClick={(e) => {
-              e.stopPropagation();
-              onRemove();
-            }}
-            title="quitar del mosaico"
-            aria-label="quitar del mosaico"
-            className="rounded border border-ink-line px-1.5 py-0.5 font-mono text-[10px] text-white/60 transition hover:border-red-400/50 hover:text-red-300"
-          >
-            ✕
-          </button>
+          {!hideHeaderExpand && (
+            <button
+              type="button"
+              onClick={(e) => {
+                e.stopPropagation();
+                onExpand();
+              }}
+              title="ampliar a pantalla completa"
+              aria-label="ampliar a pantalla completa"
+              className="rounded border border-ink-line px-1.5 py-0.5 font-mono text-[10px] text-white/60 transition hover:border-accent/50 hover:text-accent"
+            >
+              ⤢
+            </button>
+          )}
+          {!hideRemove && onRemove && (
+            <button
+              type="button"
+              onClick={(e) => {
+                e.stopPropagation();
+                onRemove();
+              }}
+              title="quitar del mosaico"
+              aria-label="quitar del mosaico"
+              className="rounded border border-ink-line px-1.5 py-0.5 font-mono text-[10px] text-white/60 transition hover:border-red-400/50 hover:text-red-300"
+            >
+              ✕
+            </button>
+          )}
         </div>
       </header>
 
