@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { AgentRow } from "../lib/api";
-import { agentKey, sendToPane, uploadFile, UPLOAD_MAX_MB } from "../lib/api";
+import { agentKey, sendKey, sendToPane, uploadFile, UPLOAD_MAX_MB } from "../lib/api";
+import KeyStrip from "../components/KeyStrip";
 import { attachKind, attachUploadName } from "../lib/attach-kind";
 import {
   AGENTS_SPACES_SEL_KEY,
@@ -302,6 +303,13 @@ export default function AgentsSpaces({ agents, onOpen, onOpenPane, onToast, onOp
 
   const launchable = useMemo(() => agents.filter((a) => a.online && (a.launchable || (a.panes?.length ?? 0) > 0)), [agents]);
 
+  // teclas sueltas (flechas, esc, tab, ⇧tab) a la sesión visible
+  const pressKey = async (k: string) => {
+    if (!selected) return;
+    const r = await sendKey(selected.pane.paneId, k, selected.agent.host);
+    if (!r?.ok) onToast?.(r?.err ? `error: ${r.err}` : "no se pudo enviar la tecla", false);
+  };
+
   const sessionForTile: Session | null = selected;
   const openable = pickOpenableAgent(agents);
 
@@ -403,6 +411,7 @@ export default function AgentsSpaces({ agents, onOpen, onOpenPane, onToast, onOp
                 />
               </div>
               <div className="shrink-0 border-t border-ink-line px-3 py-2 pb-[max(0.5rem,env(safe-area-inset-bottom))] sm:px-4">
+                <KeyStrip className="mb-2" onKey={(k) => void pressKey(k)} />
                 <div className="flex gap-2">
                   <input ref={fileRef} type="file" accept="image/*,application/pdf,.pdf,audio/*,.mp3,.m4a,.wav" className="hidden"
                     onChange={(e) => { const f = e.target.files?.[0]; if (f) void attachFile(f); e.target.value = ""; }} />

@@ -19,6 +19,7 @@ import AgentLogo from "./AgentLogo";
 import MosaicLayoutSwitch from "./MosaicLayoutSwitch";
 import MosaicSlotStrip from "./MosaicSlotStrip";
 import PaneTile from "./PaneTile";
+import KeyStrip from "./KeyStrip";
 
 type Props = {
   open: boolean;
@@ -387,30 +388,7 @@ function MosaicBody({ sessions, onClose, onExpand, onToast, onOpenPath }: Props)
       <footer
         className="shrink-0 border-t border-ink-line bg-ink-900/95 p-3"
       >
-        <div className="mb-2 flex items-center gap-1.5">
-          {[
-            { k: "Up", label: "↑", title: "Arriba" },
-            { k: "Down", label: "↓", title: "Abajo" },
-            { k: "Left", label: "←", title: "Izquierda" },
-            { k: "Right", label: "→", title: "Derecha" },
-            { k: "Enter", label: "↵", title: "Enter" },
-            { k: "Escape", label: "esc", title: "Escape" },
-            { k: "Tab", label: "tab", title: "Tab" },
-            { k: "ShiftTab", label: "⇧ modo", title: "Shift+Tab: cambia el modo de permisos" },
-          ].map((btn) => (
-            <button
-              key={btn.k}
-              type="button"
-              disabled={!focusedSession}
-              onClick={() => void key(btn.k)}
-              title={btn.title}
-              aria-label={btn.title}
-              className="flex-1 rounded-lg border border-ink-line bg-ink-850/60 py-1.5 font-mono text-xs text-white/80 transition hover:border-accent/40 active:bg-accent/20 active:text-accent disabled:opacity-40"
-            >
-              {btn.label}
-            </button>
-          ))}
-        </div>
+        <KeyStrip className="mb-2" disabled={!focusedSession} onKey={(k) => void key(k)} />
 
         <textarea
           ref={inputRef}
