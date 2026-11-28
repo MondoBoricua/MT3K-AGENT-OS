@@ -99,14 +99,14 @@ export default function Settings({ manifest, onChanged }: { manifest: Manifest |
   useEffect(() => { getLaunchBackend().then((r) => { if (r?.ok) setLaunchBackendState(r); }); }, []);
   const [launchBackendSaving, setLaunchBackendSaving] = useState(false);
   const doSetLaunchBackend = async (next: LaunchBackend) => {
-    if (!launchBackend || launchBackendSaving || next === launchBackend.backend) return;
+    if (!launchBackend || launchBackendSaving || (next === launchBackend.backend && launchBackend.explicit !== false)) return; // clic sobre el valor por defecto lo fija
     setLaunchBackendSaving(true);
     setLaunchBackendMsg("");
     const r = await setLaunchBackend(next);
     if (r?.ok) {
       // the shown value is what the server stored, not what was clicked
       const stored = r.backend ?? next;
-      setLaunchBackendState((cur) => (cur ? { ...cur, backend: stored } : cur));
+      setLaunchBackendState((cur) => (cur ? { ...cur, backend: stored, explicit: true } : cur));
       setLaunchBackendMsg(stored === "herdr" ? "✓ las sesiones nuevas se abrirán en Herdr" : "✓ las sesiones nuevas se abrirán en tmux");
     } else {
       setLaunchBackendMsg(r?.err ?? "error al guardar");
@@ -309,6 +309,11 @@ export default function Settings({ manifest, onChanged }: { manifest: Manifest |
               })}
             </div>
             {herdrOpt.hint && <p className="mt-2 font-mono text-[11px] text-white/55">{herdrOpt.hint}</p>}
+            {launchBackend?.explicit === false && (
+              <p className="mt-2 font-mono text-[11px] text-white/55">
+                Valor por defecto: {launchBackend.backend === "herdr" ? "Herdr, porque está instalado en este host" : "tmux, porque Herdr no está instalado en este host"}.{launchBackend.herdr.installed ? " Elige uno para fijarlo." : ""}
+              </p>
+            )}
             <p className="mt-2 text-xs text-white/45">Vale para las sesiones nuevas de este host; los hosts federados siguen su propio ajuste.</p>
             {launchBackendMsg && <p className="mt-2 font-mono text-[11px] text-white/55">{launchBackendMsg}</p>}
           </div>

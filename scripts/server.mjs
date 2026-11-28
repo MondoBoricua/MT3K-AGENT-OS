@@ -28,7 +28,7 @@
  *                                         carry a start sequence and a scan older than the last kill is rejected;
  *                                         tombstones accumulate pane ids + pane_pid (Windows label reuse)
  *   GET|POST /api/restore-config          → read/toggle automatic session restore on startup (data/restore.json)
- *   GET|POST /api/launch-backend          → where NEW sessions are created: tmux (default) | herdr (data/launch-backend.json);
+ *   GET|POST /api/launch-backend          → where NEW sessions are created: herdr if installed, else tmux, unless a choice is saved (data/launch-backend.json);
  *                                         herdr only when a core is already running (never started), else tmux + `fallback`
  *   GET  /api/logs[?days=N]               → data/logs/*.md, newest first; N = only the newest N days
  *   GET  /api/usage[?fresh=1]             → subscription quota per agent account (needs the agent-usage CLI)
@@ -99,7 +99,7 @@ import { createHerdrLauncher, herdrLaunchArgv } from "./lib/herdr-launch.mjs";
 import { createHerdr9Panes } from "./lib/herdr9-panes.mjs";
 import { createHerdr9Launcher } from "./lib/herdr9-launch.mjs";
 import { containsHerdrId, createHerdrMulti, createHerdrMultiLauncher, isHerdrId } from "./lib/herdr-multi.mjs";
-import { LAUNCH_BACKENDS, parseLaunchBackend } from "./lib/launch-backend.mjs";
+import { LAUNCH_BACKENDS, resolveLaunchBackend } from "./lib/launch-backend.mjs";
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
 const DIST = join(ROOT, "panel", "dist");
@@ -1056,16 +1056,18 @@ function writeRestoreConfig(auto) {
   renameSync(tmp, RESTORE_CFG_FILE);
 }
 
-// Dónde se crean las sesiones NUEVAS: "tmux" (por defecto, también si falta o está corrupto el archivo) o "herdr".
-function readLaunchBackend() {
-  if (process.env.MT3K_HERDR === "0") return "tmux";
-  try {
-    return parseLaunchBackend(existsSync(LAUNCH_BACKEND_FILE) ? readFileSync(LAUNCH_BACKEND_FILE, "utf8") : null);
-  } catch {
-    return "tmux";
-  }
+// Dónde se crean las sesiones NUEVAS. Lo que el usuario guardó manda; sin elección guardada el valor por defecto es
+// "herdr" si Herdr está instalado en este host y "tmux" si no (Mondo, 2026-11-28). MT3K_HERDR=0 fuerza tmux.
+async function readLaunchBackend() {
+  if (process.env.MT3K_HERDR === "0") return { backend: "tmux", explicit: true };
+  let raw = null;
+  try { raw = existsSync(LAUNCH_BACKEND_FILE) ? readFileSync(LAUNCH_BACKEND_FILE, "utf8") : null; } catch { raw = null; }
+  const saved = resolveLaunchBackend(raw, false);
+  if (saved.explicit) return saved; // con elección guardada no se sondea Herdr
+  let installed = false;
+  try { installed = (await herdrLauncher.status()).installed === true; } catch { installed = false; }
+  return resolveLaunchBackend(raw, installed);
 }
-
 function writeLaunchBackend(backend) {
   mkdirSync(dirname(LAUNCH_BACKEND_FILE), { recursive: true });
   const tmp = `${LAUNCH_BACKEND_FILE}.mt3k-tmp-${process.pid}-${Date.now()}`;
@@ -1361,13 +1363,15 @@ async function launchLocalSession(
   const session = mt3kSessionName(agentId, basename(cwd) || "home");
   let { cmd, launchEnvPairs, resumed, reason, resumeReservation, ownsResumeReservation } = await composeLaunchCommand({ def, agentId, bin, isShell, cwd, fresh });
   let fallback = "";
-  if (allowHerdr && readLaunchBackend() === "herdr") {
+  const launchChoice = allowHerdr ? await readLaunchBackend() : null;
+  if (launchChoice?.backend === "herdr") {
     const viaHerdr = await launchInHerdr({ agentId, session, cwd, cmd, launchEnvPairs, resumed, reason, firstPrompt });
     if (viaHerdr.result) {
       if (ownsResumeReservation) setTimeout(() => resumeLaunchReservations.delete(resumeReservation), RESUME_HOLD_MS);
       return viaHerdr.result;
     }
-    fallback = viaHerdr.fallback;
+    // sin elección guardada, caer a tmux es lo esperado: el aviso solo sale si el usuario eligió Herdr
+    fallback = launchChoice.explicit ? viaHerdr.fallback : "";
   }
   let r;
   try {
@@ -1972,7 +1976,8 @@ async function api(req, res, path) {
 
   // dónde se abren las sesiones NUEVAS (tmux | herdr). Misma compuerta que restore-config: el token global de /api/*.
   if (path === "/api/launch-backend" && req.method === "GET") {
-    return sendJSON(res, 200, { ok: true, backend: readLaunchBackend(), herdr: await herdrLauncher.status() });
+    const choice = await readLaunchBackend();
+    return sendJSON(res, 200, { ok: true, backend: choice.backend, explicit: choice.explicit, herdr: await herdrLauncher.status() });
   }
 
   if (path === "/api/launch-backend" && req.method === "POST") {
@@ -1983,7 +1988,7 @@ async function api(req, res, path) {
     }
     writeLaunchBackend(backend);
     logEvent(`launch-backend · ${backend}`);
-    return sendJSON(res, 200, { ok: true, backend: readLaunchBackend() });
+    return sendJSON(res, 200, { ok: true, backend: (await readLaunchBackend()).backend });
   }
 
   if (path === "/api/restore-config" && req.method === "POST") {

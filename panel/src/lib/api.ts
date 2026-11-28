@@ -148,7 +148,7 @@ export const getRestoreConfig = () => jget<{ ok: boolean; auto: boolean }>("/api
 export const setRestoreConfig = (auto: boolean) =>
   jpost<{ ok: boolean; auto: boolean; err?: string }>("/api/restore-config", { auto });
 export type LaunchBackend = "tmux" | "herdr";
-export type LaunchBackendState = { ok: boolean; backend: LaunchBackend; herdr: { installed: boolean; running: boolean; app: boolean }; err?: string };
+export type LaunchBackendState = { ok: boolean; backend: LaunchBackend; explicit?: boolean; herdr: { installed: boolean; running: boolean; app: boolean }; err?: string };
 // dónde abre sesiones NUEVAS el host LOCAL (los hosts federados siguen su propio ajuste)
 export const getLaunchBackend = () => jget<LaunchBackendState>("/api/launch-backend");
 export const setLaunchBackend = (backend: LaunchBackend) => jpost<{ ok: boolean; backend?: LaunchBackend; err?: string }>("/api/launch-backend", { backend });
