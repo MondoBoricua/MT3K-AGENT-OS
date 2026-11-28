@@ -283,7 +283,10 @@ export default function AgentsSpaces({ agents, onOpen, onOpenPane, onToast, onOp
             </button>
           )}
           <div className="min-w-0">
-            <h1 className="text-xl font-semibold tracking-tight">Agents View</h1>
+            <h1 className="flex items-center gap-2 text-xl font-semibold tracking-tight">
+              <img src={`${import.meta.env.BASE_URL}logo.png`} alt="" className="h-6 w-6 shrink-0 object-contain" />
+              Agents View
+            </h1>
             <p className="font-mono text-[11px] text-white/45">
               {sessions.length} {sessions.length === 1 ? "sesión" : "sesiones"} · diseño Espacios
             </p>

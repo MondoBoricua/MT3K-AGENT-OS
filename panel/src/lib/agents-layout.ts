@@ -5,9 +5,9 @@ export const AGENTS_LAYOUT_KEY = "mt3k.agentsLayout";
 const CHANGE = "mt3k:agents-layout";
 
 // Preferencia de diseño: misma receta que term-renderer (storage + evento propio)
-/** Solo "spaces" activa la vista nueva; todo lo demás cae en clásica */
+/** Espacios es el diseño por defecto (Mondo, 2026-11-28); solo "classic" vuelve a la vista anterior */
 export const parseAgentsLayout = (value: string | null): AgentsLayout =>
-  value === "spaces" ? "spaces" : "classic";
+  value === "classic" ? "classic" : "spaces";
 
 let memory: AgentsLayout | undefined;
 
@@ -15,7 +15,7 @@ function read(): AgentsLayout {
   try {
     return memory ?? parseAgentsLayout(localStorage.getItem(AGENTS_LAYOUT_KEY));
   } catch {
-    return memory ?? "classic";
+    return memory ?? "spaces";
   }
 }
 
@@ -45,5 +45,5 @@ function subscribe(notify: () => void) {
 }
 
 export function useAgentsLayout() {
-  return [useSyncExternalStore(subscribe, read, () => "classic"), setAgentsLayout] as const;
+  return [useSyncExternalStore(subscribe, read, () => "spaces"), setAgentsLayout] as const;
 }

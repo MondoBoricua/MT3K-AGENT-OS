@@ -37,12 +37,12 @@ const agent = (id: string, host: string | undefined, panes: PaneRef[]): AgentRow
   panes,
 });
 
-test("agents layout key and parser default to classic", () => {
+test("agents layout key and parser default to spaces", () => {
   assert.equal(AGENTS_LAYOUT_KEY, "mt3k.agentsLayout");
-  assert.equal(parseAgentsLayout(null), "classic");
+  assert.equal(parseAgentsLayout(null), "spaces");
   assert.equal(parseAgentsLayout("classic"), "classic");
   assert.equal(parseAgentsLayout("spaces"), "spaces");
-  assert.equal(parseAgentsLayout("nope"), "classic");
+  assert.equal(parseAgentsLayout("nope"), "spaces");
 });
 
 test("basename and host labels", () => {

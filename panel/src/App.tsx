@@ -50,6 +50,12 @@ export default function App() {
   const [refreshing, setRefreshing] = useState(false);
   const [agents, setAgents] = useState<AgentRow[]>([]);
   const [navOpen, setNavOpen] = useState(false);
+  // escritorio: el menú lateral se puede esconder para dejar la terminal a todo el ancho
+  const [navHidden, setNavHidden] = useState(() => { try { return localStorage.getItem("mt3k.navHidden") === "1"; } catch { return false; } });
+  const toggleNavHidden = () => setNavHidden((hidden) => {
+    try { localStorage.setItem("mt3k.navHidden", hidden ? "0" : "1"); } catch { /* modo privado */ }
+    return !hidden;
+  });
   const [sheetAgentId, setSheetAgentId] = useState<string | null>(null);
   const [sheetInitialPaneId, setSheetInitialPaneId] = useState<string | undefined>(undefined);
   const [mosaicOpen, setMosaicOpen] = useState(false);
@@ -273,7 +279,7 @@ export default function App() {
 
       {/* sidebar — static on lg, slide-in drawer on mobile */}
       <aside style={{ paddingTop: "calc(1rem + env(safe-area-inset-top))", paddingLeft: "calc(1rem + env(safe-area-inset-left))" }}
-        className={`fixed inset-y-0 left-0 z-40 flex w-[220px] shrink-0 flex-col border-r border-ink-line bg-ink-850/95 p-4 backdrop-blur transition-transform ${navOpen ? "duration-[var(--dur-sheet)]" : "duration-200"} ease-[var(--ease-drawer)] motion-reduce:transition-none lg:static lg:translate-x-0 lg:bg-ink-850/40 ${navOpen ? "translate-x-0" : "-translate-x-full"}`}>
+        className={`fixed inset-y-0 left-0 z-40 flex w-[220px] shrink-0 flex-col border-r border-ink-line bg-ink-850/95 p-4 backdrop-blur transition-transform ${navOpen ? "duration-[var(--dur-sheet)]" : "duration-200"} ease-[var(--ease-drawer)] motion-reduce:transition-none lg:translate-x-0 lg:bg-ink-850/40 ${navHidden ? "lg:hidden" : "lg:static"} ${navOpen ? "translate-x-0" : "-translate-x-full"}`}>
         <div className="mb-7 flex items-center justify-between">
           <div className="flex items-center gap-2.5">
             <div className="grid h-9 w-9 place-items-center overflow-hidden rounded-xl border border-accent/30 bg-ink-900 shadow-[0_0_18px_-6px] shadow-accent">
@@ -369,7 +375,8 @@ export default function App() {
         <header style={{ paddingTop: "calc(0.75rem + env(safe-area-inset-top))" }}
           className="flex items-center justify-between gap-3 border-b border-ink-line px-4 py-3 sm:px-6">
           <div className="flex min-w-0 items-center gap-3">
-            <button onClick={() => setNavOpen(true)} className="text-white/60 hover:text-white lg:hidden"><MenuIcon className="h-5 w-5" /></button>
+            <button onClick={() => setNavOpen(true)} aria-label="abrir menú" className="text-white/60 hover:text-white lg:hidden"><MenuIcon className="h-5 w-5" /></button>
+            <button onClick={toggleNavHidden} aria-label={navHidden ? "mostrar menú" : "esconder menú"} title={navHidden ? "mostrar menú" : "esconder menú"} aria-pressed={navHidden} className="hidden text-white/50 hover:text-white lg:block"><MenuIcon className="h-5 w-5" /></button>
             <div className="truncate text-sm">
               <span className="text-white/50">Operator</span>
               <span className="mx-2 text-white/25">/</span>

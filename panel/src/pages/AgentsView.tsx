@@ -167,7 +167,10 @@ function AgentsViewClassic({ agents, onOpen, onOpenMosaic, onToast, focusPath }:
     <div className="room relative flex min-h-0 flex-1 flex-col overflow-hidden">
       <div className="z-20 flex items-start justify-between gap-4 px-6 pt-6">
         <div>
-          <h1 className="text-xl font-semibold tracking-tight">Agents View</h1>
+          <h1 className="flex items-center gap-2 text-xl font-semibold tracking-tight">
+              <img src={`${import.meta.env.BASE_URL}logo.png`} alt="" className="h-6 w-6 shrink-0 object-contain" />
+              Agents View
+            </h1>
           <p className="font-mono text-xs text-white/45">{live} codeando · {ready} listos · toca un agente para escribirle o abrirle una sesión en tmux</p>
         </div>
         {/* desktop only: the 2x2 mosaic entry point, big enough to be seen from across the room */}
