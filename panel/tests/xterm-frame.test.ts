@@ -36,6 +36,10 @@ test("SGR resets per line and non-SGR controls are discarded", () => {
     start + clear + "\x1b[31mred" + reset + "\r\nplain" + reset + end);
   assert.equal(snapshotLine("\x1b]8;;https://example.com\x07url\x1b]8;;\x07\x1b[2J"), "url");
 });
+test("invalidated frame always repaints, even when empty", () => {
+  assert.equal(xtermFrame(null, [], 2), start + clear + end);
+  assert.equal(xtermFrame(null, [" ", "\x1b[0m"], 2), start + clear + end);
+});
 test("empty buffer clears once", () => {
   assert.equal(xtermFrame(["old"], [], 2), start + clear + end);
   assert.equal(xtermFrame([], [], 2), "");

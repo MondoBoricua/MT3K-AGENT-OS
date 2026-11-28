@@ -70,6 +70,6 @@ export function xtermFrame(previous: readonly string[] | null, next: readonly st
     }
   }
   const wipe = BEGIN + RESET + CSI + "?25l" + CSI + "H" + CSI + "2J" + CSI + "3J";
-  if (!frame.length) return prev?.length ? wipe + END : "";
+  if (!frame.length) return wipe + END;
   return wipe + encode(frame) + END;
 }

@@ -442,9 +442,9 @@ export default function AgentTerminalSheet({ agent, initialPaneId, projects = []
       altWheelAlive.current = false;
     };
   }, [fullscreen, useSgrWheel, paneToWatch]);
-  const onTermWheel = (e: React.WheelEvent) => {
+  const onTermWheel = (e: Pick<WheelEvent, "shiftKey" | "deltaY" | "deltaMode">, element?: HTMLElement) => {
     if (!altTui) return;
-    const el = termRef.current;
+    const el = element ?? termRef.current;
     if (!el) return;
     // Shift+rueda y los botones ▲▼ siguen siendo página entera en el TUI.
     if (e.shiftKey) {
@@ -689,13 +689,13 @@ export default function AgentTerminalSheet({ agent, initialPaneId, projects = []
         <div className="relative flex min-h-0 flex-1 flex-col">
           {renderer === "xterm" ? (
             <Suspense fallback={<div className="flex-1 bg-black" />}>
-              <XtermView ref={xtermCopyRef} key={`${host}|${paneToWatch}`} lines={term} fontSize={termFont} onWidth={(width, cols) => {
+              <XtermView ref={xtermCopyRef} key={`${host}|${paneToWatch}`} lines={term} fontSize={termFont} branches={links.branches} onLinkClick={links.onClick} altTui={altTui} onWheel={onTermWheel} onWidth={(width, cols) => {
                 setTermWide(width >= 900);
                 if (width < 900) setFittedMobileFont(Math.max(11, Math.min(20, Math.floor((width - 24) / (cols * 0.62)))));
               }} />
             </Suspense>
           ) : <>
-          <pre ref={termRef} onScroll={onTermScroll} onWheel={onTermWheel} onClick={links.onClick}
+          <pre ref={termRef} onScroll={onTermScroll} onWheel={(e) => onTermWheel(e)} onClick={links.onClick}
             onTouchStart={onTermTouchStart} onTouchEnd={onTermTouchEnd} onTouchCancel={onTermTouchEnd}
             style={{ fontSize: termFont }}
             className="flex-1 overflow-y-auto overscroll-contain overflow-x-hidden whitespace-pre-wrap break-words bg-black px-3 py-2 font-mono leading-none text-white/90">
@@ -709,7 +709,7 @@ export default function AgentTerminalSheet({ agent, initialPaneId, projects = []
           {altPane && (
             <div className="pointer-events-none absolute right-2 top-2 flex flex-col items-end gap-1">
               <div className="rounded-full border border-ink-line bg-ink-900/85 px-2 py-0.5 font-mono text-[9px] text-white/50 backdrop-blur">
-                {altTui && renderer === "html"
+                {altTui
                   ? (useSgrWheel ? "⇅ rueda = líneas · ⇧ = página" : "⇅ scroll = páginas (TUI sin ratón)")
                   : "TUI sin scrollback"}
               </div>
