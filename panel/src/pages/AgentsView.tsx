@@ -29,7 +29,7 @@ type Props = {
   onOpen: (a: AgentRow) => void;
   onOpenPane?: (agent: AgentRow, paneId: string) => void;
   onOpenMosaic?: () => void;
-  onToast?: (text: string, live: boolean) => void;
+  onToast?: (text: string, live: boolean, ms?: number) => void;
   onOpenPath?: (path: string, host?: string) => void;
   focusPath?: string;
 };

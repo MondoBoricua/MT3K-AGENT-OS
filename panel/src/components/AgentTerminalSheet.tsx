@@ -5,7 +5,7 @@ import { applyPaneEvent } from "../lib/pane-stream";
 import { HERDR_UNAVAILABLE_TITLE, KILL_CONFIRM_HERDR_FOREIGN, isHerdrPane, isHerdrPaneId, killPlan, needsForceRetry } from "../lib/herdr-pane";
 import { HerdrBadge } from "./HerdrBadge";
 import { usePaneStream } from "../lib/use-pane-stream";
-import { attachKind } from "../lib/attach-kind";
+import { attachKind, attachUploadName } from "../lib/attach-kind";
 import { paneStatus, statusLabel, statusTone } from "../lib/pane-status";
 import {
   accumulateWheelDelta,
@@ -390,22 +390,7 @@ export default function AgentTerminalSheet({ agent, initialPaneId, projects = []
     setUploading(true);
     // the File streams as raw bytes — no FileReader/base64, so 500MB works even on a phone.
     // The server validates the type by extension, so a nameless clipboard paste gets one here.
-    const fallbackExt = isPdf
-      ? ".pdf"
-      : isAudio
-        ? ".m4a"
-        : file.type === "image/jpeg"
-          ? ".jpg"
-          : file.type === "image/heic"
-            ? ".heic"
-            : file.type === "image/heif"
-              ? ".heif"
-              : file.type === "image/webp"
-                ? ".webp"
-                : file.type === "image/gif"
-                  ? ".gif"
-                  : ".png";
-    const name = /\.[^.]+$/.test(file.name) ? file.name : `${file.name || (isPdf ? "documento" : isAudio ? "audio" : "screenshot")}${fallbackExt}`;
+    const name = attachUploadName(file.name, file.type, kind);
     const r = await uploadFile(name, file, host);
     setUploading(false);
     if (r?.ok && r.path) {

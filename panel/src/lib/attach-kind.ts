@@ -20,3 +20,13 @@ export function attachKind(name: string, type: string): "image" | "pdf" | "audio
   if (AUDIO_EXT.has(ext)) return "audio";
   return null;
 }
+
+const IMAGE_TYPE_EXT: Record<string, string> = { "image/jpeg": ".jpg", "image/heic": ".heic", "image/heif": ".heif", "image/webp": ".webp", "image/gif": ".gif" };
+
+/** Nombre con extensión para subir: el servidor valida por extensión y un pegado del portapapeles llega sin nombre. */
+export function attachUploadName(name: string, type: string, kind: "image" | "pdf" | "audio"): string {
+  if (/\.[^.]+$/.test(name)) return name;
+  const ext = kind === "pdf" ? ".pdf" : kind === "audio" ? ".m4a" : IMAGE_TYPE_EXT[(type || "").toLowerCase()] ?? ".png";
+  const base = name || (kind === "pdf" ? "documento" : kind === "audio" ? "audio" : "screenshot");
+  return `${base}${ext}`;
+}

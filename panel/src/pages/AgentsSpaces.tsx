@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { AgentRow } from "../lib/api";
-import { agentKey, sendToPane } from "../lib/api";
+import { agentKey, sendToPane, uploadFile, UPLOAD_MAX_MB } from "../lib/api";
+import { attachKind, attachUploadName } from "../lib/attach-kind";
 import {
   AGENTS_SPACES_SEL_KEY,
   basenamePath,
@@ -23,6 +24,13 @@ import PaneTile from "../components/PaneTile";
 import { MenuIcon, CloseIcon } from "../components/icons";
 import type { Session } from "../lib/mosaic-presets";
 
+const FONT_KEY = "mt3k.termFont";
+const FONT_DEFAULT = 13;
+const FONT_MIN = 11; // mismo rango que la hoja completa
+const FONT_MAX = 18;
+const clampFont = (px: number) => (Number.isFinite(px) ? Math.min(FONT_MAX, Math.max(FONT_MIN, px)) : FONT_DEFAULT);
+const TOOL_BTN = "shrink-0 rounded-lg border border-ink-line px-2.5 py-2 font-mono text-[11px] text-white/70 transition hover:border-accent/50 hover:text-accent disabled:opacity-40";
+
 const DOT_CLS = { emerald: "bg-emerald-400", amber: "bg-amber-400 shadow-[0_0_6px] shadow-amber-400", sky: "bg-sky-400", muted: "border border-white/35" } as const;
 const TONE_CLS = {
   emerald: "border-emerald-400/30 bg-emerald-400/10 text-emerald-200",
@@ -35,7 +43,7 @@ type Props = {
   agents: AgentRow[];
   onOpen: (a: AgentRow) => void;
   onOpenPane: (agent: AgentRow, paneId: string) => void;
-  onToast?: (text: string, live: boolean) => void;
+  onToast?: (text: string, live: boolean, ms?: number) => void;
   onOpenPath?: (path: string, host?: string) => void;
 };
 
@@ -218,6 +226,7 @@ export default function AgentsSpaces({ agents, onOpen, onOpenPane, onToast, onOp
     if (first) pickSession(first);
   };
 
+  const [launchMenu, setLaunchMenu] = useState(false);
   const [lineText, setLineText] = useState("");
   const [sending, setSending] = useState(false);
   const sendingRef = useRef(false);
@@ -230,11 +239,11 @@ export default function AgentsSpaces({ agents, onOpen, onOpenPane, onToast, onOp
   useEffect(() => { setLineText(""); }, [selectedKey]);
 
   useEffect(() => {
-    if (!drawerOpen) return;
-    const onKey = (e: KeyboardEvent) => { if (e.key === "Escape") setDrawerOpen(false); };
+    if (!drawerOpen && !launchMenu) return;
+    const onKey = (e: KeyboardEvent) => { if (e.key === "Escape") { setDrawerOpen(false); setLaunchMenu(false); } };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [drawerOpen]);
+  }, [drawerOpen, launchMenu]);
 
   const sendLine = async () => {
     if (!selected || sendingRef.current) return;
@@ -255,6 +264,44 @@ export default function AgentsSpaces({ agents, onOpen, onOpenPane, onToast, onOp
     }
   };
 
+  // adjuntos: se suben al host de la sesión y su ruta cae en la caja (los agentes leen imágenes/PDF por ruta)
+  const fileRef = useRef<HTMLInputElement>(null);
+  const [uploading, setUploading] = useState(false);
+  const attachFile = async (file: File) => {
+    if (!selected) return;
+    if (uploading) { onToast?.("espera, hay una subida en curso", false); return; }
+    const kind = attachKind(file.name, file.type);
+    if (kind === null) { onToast?.(`formato no soportado: ${file.name || file.type || "archivo sin nombre"}`, false, 10000); return; }
+    if (file.size > UPLOAD_MAX_MB * 1024 * 1024) { onToast?.(`archivo demasiado grande (máx ${UPLOAD_MAX_MB}MB)`, false, 10000); return; }
+    const sentKey = selectedKey;
+    setUploading(true);
+    const r = await uploadFile(attachUploadName(file.name, file.type, kind), file, selected.agent.host);
+    setUploading(false);
+    if (!r?.ok || !r.path) { onToast?.(r?.err ? `error: ${r.err}` : "no se pudo subir el archivo", false, 10000); return; }
+    if (keyRef.current !== sentKey) { onToast?.("cambiaste de sesión: el adjunto no se añadió", false, 10000); return; }
+    const intro = kind === "pdf" ? "Lee este PDF" : kind === "audio" ? "Aquí tienes un audio" : "Mira este screenshot";
+    setLineText((t) => (t.trim() ? `${t.trimEnd()} ${r.path}` : `${intro}: ${r.path}`));
+    onToast?.("adjunto listo — pulsa Enter para enviarlo", true);
+  };
+  const attachFrom = (items: DataTransferItemList | undefined, files: FileList | undefined) => {
+    const item = Array.from(items ?? []).find((i) => i.kind === "file" && (i.type.startsWith("image/") || i.type === "application/pdf"));
+    const f = item?.getAsFile() ?? files?.[0];
+    if (f) void attachFile(f);
+    return !!f;
+  };
+
+  // tamaño de letra de la terminal central (misma clave que la hoja completa)
+  const [fontPx, setFontPx] = useState(() => {
+    try { return clampFont(parseInt(localStorage.getItem(FONT_KEY) ?? "", 10)); } catch { return FONT_DEFAULT; }
+  });
+  const bumpFont = (delta: number) => setFontPx((px) => {
+    const next = clampFont(px + delta);
+    try { localStorage.setItem(FONT_KEY, String(next)); } catch { /* modo privado */ }
+    return next;
+  });
+
+  const launchable = useMemo(() => agents.filter((a) => a.online && (a.launchable || (a.panes?.length ?? 0) > 0)), [agents]);
+
   const sessionForTile: Session | null = selected;
   const openable = pickOpenableAgent(agents);
 
@@ -270,29 +317,46 @@ export default function AgentsSpaces({ agents, onOpen, onOpenPane, onToast, onOp
 
   return (
     <div className="flex min-h-0 flex-1 flex-col overflow-x-hidden">
-      <div className="flex shrink-0 flex-wrap items-start justify-between gap-3 border-b border-ink-line px-4 py-4 sm:px-6">
-        <div className="flex min-w-0 items-start gap-2">
+      <div className="flex shrink-0 items-center justify-between gap-3 border-b border-ink-line px-3 py-1.5 sm:px-4">
+        <div className="flex min-w-0 items-center gap-2">
           {!isDesktop && (
-            <button
-              type="button"
-              onClick={() => setDrawerOpen(true)}
-              className="mt-0.5 shrink-0 text-white/55 hover:text-white lg:hidden"
-              aria-label="abrir lista de espacios"
-            >
+            <button type="button" onClick={() => setDrawerOpen(true)} className="shrink-0 text-white/55 hover:text-white lg:hidden" aria-label="abrir lista de espacios">
               <MenuIcon className="h-5 w-5" />
             </button>
           )}
-          <div className="min-w-0">
-            <h1 className="flex items-center gap-2 text-xl font-semibold tracking-tight">
-              <img src={`${import.meta.env.BASE_URL}logo.png`} alt="" className="h-6 w-6 shrink-0 object-contain" />
-              Agents View
-            </h1>
-            <p className="font-mono text-[11px] text-white/45">
-              {sessions.length} {sessions.length === 1 ? "sesión" : "sesiones"} · diseño Espacios
-            </p>
-          </div>
+          <img src={`${import.meta.env.BASE_URL}logo.png`} alt="" className="h-5 w-5 shrink-0 object-contain" />
+          <h1 className="truncate text-sm font-semibold tracking-tight">Agents View</h1>
+          <span className="hidden shrink-0 font-mono text-[10px] text-white/40 sm:inline">
+            {sessions.length} {sessions.length === 1 ? "sesión" : "sesiones"}
+          </span>
         </div>
-        <AgentsLayoutToggle />
+        <div className="flex shrink-0 items-center gap-2">
+          <div className="relative">
+            <button type="button" onClick={() => setLaunchMenu((open) => !open)} aria-expanded={launchMenu} title="abrir una sesión nueva"
+              className="rounded-lg border border-ink-line px-2.5 py-1 font-mono text-[10px] text-white/70 transition hover:border-accent/50 hover:text-accent">
+              + nueva
+            </button>
+            {launchMenu && (
+              <>
+                <div className="fixed inset-0 z-40" onClick={() => setLaunchMenu(false)} aria-hidden />
+                <ul className="absolute right-0 top-full z-50 mt-1 max-h-[60vh] w-56 overflow-y-auto rounded-lg border border-ink-line bg-ink-850 p-1 shadow-xl">
+                  {launchable.length === 0 && <li className="px-2 py-1.5 font-mono text-[10px] text-white/40">ningún agente disponible</li>}
+                  {launchable.map((a) => (
+                    <li key={agentKey(a)}>
+                      <button type="button" onClick={() => { setLaunchMenu(false); onOpen(a); }}
+                        className="flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left font-mono text-[11px] text-white/80 hover:bg-accent/10 hover:text-white">
+                        <AgentLogo id={a.id} logo={a.logo} online={a.online} className="h-4 w-4 shrink-0" />
+                        <span className="min-w-0 flex-1 truncate">{a.name}</span>
+                        <span className="shrink-0 text-[10px] text-white/35">{a.host ?? "local"}</span>
+                      </button>
+                    </li>
+                  ))}
+                </ul>
+              </>
+            )}
+          </div>
+          <AgentsLayoutToggle />
+        </div>
       </div>
 
       <div className="relative flex min-h-0 flex-1">
@@ -320,8 +384,11 @@ export default function AgentsSpaces({ agents, onOpen, onOpenPane, onToast, onOp
         <div className="flex min-h-0 min-w-0 flex-1 flex-col">
           {sessionForTile ? (
             <>
-              <div className="flex min-h-0 flex-1 flex-col px-3 py-3 sm:px-4">
+              <div className="flex min-h-0 flex-1 flex-col px-2 py-2 sm:px-3"
+                onDragOver={(e) => { if (e.dataTransfer.types.includes("Files")) e.preventDefault(); }}
+                onDrop={(e) => { if (attachFrom(e.dataTransfer.items, e.dataTransfer.files)) e.preventDefault(); }}>
                 <PaneTile
+                  fontPx={fontPx}
                   key={selectedKey}
                   session={sessionForTile}
                   focused
@@ -337,7 +404,14 @@ export default function AgentsSpaces({ agents, onOpen, onOpenPane, onToast, onOp
               </div>
               <div className="shrink-0 border-t border-ink-line px-3 py-2 pb-[max(0.5rem,env(safe-area-inset-bottom))] sm:px-4">
                 <div className="flex gap-2">
+                  <input ref={fileRef} type="file" accept="image/*,application/pdf,.pdf,audio/*,.mp3,.m4a,.wav" className="hidden"
+                    onChange={(e) => { const f = e.target.files?.[0]; if (f) void attachFile(f); e.target.value = ""; }} />
+                  <button type="button" onClick={() => fileRef.current?.click()} disabled={uploading} className={TOOL_BTN}
+                    aria-label="adjuntar imagen, PDF o audio" title="adjuntar imagen, PDF o audio (también puedes pegar o arrastrar)">
+                    {uploading ? "…" : "📎"}
+                  </button>
                   <input
+                    onPaste={(e) => { if (attachFrom(e.clipboardData.items, undefined)) e.preventDefault(); }}
                     value={lineText}
                     onChange={(e) => setLineText(e.target.value)}
                     spellCheck={false}
@@ -352,10 +426,12 @@ export default function AgentsSpaces({ agents, onOpen, onOpenPane, onToast, onOp
                     }}
                     className="min-w-0 flex-1 rounded-lg border border-ink-line bg-ink-850/60 px-2.5 py-2 font-mono text-[11px] text-white placeholder:text-white/25 focus:border-accent/50 focus:outline-none"
                   />
+                  <button type="button" onClick={() => bumpFont(-1)} disabled={fontPx <= FONT_MIN} className={TOOL_BTN} aria-label="letra más pequeña" title={`letra más pequeña (${fontPx}px)`}>A−</button>
+                  <button type="button" onClick={() => bumpFont(1)} disabled={fontPx >= FONT_MAX} className={TOOL_BTN} aria-label="letra más grande" title={`letra más grande (${fontPx}px)`}>A+</button>
                   <button
                     type="button"
                     onClick={() => onOpenPane(sessionForTile.agent, sessionForTile.pane.paneId)}
-                    className="shrink-0 rounded-lg border border-ink-line px-3 py-2 font-mono text-[11px] text-white/70 transition hover:border-accent/50 hover:text-accent"
+                    className={TOOL_BTN}
                   >
                     Expandir
                   </button>

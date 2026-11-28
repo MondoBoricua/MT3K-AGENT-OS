@@ -125,3 +125,12 @@ test("sessionDisplayName prefers pane name then basename", () => {
   assert.equal(sessionDisplayName(s1), "feat");
   assert.equal(sessionDisplayName(s2), "bar");
 });
+test("attachUploadName keeps real names and gives pasted files an extension", async () => {
+  const { attachUploadName } = await import("../src/lib/attach-kind.ts");
+  assert.equal(attachUploadName("foto.JPG", "image/jpeg", "image"), "foto.JPG");
+  assert.equal(attachUploadName("", "image/png", "image"), "screenshot.png");
+  assert.equal(attachUploadName("", "image/jpeg", "image"), "screenshot.jpg");
+  assert.equal(attachUploadName("image", "image/webp", "image"), "image.webp");
+  assert.equal(attachUploadName("", "application/pdf", "pdf"), "documento.pdf");
+  assert.equal(attachUploadName("", "audio/mp4", "audio"), "audio.m4a");
+});

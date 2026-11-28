@@ -372,8 +372,8 @@ export default function App() {
 
       {/* main */}
       <main className="flex min-w-0 flex-1 flex-col">
-        <header style={{ paddingTop: "calc(0.75rem + env(safe-area-inset-top))" }}
-          className="flex items-center justify-between gap-3 border-b border-ink-line px-4 py-3 sm:px-6">
+        <header style={{ paddingTop: `calc(${page === "Agents View" ? "0.375rem" : "0.75rem"} + env(safe-area-inset-top))` }}
+          className={`flex items-center justify-between gap-3 border-b border-ink-line px-4 sm:px-6 ${page === "Agents View" ? "py-1.5" : "py-3"}`}>
           <div className="flex min-w-0 items-center gap-3">
             <button onClick={() => setNavOpen(true)} aria-label="abrir menú" className="text-white/60 hover:text-white lg:hidden"><MenuIcon className="h-5 w-5" /></button>
             <button onClick={toggleNavHidden} aria-label={navHidden ? "mostrar menú" : "esconder menú"} title={navHidden ? "mostrar menú" : "esconder menú"} aria-pressed={navHidden} className="hidden text-white/50 hover:text-white lg:block"><MenuIcon className="h-5 w-5" /></button>

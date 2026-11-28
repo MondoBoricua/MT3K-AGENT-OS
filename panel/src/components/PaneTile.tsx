@@ -32,6 +32,8 @@ type Props = {
   hideHeaderExpand?: boolean;
   /** Llena el alto del contenedor padre (flex) */
   fillHeight?: boolean;
+  /** Tamaño de letra de la terminal (por defecto el del mosaico) */
+  fontPx?: number;
 };
 
 const TONE_CLS = {
@@ -43,7 +45,7 @@ const TONE_CLS = {
 
 const TILE_FONT_PX = 12;
 
-export default function PaneTile({ session, focused, tickMs, onFocus, onExpand, onRemove, onToast, onOpenPath, hideRemove, hideHeaderExpand, fillHeight }: Props) {
+export default function PaneTile({ session, focused, tickMs, onFocus, onExpand, onRemove, onToast, onOpenPath, hideRemove, hideHeaderExpand, fillHeight, fontPx = TILE_FONT_PX }: Props) {
   const { agent, pane } = session;
   const host = agent.host;
   const links = useTerminalLinks({ cwd: pane.cwd, host, onOpenPath });
@@ -124,8 +126,8 @@ export default function PaneTile({ session, focused, tickMs, onFocus, onExpand, 
         resizeTimer.current = null;
         const pre = measure();
         if (isHerdrPane(pane) || !pre || pre.clientWidth <= 0 || pre.clientHeight <= 0) return; // Herdr: sin /api/pane-resize
-        const lh = measuredLineHeightPx(pre, TILE_FONT_PX);
-        const cols = Math.min(220, Math.max(60, Math.floor((pre.clientWidth - 24) / (0.62 * TILE_FONT_PX))));
+        const lh = measuredLineHeightPx(pre, fontPx);
+        const cols = Math.min(220, Math.max(60, Math.floor((pre.clientWidth - 24) / (0.62 * fontPx))));
         const rows = Math.min(80, Math.max(20, Math.floor(pre.clientHeight / lh)));
         const prev = lastResize.current;
         if (prev && prev.cols === cols && prev.rows === rows) return;
@@ -143,7 +145,7 @@ export default function PaneTile({ session, focused, tickMs, onFocus, onExpand, 
       ro.disconnect();
       if (resizeTimer.current) clearTimeout(resizeTimer.current);
     };
-  }, [pane.paneId, host, renderer]);
+  }, [pane.paneId, host, renderer, fontPx]);
 
   const onScroll = () => {
     const el = termRef.current;
@@ -239,11 +241,11 @@ export default function PaneTile({ session, focused, tickMs, onFocus, onExpand, 
         </div>
       </header>
 
-      <div ref={previewRef} className="relative flex min-h-0 flex-1 flex-col" style={renderer === "xterm" ? { fontSize: TILE_FONT_PX, lineHeight: 1 } : undefined}>
+      <div ref={previewRef} className="relative flex min-h-0 flex-1 flex-col" style={renderer === "xterm" ? { fontSize: fontPx, lineHeight: 1 } : undefined}>
         {renderer === "xterm" ? (
           <TerminalBoundary onFailure={() => setFailed(true)}>
             <Suspense fallback={<div className="flex-1 bg-black" />}>
-              <XtermView key={`${host}|${pane.paneId}`} ref={xtermRef} lines={term} fontSize={TILE_FONT_PX}
+              <XtermView key={`${host}|${pane.paneId}`} ref={xtermRef} lines={term} fontSize={fontPx}
                 branches={links.branches} onLinkClick={links.onClick} scrollback={500}
                 onScrolledUp={setScrolledUp} />
             </Suspense>
@@ -252,7 +254,7 @@ export default function PaneTile({ session, focused, tickMs, onFocus, onExpand, 
           ref={termRef}
           onScroll={onScroll}
           onClick={links.onClick}
-          style={{ fontSize: TILE_FONT_PX }}
+          style={{ fontSize: fontPx }}
           className="flex-1 overflow-y-auto overscroll-contain overflow-x-hidden whitespace-pre-wrap break-words bg-black px-2.5 py-2 font-mono leading-none text-white/90"
         >
           {term.length > 0 && !(term.length === 1 && term[0] === "")
