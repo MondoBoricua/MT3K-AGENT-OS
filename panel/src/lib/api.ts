@@ -152,6 +152,18 @@ export type LaunchBackendState = { ok: boolean; backend: LaunchBackend; explicit
 // dónde abre sesiones NUEVAS el host LOCAL (los hosts federados siguen su propio ajuste)
 export const getLaunchBackend = () => jget<LaunchBackendState>("/api/launch-backend");
 export const setLaunchBackend = (backend: LaunchBackend) => jpost<{ ok: boolean; backend?: LaunchBackend; err?: string }>("/api/launch-backend", { backend });
+export type NetworkScope = "lan" | "local";
+export interface NetworkState {
+  ok: boolean;
+  scope: NetworkScope;
+  forced: boolean;
+  canChange: boolean;
+  tokenSet: boolean;
+  urls: string[];
+  err?: string;
+}
+export const getNetwork = () => jget<NetworkState>("/api/network");
+export const setNetwork = (scope: NetworkScope) => jpost<{ ok: boolean; scope?: NetworkScope; err?: string }>("/api/network", { scope });
 export const getMacros = () => jget<{ macros: string[] }>("/api/macros");
 // start a web-UI agent's server on its host (federation-aware via ?host=)
 export const webStart = (agentId: string, host?: string) => jpost<{ ok: boolean; already?: boolean; err?: string }>(`/api/web-start${hostQ(host)}`, { agentId });

@@ -425,6 +425,11 @@ gitignored, ships as `*.example.json` templates, and the server falls back to em
 - **Set `MT3K_TOKEN`** (see [Auth token](#auth-token-recommended)). The API launches agents and types
   into tmux panes — never expose `:4288` beyond a trusted LAN without the token (and ideally a
   reverse proxy or VPN on top).
+- **Bind scope (`Acceso al panel` / `MT3K_LOCAL_ONLY`)**: by default (`lan`), the server and web-UI
+  proxies listen on all interfaces. In **Settings → Acceso al panel** you can switch a host to
+  `local` (`127.0.0.1` only) — stored in `data/network.json`, changeable only from loopback, and
+  re-bound live without restarting the process. Set `MT3K_LOCAL_ONLY=1` (always `127.0.0.1`) or
+  `MT3K_LOCAL_ONLY=0` (always `lan`) in the service environment to lock the setting.
 - Run it under **systemd with `KillMode=process`** (snippet in the Auth section) so service restarts
   don't kill the agents' tmux sessions.
 - Target needs: node ≥ 22, tmux, pnpm (one-time panel build), and optionally graphify to graph repos
@@ -502,6 +507,7 @@ Las operaciones responden **400** con `err` cuando el adaptador del agente no la
 | `GET /api/restore-config` · `POST /api/restore-config` | reads or updates `data/restore.json` (`{ auto: boolean }`) for automatic restore 20s after server startup |
 | `POST /api/kill` | kills a tmux pane (`{ paneId }`); when it was the session's last pane, removes the session from `data/session-snapshot.json` (through the ledger queue, before answering; then reconciles in the background) |
 | `GET /api/launch-backend` · `POST /api/launch-backend` | reads / sets where new sessions open on this host (`{ backend: "tmux" \| "herdr" }`, stored in `data/launch-backend.json`); the GET also reports whether Herdr is installed, its core is running and its window is reachable. `POST /api/kill` on a Herdr terminal the panel did not open answers **409** `needsConfirm` unless the body carries `force: true` |
+| `GET /api/network` · `POST /api/network` | reads / sets the host's bind scope (`{ scope: "lan" \| "local" }`, stored in `data/network.json`) and re-binds the server + web-UI proxies live without restarting. `POST` is loopback-only (**403** otherwise) and returns **409** when locked by `MT3K_LOCAL_ONLY` |
 | `POST /api/broadcast` | `{ text }` → pasted into every live agent pane, here and on federated hosts |
 | `GET /api/macros` | quick prompts for the compose bar (`data/macros.json` or defaults) |
 

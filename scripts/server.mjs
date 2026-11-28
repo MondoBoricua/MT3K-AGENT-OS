@@ -30,6 +30,7 @@
  *   GET|POST /api/restore-config          → read/toggle automatic session restore on startup (data/restore.json)
  *   GET|POST /api/launch-backend          → where NEW sessions are created: herdr if installed, else tmux, unless a choice is saved (data/launch-backend.json);
  *                                         herdr only when a core is already running (never started), else tmux + `fallback`
+ *   GET|POST /api/network                 → panel bind scope (lan | local, data/network.json or MT3K_LOCAL_ONLY); POST is loopback-only
  *   GET  /api/logs[?days=N]               → data/logs/*.md, newest first; N = only the newest N days
  *   GET  /api/usage[?fresh=1]             → subscription quota per agent account (needs the agent-usage CLI)
  *   GET  /api/skills                      → reads ~/.agents/skills SKILL.md frontmatter (Skills page)
@@ -100,6 +101,8 @@ import { createHerdr9Panes } from "./lib/herdr9-panes.mjs";
 import { createHerdr9Launcher } from "./lib/herdr9-launch.mjs";
 import { containsHerdrId, createHerdrMulti, createHerdrMultiLauncher, isHerdrId } from "./lib/herdr-multi.mjs";
 import { LAUNCH_BACKENDS, resolveLaunchBackend } from "./lib/launch-backend.mjs";
+import { NETWORK_SCOPES, isLoopbackAddress, networkUrls, resolveNetworkScope } from "./lib/network-scope.mjs";
+import { createRelistenQueue, listenOptionsForScope, relistenServer } from "./lib/network-relisten.mjs";
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
 const DIST = join(ROOT, "panel", "dist");
@@ -108,6 +111,7 @@ const PANE_LABELS_FILE = join(ROOT, "data", "pane-labels.json");
 const SNAPSHOT_FILE = join(ROOT, "data", "session-snapshot.json");
 const RESTORE_CFG_FILE = join(ROOT, "data", "restore.json");
 const LAUNCH_BACKEND_FILE = join(ROOT, "data", "launch-backend.json");
+const NETWORK_FILE = join(ROOT, "data", "network.json");
 const SKILLS_DIR = join(homedir(), ".agents", "skills");
 const GRAPHIFY = [join(homedir(), ".local/bin/graphify"), "graphify"].find((p) => p === "graphify" || existsSync(p));
 const PORT = Number(process.env.MT3K_PORT) || 4288;
@@ -1075,6 +1079,27 @@ function writeLaunchBackend(backend) {
   renameSync(tmp, LAUNCH_BACKEND_FILE);
 }
 
+function readNetworkScope() {
+  let raw = null;
+  try { raw = existsSync(NETWORK_FILE) ? readFileSync(NETWORK_FILE, "utf8") : null; } catch { raw = null; }
+  return resolveNetworkScope(raw, process.env.MT3K_LOCAL_ONLY);
+}
+function writeNetworkScope(scope) {
+  mkdirSync(dirname(NETWORK_FILE), { recursive: true });
+  const tmp = `${NETWORK_FILE}.mt3k-tmp-${process.pid}-${Date.now()}`;
+  writeFileSync(tmp, JSON.stringify({ scope }, null, 2) + "\n", "utf8");
+  renameSync(tmp, NETWORK_FILE);
+}
+const networkServers = [];
+const relistenQueue = createRelistenQueue();
+function relistenAllServers(scope) {
+  return relistenQueue(async () => {
+    for (const entry of networkServers) {
+      await relistenServer({ ...entry, scope });
+    }
+  });
+}
+
 setInterval(() => { saveCurrentSnapshot().catch(() => {}); }, 60000).unref();
 
 // scan for graphified repos that aren't tracked yet: ~/Developer (deep) + home top-level (shallow,
@@ -1991,6 +2016,38 @@ async function api(req, res, path) {
     return sendJSON(res, 200, { ok: true, backend: (await readLaunchBackend()).backend });
   }
 
+  if (path === "/api/network" && req.method === "GET") {
+    const { scope, forced } = readNetworkScope();
+    const canChange = !forced && isLoopbackAddress(req.socket?.remoteAddress);
+    return sendJSON(res, 200, {
+      ok: true,
+      scope,
+      forced,
+      canChange,
+      tokenSet: Boolean(TOKEN),
+      urls: networkUrls(networkInterfaces(), PORT, scope),
+    });
+  }
+
+  if (path === "/api/network" && req.method === "POST") {
+    if (!isLoopbackAddress(req.socket?.remoteAddress)) {
+      return sendJSON(res, 403, { ok: false, err: "solo se puede cambiar desde el propio equipo" });
+    }
+    if (readNetworkScope().forced) {
+      return sendJSON(res, 409, { ok: false, err: "fijado por la variable MT3K_LOCAL_ONLY del servicio" });
+    }
+    const { scope } = await body(req);
+    if (!NETWORK_SCOPES.includes(scope)) {
+      return sendJSON(res, 400, { ok: false, err: "scope inválido (lan | local)" });
+    }
+    writeNetworkScope(scope);
+    logEvent(`network · ${scope}`);
+    res.once("finish", () => {
+      setImmediate(() => { void relistenAllServers(scope); });
+    });
+    return sendJSON(res, 200, { ok: true, scope });
+  }
+
   if (path === "/api/restore-config" && req.method === "POST") {
     const { auto } = await body(req);
     writeRestoreConfig(Boolean(auto));
@@ -2896,7 +2953,7 @@ const authorized = (req) => {
   return new URL(req.url, "http://x").searchParams.get("t") === TOKEN;
 };
 
-createServer(async (req, res) => {
+const mainServer = createServer(async (req, res) => {
   const path = decodeURIComponent(new URL(req.url, "http://x").pathname);
   if (req.method === "OPTIONS") { res.writeHead(204, { "access-control-allow-origin": "*", "access-control-allow-headers": "content-type,authorization", "access-control-allow-methods": "GET,POST,OPTIONS" }); return res.end(); }
   try {
@@ -2911,7 +2968,13 @@ createServer(async (req, res) => {
   } catch (e) {
     sendJSON(res, 500, { ok: false, err: String(e) });
   }
-}).listen(PORT, () => console.log(`MT3K Agent OS server → http://localhost:${PORT}`));
+});
+{
+  const { scope } = readNetworkScope();
+  const logMain = () => console.log(`MT3K Agent OS server → http://localhost:${PORT} (${scope})`);
+  networkServers.push({ server: mainServer, port: PORT, label: "main", onListening: () => console.log(`MT3K Agent OS server → http://localhost:${PORT} (${readNetworkScope().scope})`) });
+  mainServer.listen(listenOptionsForScope(PORT, scope), logMain);
+}
 
 // start/stop a web-UI tool on THIS host. Start prefers the host's systemd unit, then a
 // Windows hidden scheduled task (a naked detached spawn opens a console window the user
@@ -3251,6 +3314,9 @@ async function proxyTlsOptions() {
       socket.on("error", () => up.destroy());
     });
     srv.on("error", () => {});
-    srv.listen(def.webProxy, () => console.log(`  ${def.name} web UI proxied → ${tls ? "https" : "http"}://:${def.webProxy} → 127.0.0.1:${def.web}`));
+    const proxyScope = readNetworkScope().scope;
+    const logProxy = () => console.log(`  ${def.name} web UI proxied → ${tls ? "https" : "http"}://:${def.webProxy} → 127.0.0.1:${def.web} (${readNetworkScope().scope})`);
+    networkServers.push({ server: srv, port: def.webProxy, label: `${def.name} webProxy`, onListening: logProxy });
+    srv.listen(listenOptionsForScope(def.webProxy, proxyScope), logProxy);
   }
 })();

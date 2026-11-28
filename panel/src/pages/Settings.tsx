@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import type { Manifest } from "../types";
 import { herdrChoice } from "../lib/herdr-pane";
-import { getStatus, removeProject, reingest, getHosts, saveHost, removeHost, toggleHost, moveHost, updateFleet, getMacros, saveMacros, getRestoreConfig, setRestoreConfig, getLaunchBackend, setLaunchBackend, type LaunchBackend, type LaunchBackendState, type SystemStatus, type FedHost } from "../lib/api";
+import { getStatus, removeProject, reingest, getHosts, saveHost, removeHost, toggleHost, moveHost, updateFleet, getMacros, saveMacros, getRestoreConfig, setRestoreConfig, getLaunchBackend, setLaunchBackend, getNetwork, setNetwork, type LaunchBackend, type LaunchBackendState, type NetworkScope, type NetworkState, type SystemStatus, type FedHost } from "../lib/api";
 import { fmt } from "../lib/ui";
 import { loadSoundSettings, saveSoundSettings, type SoundSettings } from "../lib/alert-sounds";
 import { playAlertSequence, unlockAudio } from "../lib/alert-audio";
@@ -114,6 +114,34 @@ export default function Settings({ manifest, onChanged }: { manifest: Manifest |
     setLaunchBackendSaving(false);
   };
   const herdrOpt = herdrChoice(launchBackend?.herdr);
+
+  // alcance de red del servidor (data/network.json): solo este equipo (local) | red local (lan)
+  const [network, setNetworkState] = useState<NetworkState | null>(null);
+  const [networkMsg, setNetworkMsg] = useState("");
+  const [networkSaving, setNetworkSaving] = useState(false);
+  useEffect(() => { getNetwork().then((r) => { if (r?.ok) setNetworkState(r); }); }, []);
+  const doSetNetwork = async (next: NetworkScope) => {
+    if (!network || networkSaving || network.forced || !network.canChange || next === network.scope) return;
+    setNetworkSaving(true);
+    setNetworkMsg("");
+    const r = await setNetwork(next);
+    if (r?.ok) {
+      const stored = r.scope ?? next;
+      setNetworkState((cur) => (cur ? { ...cur, scope: stored } : cur));
+      setNetworkMsg(stored === "local" ? "✓ el panel solo responde en este equipo" : "✓ el panel ya responde en la red local");
+      for (let attempt = 0; attempt < 3; attempt++) {
+        await new Promise((resolve) => setTimeout(resolve, 150 + attempt * 150));
+        const fresh = await getNetwork();
+        if (fresh?.ok) {
+          setNetworkState(fresh);
+          break;
+        }
+      }
+    } else {
+      setNetworkMsg(r?.err ?? "error al guardar");
+    }
+    setNetworkSaving(false);
+  };
   const doToggleHost = async (h: FedHost) => {
     const r = await toggleHost(h.id, !h.disabled);
     if (!r?.ok) setHMsg(r?.err ?? "no se pudo cambiar el estado");
@@ -316,6 +344,44 @@ export default function Settings({ manifest, onChanged }: { manifest: Manifest |
             )}
             <p className="mt-2 text-xs text-white/45">Vale para las sesiones nuevas de este host; los hosts federados siguen su propio ajuste.</p>
             {launchBackendMsg && <p className="mt-2 font-mono text-[11px] text-white/55">{launchBackendMsg}</p>}
+          </div>
+
+          <div className="mt-5 border-t border-ink-line pt-4">
+            <div className="mb-2 text-sm text-white/85">Acceso al panel</div>
+            <div role="radiogroup" aria-label="Acceso al panel" className="flex gap-2">
+              {([["local", "Solo este equipo"], ["lan", "Red local"]] as const).map(([value, label]) => {
+                const on = network?.scope === value;
+                return (
+                  <button key={value} type="button" role="radio" aria-checked={on}
+                    disabled={!network || networkSaving || network.forced || !network.canChange}
+                    onClick={() => void doSetNetwork(value)}
+                    className={`rounded-lg border px-3 py-1.5 font-mono text-xs transition disabled:cursor-not-allowed disabled:opacity-40 ${on ? "border-accent/60 bg-accent/12 text-accent" : "border-ink-line text-white/70 hover:border-accent/50 hover:text-accent"}`}>
+                    {label}
+                  </button>
+                );
+              })}
+            </div>
+            {network?.scope === "lan" && network.urls.length > 0 && (
+              <p className="mt-2 font-mono text-[11px] text-white/55">
+                Accesible en: {network.urls.join(" · ")}
+              </p>
+            )}
+            {network?.scope === "lan" && !network.tokenSet && (
+              <p className="mt-2 rounded-lg border border-amber-400/30 bg-amber-400/10 px-3 py-2 text-xs text-amber-200">
+                Cualquiera en esta red puede abrir el panel y escribir en tus terminales. Para protegerlo, arranca el servidor con MT3K_TOKEN.
+              </p>
+            )}
+            {network?.forced && (
+              <p className="mt-2 font-mono text-[11px] text-white/55">
+                Fijado por la variable MT3K_LOCAL_ONLY del servicio.
+              </p>
+            )}
+            {network && !network.forced && !network.canChange && (
+              <p className="mt-2 font-mono text-[11px] text-white/55">
+                Solo se puede cambiar desde el propio equipo (http://localhost:{st?.port ?? 4288}).
+              </p>
+            )}
+            {networkMsg && <p className="mt-2 font-mono text-[11px] text-white/55">{networkMsg}</p>}
           </div>
         </div>
 
