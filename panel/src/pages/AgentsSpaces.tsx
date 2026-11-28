@@ -9,6 +9,7 @@ import {
   buildHostGroups,
   buildStatusGroups,
   flattenSessions,
+  formatAgo,
   folderAccentColor,
   folderInitial,
   resolveSelectedSession,
@@ -111,11 +112,12 @@ type SidebarProps = {
   hostGroups: ReturnType<typeof buildHostGroups>;
   statusGroups: ReturnType<typeof buildStatusGroups>;
   selected: SpaceSession | null;
+  nowMs: number;
   onPickFolder: (folder: SpaceFolder) => void;
   onPickSession: (s: SpaceSession) => void;
 };
 
-function SpacesSidebar({ hostGroups, statusGroups, selected, onPickFolder, onPickSession }: SidebarProps) {
+function SpacesSidebar({ hostGroups, statusGroups, selected, nowMs, onPickFolder, onPickSession }: SidebarProps) {
   const selKey = selected ? selectionToken(selected.agent, selected.pane.paneId) : "";
   return (
     <div className="flex h-full min-h-0 flex-col divide-y divide-ink-line">
@@ -177,6 +179,7 @@ function SpacesSidebar({ hostGroups, statusGroups, selected, onPickFolder, onPic
                   const st = paneStatus(s.pane);
                   const tone = statusTone(st);
                   const active = key === selKey;
+                  const ago = formatAgo(s.pane.activeMs, nowMs);
                   return (
                     <li key={key}>
                       <button
@@ -187,8 +190,10 @@ function SpacesSidebar({ hostGroups, statusGroups, selected, onPickFolder, onPic
                         }`}
                       >
                         <AgentLogo id={s.agent.id} logo={s.agent.logo} online={s.agent.online} className="h-4 w-4 shrink-0" />
-                        <span className="min-w-0 flex-1 truncate font-mono text-[11px] text-white">{sessionDisplayName(s)}</span>
+                        <span className={`min-w-0 truncate font-mono text-[11px] text-white ${s.pane.title ? "shrink" : "flex-1"}`}>{sessionDisplayName(s)}</span>
+                        {s.pane.title && <span title={s.pane.title} className="min-w-0 flex-1 truncate font-mono text-[10px] text-white/45">{s.pane.title}</span>}
                         <span className="shrink-0 font-mono text-[10px] text-white/35">{s.agent.host ?? "local"}</span>
+                        {ago && <span className="shrink-0 font-mono text-[10px] text-white/35">{ago}</span>}
                         <span title={`${statusLabel(st)}${s.pane.statusRule ? ` · ${s.pane.statusRule}` : ""}`} className={`h-2 w-2 shrink-0 rounded-full ${DOT_CLS[tone]}`} />
                       </button>
                     </li>
@@ -206,6 +211,11 @@ function SpacesSidebar({ hostGroups, statusGroups, selected, onPickFolder, onPic
 export default function AgentsSpaces({ agents, onOpen, onOpenPane, onToast, onOpenPath }: Props) {
   const isDesktop = useMediaQuery(DESKTOP_QUERY);
   const [drawerOpen, setDrawerOpen] = useState(false);
+  const [nowMs, setNowMs] = useState(Date.now);
+  useEffect(() => {
+    const interval = setInterval(() => setNowMs(Date.now()), 30_000);
+    return () => clearInterval(interval);
+  }, []);
   const sessions = useMemo(() => flattenSessions(agents), [agents]);
   const hostGroups = useMemo(() => buildHostGroups(agents), [agents]);
   const statusGroups = useMemo(() => buildStatusGroups(sessions), [sessions]);
@@ -318,6 +328,7 @@ export default function AgentsSpaces({ agents, onOpen, onOpenPane, onToast, onOp
       hostGroups={hostGroups}
       statusGroups={statusGroups}
       selected={selected}
+      nowMs={nowMs}
       onPickFolder={pickFolder}
       onPickSession={pickSession}
     />

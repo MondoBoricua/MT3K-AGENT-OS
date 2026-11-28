@@ -10,6 +10,7 @@ import {
   folderAccentColor,
   folderHasBlocked,
   folderInitial,
+  formatAgo,
   hostDisplayLabel,
   hostKeyOf,
   parseSelectionToken,
@@ -133,4 +134,15 @@ test("attachUploadName keeps real names and gives pasted files an extension", as
   assert.equal(attachUploadName("image", "image/webp", "image"), "image.webp");
   assert.equal(attachUploadName("", "application/pdf", "pdf"), "documento.pdf");
   assert.equal(attachUploadName("", "audio/mp4", "audio"), "audio.m4a");
+});
+
+test("formatAgo: elapsed time boundaries and clock skew", () => {
+  const now = 1795895129226;
+  for (const [elapsed, expected] of [
+    [-60_001, ""], [-60_000, "ahora"], [0, "ahora"], [59_999, "ahora"],
+    [60_000, "1m"], [300_000, "5m"], [3_599_999, "59m"],
+    [3_600_000, "1h"], [10_800_000, "3h"], [86_399_999, "23h"],
+    [86_400_000, "1d"], [172_800_000, "2d"],
+  ] as const) assert.equal(formatAgo(now - elapsed, now), expected);
+  for (const active of [undefined, NaN, Infinity, 0, -1]) assert.equal(formatAgo(active, now), "");
 });

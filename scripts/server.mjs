@@ -524,7 +524,7 @@ const tmuxNoServer = (r) => !r.ok && tmuxServerAbsent(r.err || "");
 
 // map each tmux pane to the agent CLI actually running inside it (auto-discovery, nothing hardcoded)
 async function discoverPanes(descendants) {
-  const fmt = "#{pane_id}|#{pane_pid}|#{session_name}:#{window_index}.#{pane_index}|#{window_name}|#{pane_current_path}|#{pane_current_command}|#{pane_title}";
+  const fmt = "#{window_activity}|#{pane_id}|#{pane_pid}|#{session_name}:#{window_index}.#{pane_index}|#{window_name}|#{pane_current_path}|#{pane_current_command}|#{pane_title}";
   const r = await run(TMUX_BIN, ["list-panes", "-a", "-F", fmt], ROOT, 5000);
   if (tmuxNoServer(r)) {
     lastListPanesOk = true;
@@ -545,13 +545,14 @@ async function discoverPanes(descendants) {
   const panes = [];
   for (const line of r.out.split("\n")) {
     const parts = line.split("|");
-    if (parts.length < 6) continue;
-    const [tmuxPaneId, panePid, label, window, cwd, command] = parts;
-    const title = parts.slice(6).join("|") || "";
+    if (parts.length < 7) continue;
+    const [activity, tmuxPaneId, panePid, label, window, cwd, command] = parts;
+    const activeMs = Number(activity) * 1000;
+    const title = parts.slice(7).join("|") || "";
     const paneId = IS_WIN ? label : tmuxPaneId;
     const comms = descendants(+panePid);
     comms.add(base(command)); // also count the pane's own foreground command
-    panes.push({ paneId, panePid: Number(panePid) || null, label, window, cwd: tildify(cwd), command, title, comms: [...comms] });
+    panes.push({ paneId, panePid: Number(panePid) || null, label, window, cwd: tildify(cwd), command, title, comms: [...comms], ...(Number.isFinite(activeMs) && activeMs > 0 ? { activeMs } : {}) });
   }
   return panes;
 }
@@ -617,7 +618,7 @@ async function detectAgentsImpl() {
     }
     if (a.id === "shell") {
       const shellPanes = panes.filter((pn) => pn.label.startsWith("mt3k-shell-"))
-        .map((pn) => ({ paneId: pn.paneId, panePid: pn.panePid, label: pn.label, window: pn.window, cwd: pn.cwd }));
+        .map((pn) => ({ paneId: pn.paneId, panePid: pn.panePid, label: pn.label, window: pn.window, cwd: pn.cwd, ...(pn.activeMs !== undefined ? { activeMs: pn.activeMs } : {}) }));
       return { id: a.id, name: a.name, online: true, running: shellPanes.length > 0, launchable: HAS_TMUX, panes: shellPanes, ...adapterMeta };
     }
     const installed = a.bins.some(onPath) || a.paths.some((p) => existsSync(expand(p)));
@@ -627,7 +628,7 @@ async function detectAgentsImpl() {
     // or a directory in the executable's path (".../cursor-agent/versions/x.y/node").
     const agentPanes = proc.length
       ? panes.filter((pn) => paneBelongsTo(pn.comms, a, normalizedAgentDefs))
-          .map((pn) => ({ paneId: pn.paneId, panePid: pn.panePid, label: pn.label, window: pn.window, cwd: pn.cwd }))
+          .map((pn) => ({ paneId: pn.paneId, panePid: pn.panePid, label: pn.label, window: pn.window, cwd: pn.cwd, ...(pn.activeMs !== undefined ? { activeMs: pn.activeMs } : {}) }))
       : [];
     const isRunning = isAgentRunning(a, { installed, running, agentPanes });
     // launchable = a real TUI CLI we can spawn inside tmux (GUI-only apps have empty `proc`)

@@ -4,6 +4,16 @@ import { paneStatus, type PaneStatus } from "./pane-status.ts";
 
 export const AGENTS_SPACES_SEL_KEY = "mt3k.agentsSpacesSel";
 
+export function formatAgo(activeMs: number | undefined, nowMs: number): string {
+  if (activeMs === undefined || !Number.isFinite(activeMs) || activeMs <= 0 || !Number.isFinite(nowMs)) return "";
+  const elapsed = nowMs - activeMs;
+  if (elapsed < -60_000) return "";
+  if (elapsed < 60_000) return "ahora";
+  if (elapsed < 3_600_000) return `${Math.floor(elapsed / 60_000)}m`;
+  if (elapsed < 86_400_000) return `${Math.floor(elapsed / 3_600_000)}h`;
+  return `${Math.floor(elapsed / 86_400_000)}d`;
+}
+
 export type SpaceSession = { agent: AgentRow; pane: PaneRef };
 
 export type SpaceFolder = {

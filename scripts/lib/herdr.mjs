@@ -268,6 +268,8 @@ export function parseHcGet(jsonText) {
   const fg = typeof d.foreground?.cwd === "string" && d.foreground.cwd ? d.foreground.cwd : null;
   const launch = typeof d.cwd === "string" && d.cwd ? d.cwd : null;
   const size = (n) => (Number.isInteger(n) && n > 0 && n < 10000 ? n : null);
+  const title = typeof d.title === "string" && !/[\u0000-\u001f\u007f-\u009f]/.test(d.title) ? d.title.trim().slice(0, 120).trimEnd() : "";
+  const statusMs = Number.isFinite(d.status_ms) && d.status_ms > 0 ? d.status_ms : undefined;
   const labels = {};
   if (d.labels && typeof d.labels === "object" && !Array.isArray(d.labels)) {
     for (const [k, v] of Object.entries(d.labels)) if (typeof v === "string") labels[k] = v;
@@ -281,6 +283,8 @@ export function parseHcGet(jsonText) {
     state: typeof d.state === "string" ? d.state : null,
     argv: boundedArgv(d.argv), // argv de arranque; sirve para atribuir agentes que `hc ls` reporta como shell
     fgArgv: boundedArgv(d.foreground?.argv),
+    ...(title ? { title } : {}),
+    ...(statusMs !== undefined ? { statusMs } : {}),
   };
 }
 

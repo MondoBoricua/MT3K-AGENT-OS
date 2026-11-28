@@ -8,6 +8,8 @@ export interface PaneRef {
   window: string;
   cwd: string;
   name?: string;
+  title?: string;
+  activeMs?: number;
   waiting?: boolean;
   status?: "working" | "blocked" | "idle" | "done";
   turn?: number; // contador de turnos (solo terminales de Herdr)

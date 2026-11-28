@@ -668,3 +668,16 @@ test("locateHcCore win32: {} sin sondear sockets unix", async () => {
   assert.deepEqual(await locateHcCore({ env: LINUX_ENV, platform: "win32", uid: 0, probe: async () => { probes++; return false; } }), {});
   assert.equal(probes, 0);
 });
+
+test("parseHcGet: optional session title and activity", () => {
+  const parse = (d) => parseHcGet(JSON.stringify(d));
+  assert.equal(parse({ title: "  Session summary  " }).title, "Session summary");
+  assert.equal(parse({ title: "x".repeat(150) }).title, "x".repeat(120));
+  for (const title of [undefined, null, "", "   ", 42, "first\nsecond", "escape\x1b[31m", "a\x7fb"]) {
+    assert.equal(Object.hasOwn(parse({ title }), "title"), false);
+  }
+  assert.equal(parse({ status_ms: 1795895129226 }).statusMs, 1795895129226);
+  for (const status_ms of [undefined, null, "1795895129226", "bad", 0, -1, Infinity]) {
+    assert.equal(Object.hasOwn(parse({ status_ms }), "statusMs"), false);
+  }
+});

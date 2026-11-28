@@ -888,3 +888,28 @@ test("toPane: turn solo si es entero no negativo; los panes tmux no lo llevan", 
   assert.equal(merged[0].turn, undefined, "el pane tmux no recibe turn");
   assert.equal(merged[1].turn, 3);
 });
+
+test("session metadata uses the existing detail budget and reaches the API pane", async () => {
+  const rows = Array.from({ length: 8 }, (_, i) => ({ ...ROWS[0], id: `hc:t${i}`, address: `t${i}` }));
+  let metadata = { title: "Session summary", statusMs: 1795895129226 };
+  const { herdr, calls } = richHerdr({ rows, getFn: () => ({ ok: true, cwd: null, ...metadata }) });
+  const { clock, panes } = mk({ createHerdr: () => herdr });
+  const first = await panes.refresh();
+  assert.equal(calls.get.length, 5);
+  assert.equal(first.filter((r) => r.title === metadata.title && r.statusMs === metadata.statusMs).length, 5);
+  const api = await panes.applyTo([{ id: rows[0].agent, panes: [] }]);
+  assert.equal(api[0].panes[0].title, metadata.title);
+  assert.equal(api[0].panes[0].activeMs, metadata.statusMs);
+  assert.equal(calls.get.length, 5);
+  clock.adv(2100);
+  await panes.refresh();
+  assert.equal(calls.get.length, 8);
+  clock.adv(2100);
+  assert.equal((await panes.refresh()).filter((r) => r.title).length, 8);
+  assert.equal(calls.get.length, 8);
+  metadata = {};
+  clock.adv(31000);
+  const refreshed = await panes.refresh();
+  assert.equal(calls.get.length, 13);
+  assert.equal(refreshed.filter((r) => r.title).length, 3);
+});

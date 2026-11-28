@@ -78,6 +78,8 @@ export function toPane(row, tildify = (p) => p) {
     window: row.address,
     cwd: tildify(row.cwd || ""),
     backend: "herdr",
+    ...(row.title ? { title: row.title } : {}),
+    ...(row.statusMs !== undefined ? { activeMs: row.statusMs } : {}),
     ...(Number.isInteger(row.turn) && row.turn >= 0 ? { turn: row.turn } : {}), // contador de turnos de hc: el panel detecta turnos cortos entre dos polls
     ...(row.killable ? { killable: true } : {}), // solo los terminales que abrió el panel (etiqueta mt3k.panel=1)
     status,
@@ -123,7 +125,7 @@ export function createHerdrPanes({
   const matchersNow = () => (typeof agentMatchers === "function" ? agentMatchers() : agentMatchers);
   // argv del `hc get` → agente (solo se aplica si `hc ls` dice shell); se recalcula en CADA get correcto
   const argvAgentOf = (g) => refineAgent("shell", g.argv, g.fgArgv, matchersNow());
-  const details = new Map(); // address → { at, where, status, cwd, cols, rows, labels, argvAgent }
+  const details = new Map(); // address → { at, where, status, cwd, cols, rows, labels, argvAgent, title, statusMs }
   const colorState = new Map(); // address → { fails, until }
   const resizeGuard = new Map(); // address → { verified, pausedUntil }
   let herdr = null;
@@ -177,7 +179,7 @@ export function createHerdrPanes({
       const g = await h.get(r.id).catch(() => ({ ok: false }));
       const prev = details.get(r.address);
       const base = { at: now(), where: r.where, status: r.status };
-      local.set(r.address, g.ok ? { ...base, cwd: g.cwd, cols: g.cols, rows: g.rows, labels: g.labels || {}, argvAgent: argvAgentOf(g) } : { ...(prev || { cwd: null, cols: null, rows: null }), ...base, argvAgent: "shell" }); // get fallido: no conserva una atribución vieja
+      local.set(r.address, g.ok ? { ...base, cwd: g.cwd, cols: g.cols, rows: g.rows, labels: g.labels || {}, argvAgent: argvAgentOf(g), title: g.title, statusMs: g.statusMs } : { ...(prev || { cwd: null, cols: null, rows: null }), ...base, argvAgent: "shell" }); // get fallido: no conserva una atribución vieja
     }));
     if (gen === generation) for (const [k, v] of local) details.set(k, v);
     return rows.map((r) => {
@@ -185,8 +187,8 @@ export function createHerdrPanes({
       const killable = d?.labels?.[PANEL_LABEL_KEY] === "1";
       // `hc ls` manda: solo un terminal que reporta shell puede pasar a otro agente según su argv (nunca se degrada uno real)
       const agent = r.agent === "shell" && d?.argvAgent && d.argvAgent !== "shell" ? d.argvAgent : null;
-      if (!d?.cwd && !killable && !agent) return r;
-      return { ...r, ...(d.cwd ? { cwd: d.cwd } : {}), ...(killable ? { killable: true } : {}), ...(agent ? { agent } : {}) };
+      if (!d?.cwd && !killable && !agent && !d?.title && d?.statusMs === undefined) return r;
+      return { ...r, ...(d.cwd ? { cwd: d.cwd } : {}), ...(killable ? { killable: true } : {}), ...(agent ? { agent } : {}), ...(d.title ? { title: d.title } : {}), ...(d.statusMs !== undefined ? { statusMs: d.statusMs } : {}) };
     });
   }
 
@@ -277,7 +279,7 @@ export function createHerdrPanes({
         if (gen === generation && d?.argvAgent && d.argvAgent !== "shell") details.set(address, { ...d, argvAgent: "shell" });
         return null;
       }
-      d = { ...(d || { where: null, status: null }), at: now(), cwd: g.cwd, cols: g.cols, rows: g.rows, argvAgent: argvAgentOf(g) };
+      d = { ...(d || { where: null, status: null }), at: now(), cwd: g.cwd, cols: g.cols, rows: g.rows, argvAgent: argvAgentOf(g), title: g.title, statusMs: g.statusMs };
       if (gen === generation) details.set(address, d);
     }
     return d.cols && d.rows ? { cols: d.cols, rows: d.rows } : null;
