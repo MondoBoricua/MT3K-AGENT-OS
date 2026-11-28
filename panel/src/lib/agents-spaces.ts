@@ -22,8 +22,8 @@ export type SpaceHostGroup = {
 // Orden global de la lista Agents (blocked primero, unknown al final)
 const STATUS_RANK: Record<PaneStatus, number> = {
   blocked: 0,
-  done: 1,
-  working: 2,
+  working: 1,
+  done: 2,
   idle: 3,
   unknown: 4,
 };
@@ -32,6 +32,7 @@ const STATUS_RANK: Record<PaneStatus, number> = {
 export function basenamePath(cwd: string): string {
   const t = cwd.trim().replace(/\/+$/, "");
   if (!t) return cwd;
+  if (t === "~") return "home";
   const i = t.lastIndexOf("/");
   return i >= 0 ? t.slice(i + 1) : t;
 }
@@ -49,7 +50,8 @@ export function hostDisplayLabel(hostKey: string): string {
 export function folderInitial(basename: string): string {
   const t = basename.trim();
   if (!t) return "?";
-  return t.charAt(0).toUpperCase();
+  const first = t.match(/[\p{L}\p{N}]/u)?.[0] ?? t.charAt(0);
+  return first.toUpperCase();
 }
 
 /** Color HSL estable derivado del nombre de carpeta */
@@ -154,7 +156,7 @@ const GROUP_TITLE: Record<PaneStatus, string> = {
   unknown: "Sin estado",
 };
 
-const GROUP_ORDER: PaneStatus[] = ["blocked", "done", "working", "idle", "unknown"];
+const GROUP_ORDER: PaneStatus[] = ["blocked", "working", "done", "idle", "unknown"];
 
 /** Lista Agents: encabezados por estado con conteo */
 export function buildStatusGroups(sessions: readonly SpaceSession[]): StatusGroup[] {

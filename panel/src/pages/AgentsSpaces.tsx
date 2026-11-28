@@ -19,12 +19,11 @@ import { useAgentsLayout } from "../lib/agents-layout";
 import { paneStatus, statusLabel, statusTone } from "../lib/pane-status";
 import { DESKTOP_QUERY, useMediaQuery } from "../lib/use-media-query";
 import AgentLogo from "../components/AgentLogo";
-import { HerdrBadge } from "../components/HerdrBadge";
-import { isHerdrPane } from "../lib/herdr-pane";
 import PaneTile from "../components/PaneTile";
 import { MenuIcon, CloseIcon } from "../components/icons";
 import type { Session } from "../lib/mosaic-presets";
 
+const DOT_CLS = { emerald: "bg-emerald-400", amber: "bg-amber-400 shadow-[0_0_6px] shadow-amber-400", sky: "bg-sky-400", muted: "border border-white/35" } as const;
 const TONE_CLS = {
   emerald: "border-emerald-400/30 bg-emerald-400/10 text-emerald-200",
   amber: "border-amber-400/40 bg-amber-400/10 text-amber-200",
@@ -110,8 +109,8 @@ type SidebarProps = {
 function SpacesSidebar({ hostGroups, statusGroups, selected, onPickFolder, onPickSession }: SidebarProps) {
   const selKey = selected ? selectionToken(selected.agent, selected.pane.paneId) : "";
   return (
-    <div className="flex h-full min-h-0 flex-col gap-4 overflow-y-auto overscroll-contain px-3 py-3">
-      <section>
+    <div className="flex h-full min-h-0 flex-col divide-y divide-ink-line">
+      <section className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-3 py-3">
         <h2 className="mb-2 font-mono text-[10px] font-semibold uppercase tracking-[0.16em] text-white/40">Spaces</h2>
         <div className="flex flex-col gap-3">
           {hostGroups.map((hg) => (
@@ -129,14 +128,14 @@ function SpacesSidebar({ hostGroups, statusGroups, selected, onPickFolder, onPic
                         type="button"
                         title={folder.cwd}
                         onClick={() => onPickFolder(folder)}
-                        className={`flex w-full min-w-0 items-center gap-2 rounded-lg border px-2 py-1.5 text-left font-mono text-[11px] transition ${
+                        className={`flex w-full min-w-0 items-center gap-2 rounded-md border px-2 py-1 text-left font-mono text-[11px] transition ${
                           folderSelected
                             ? "border-accent/50 bg-accent/10 text-white"
                             : "border-transparent text-white/70 hover:border-ink-line hover:bg-ink-850/60"
                         }`}
                       >
                         <span
-                          className="grid h-6 w-6 shrink-0 place-items-center rounded-md text-[10px] font-semibold text-white/95"
+                          className="grid h-5 w-5 shrink-0 place-items-center rounded text-[10px] font-semibold text-white/95"
                           style={{ backgroundColor: color }}
                         >
                           {folderInitial(folder.basename)}
@@ -155,7 +154,7 @@ function SpacesSidebar({ hostGroups, statusGroups, selected, onPickFolder, onPic
         </div>
       </section>
 
-      <section>
+      <section className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-3 py-3">
         <h2 className="mb-2 font-mono text-[10px] font-semibold uppercase tracking-[0.16em] text-white/40">Agents</h2>
         <div className="flex flex-col gap-3">
           {statusGroups.map((group) => (
@@ -174,27 +173,14 @@ function SpacesSidebar({ hostGroups, statusGroups, selected, onPickFolder, onPic
                       <button
                         type="button"
                         onClick={() => onPickSession(s)}
-                        className={`flex w-full min-w-0 items-center gap-2 rounded-lg border px-2 py-1.5 text-left transition ${
+                        className={`flex w-full min-w-0 items-center gap-2 rounded-md border px-2 py-1 text-left transition ${
                           active ? "border-accent/50 bg-accent/10" : "border-transparent hover:border-ink-line hover:bg-ink-850/60"
                         }`}
                       >
                         <AgentLogo id={s.agent.id} logo={s.agent.logo} online={s.agent.online} className="h-4 w-4 shrink-0" />
-                        <div className="min-w-0 flex-1">
-                          <div className="flex min-w-0 items-center gap-1 font-mono text-[11px] text-white">
-                            {isHerdrPane(s.pane) && <HerdrBadge />}
-                            <span className="truncate font-semibold">{sessionDisplayName(s)}</span>
-                          </div>
-                          <div className="truncate font-mono text-[10px] text-white/40">
-                            {basenamePath(s.pane.cwd)}
-                            {s.agent.host ? ` · ${s.agent.host}` : ""}
-                          </div>
-                        </div>
-                        <span
-                          title={s.pane.statusRule}
-                          className={`shrink-0 rounded-full border px-1.5 py-0.5 font-mono text-[9px] ${TONE_CLS[tone]}`}
-                        >
-                          {statusLabel(st)}
-                        </span>
+                        <span className="min-w-0 flex-1 truncate font-mono text-[11px] text-white">{sessionDisplayName(s)}</span>
+                        <span className="shrink-0 font-mono text-[10px] text-white/35">{s.agent.host ?? "local"}</span>
+                        <span title={`${statusLabel(st)}${s.pane.statusRule ? ` · ${s.pane.statusRule}` : ""}`} className={`h-2 w-2 shrink-0 rounded-full ${DOT_CLS[tone]}`} />
                       </button>
                     </li>
                   );
