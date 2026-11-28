@@ -9,14 +9,32 @@ export function listenOptionsForScope(port, scope) {
   return scope === "local" ? { port, host: "127.0.0.1" } : { port };
 }
 
-/** Cierra el listener y fuerza el cierre de conexiones abiertas (keep-alive). */
+const tracked = new WeakMap(); // server → Set<socket>
+
+/**
+ * Registra los sockets de `server` para poder cortarlos al cambiar el alcance. `closeAllConnections()` solo cierra
+ * conexiones HTTP: un túnel WebSocket (upgrade) seguiría vivo, `close()` no terminaría nunca y un cliente de la red
+ * conservaría su conexión tras pasar a "local".
+ */
+export function trackSockets(server) {
+  if (tracked.has(server)) return;
+  const sockets = new Set();
+  tracked.set(server, sockets);
+  const add = (socket) => { sockets.add(socket); socket.once("close", () => sockets.delete(socket)); };
+  server.on("connection", add);
+  server.on("secureConnection", add);
+}
+
+const CLOSE_TIMEOUT_MS = 3000;
+
+/** Cierra el listener y corta TODAS las conexiones abiertas (HTTP, SSE y túneles). Nunca espera más de 3 s. */
 export function closeServer(server) {
   if (!server || !server.listening) return Promise.resolve();
   return new Promise((resolve) => {
-    server.close(() => resolve());
-    if (typeof server.closeAllConnections === "function") {
-      server.closeAllConnections();
-    }
+    const timer = setTimeout(resolve, CLOSE_TIMEOUT_MS);
+    server.close(() => { clearTimeout(timer); resolve(); });
+    if (typeof server.closeAllConnections === "function") server.closeAllConnections();
+    for (const socket of tracked.get(server) ?? []) socket.destroy();
   });
 }
 

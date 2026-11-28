@@ -19,6 +19,21 @@ export function resolveNetworkScope(rawFileText, envValue) {
   return { scope: "lan", forced: false };
 }
 
+/**
+ * Alcance cuando el archivo EXISTE: uno ilegible, corrupto o con un valor raro se trata como "local" (falla cerrado:
+ * alguien llegó a guardar una elección y no se sabe cuál). `rawFileText === null` = existe pero no se pudo leer.
+ * Las variables de entorno siguen mandando.
+ */
+export function resolveExistingNetworkScope(rawFileText, envValue) {
+  const resolved = resolveNetworkScope(rawFileText, envValue);
+  if (resolved.forced) return resolved;
+  let saved = null;
+  if (typeof rawFileText === "string") {
+    try { saved = JSON.parse(rawFileText)?.scope; } catch { saved = null; }
+  }
+  return NETWORK_SCOPES.includes(saved) ? resolved : { scope: "local", forced: false };
+}
+
 const IPV4_RE = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/;
 
 function isValidIpv4Loopback(ip) {

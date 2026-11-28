@@ -101,8 +101,8 @@ import { createHerdr9Panes } from "./lib/herdr9-panes.mjs";
 import { createHerdr9Launcher } from "./lib/herdr9-launch.mjs";
 import { containsHerdrId, createHerdrMulti, createHerdrMultiLauncher, isHerdrId } from "./lib/herdr-multi.mjs";
 import { LAUNCH_BACKENDS, resolveLaunchBackend } from "./lib/launch-backend.mjs";
-import { NETWORK_SCOPES, isLoopbackAddress, networkUrls, resolveNetworkScope } from "./lib/network-scope.mjs";
-import { createRelistenQueue, listenOptionsForScope, relistenServer } from "./lib/network-relisten.mjs";
+import { NETWORK_SCOPES, isLoopbackAddress, networkUrls, resolveExistingNetworkScope, resolveNetworkScope } from "./lib/network-scope.mjs";
+import { createRelistenQueue, listenOptionsForScope, relistenServer, trackSockets } from "./lib/network-relisten.mjs";
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
 const DIST = join(ROOT, "panel", "dist");
@@ -1080,9 +1080,10 @@ function writeLaunchBackend(backend) {
 }
 
 function readNetworkScope() {
+  if (!existsSync(NETWORK_FILE)) return resolveNetworkScope(null, process.env.MT3K_LOCAL_ONLY);
   let raw = null;
-  try { raw = existsSync(NETWORK_FILE) ? readFileSync(NETWORK_FILE, "utf8") : null; } catch { raw = null; }
-  return resolveNetworkScope(raw, process.env.MT3K_LOCAL_ONLY);
+  try { raw = readFileSync(NETWORK_FILE, "utf8"); } catch { raw = null; }
+  return resolveExistingNetworkScope(raw, process.env.MT3K_LOCAL_ONLY); // existe pero ilegible/corrupto → local
 }
 function writeNetworkScope(scope) {
   mkdirSync(dirname(NETWORK_FILE), { recursive: true });
@@ -1092,10 +1093,20 @@ function writeNetworkScope(scope) {
 }
 const networkServers = [];
 const relistenQueue = createRelistenQueue();
-function relistenAllServers(scope) {
+// Vuelve a escuchar con `scope`. Si el servidor principal no logra abrir con el alcance nuevo, se restaura el alcance
+// anterior (archivo incluido); si tampoco así escucha, el proceso sale con error para que el gestor de servicios lo
+// levante: un panel vivo que no escucha no le sirve a nadie. Un proxy de UI web que falla solo se registra.
+function relistenAllServers(scope, previousScope) {
   return relistenQueue(async () => {
     for (const entry of networkServers) {
-      await relistenServer({ ...entry, scope });
+      const done = await relistenServer({ ...entry, scope });
+      if (done.ok || entry.label !== "main") continue;
+      console.error(`[network] se restaura el alcance ${previousScope}`);
+      try { writeNetworkScope(previousScope); } catch (e) { console.error(`[network] no se pudo restaurar data/network.json: ${e?.message || e}`); }
+      const back = await relistenServer({ ...entry, scope: previousScope });
+      if (!back.ok) { console.error("[network] el panel no puede escuchar; saliendo"); process.exit(1); }
+      for (const other of networkServers) if (other !== entry && other.server.listening) await relistenServer({ ...other, scope: previousScope });
+      return;
     }
   });
 }
@@ -2040,10 +2051,11 @@ async function api(req, res, path) {
     if (!NETWORK_SCOPES.includes(scope)) {
       return sendJSON(res, 400, { ok: false, err: "scope inválido (lan | local)" });
     }
+    const previousScope = readNetworkScope().scope;
     writeNetworkScope(scope);
     logEvent(`network · ${scope}`);
     res.once("finish", () => {
-      setImmediate(() => { void relistenAllServers(scope); });
+      setImmediate(() => { void relistenAllServers(scope, previousScope); });
     });
     return sendJSON(res, 200, { ok: true, scope });
   }
@@ -2961,6 +2973,11 @@ const mainServer = createServer(async (req, res) => {
       if (!authorized(req)) return sendJSON(res, 401, { ok: false, err: "token requerido" });
       // federation: ?host=<id> forwards the request verbatim to that host's panel with ITS token
       const targetHost = new URL(req.url, "http://x").searchParams.get("host");
+      // the bind scope is changed only on the machine itself: a forwarded POST would reach the target from this
+      // server's address (loopback when a host lists itself), so it is never forwarded
+      if (targetHost && path === "/api/network" && req.method !== "GET") {
+        return sendJSON(res, 403, { ok: false, err: "solo se puede cambiar desde el propio equipo" });
+      }
       if (targetHost) return await proxyToHost(req, res, path, targetHost);
       return await api(req, res, path);
     }
@@ -2973,6 +2990,7 @@ const mainServer = createServer(async (req, res) => {
   const { scope } = readNetworkScope();
   const logMain = () => console.log(`MT3K Agent OS server → http://localhost:${PORT} (${scope})`);
   networkServers.push({ server: mainServer, port: PORT, label: "main", onListening: () => console.log(`MT3K Agent OS server → http://localhost:${PORT} (${readNetworkScope().scope})`) });
+  trackSockets(mainServer);
   mainServer.listen(listenOptionsForScope(PORT, scope), logMain);
 }
 
@@ -3317,6 +3335,7 @@ async function proxyTlsOptions() {
     const proxyScope = readNetworkScope().scope;
     const logProxy = () => console.log(`  ${def.name} web UI proxied → ${tls ? "https" : "http"}://:${def.webProxy} → 127.0.0.1:${def.web} (${readNetworkScope().scope})`);
     networkServers.push({ server: srv, port: def.webProxy, label: `${def.name} webProxy`, onListening: logProxy });
+    trackSockets(srv);
     srv.listen(listenOptionsForScope(def.webProxy, proxyScope), logProxy);
   }
 })();

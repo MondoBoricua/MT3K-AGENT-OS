@@ -430,6 +430,8 @@ gitignored, ships as `*.example.json` templates, and the server falls back to em
   `local` (`127.0.0.1` only) — stored in `data/network.json`, changeable only from loopback, and
   re-bound live without restarting the process. Set `MT3K_LOCAL_ONLY=1` (always `127.0.0.1`) or
   `MT3K_LOCAL_ONLY=0` (always `lan`) in the service environment to lock the setting.
+  A host in `local` is unreachable for federation and `update fleet`. "From loopback" means the TCP peer: behind a
+  reverse proxy on the same machine every client looks local, so use `MT3K_LOCAL_ONLY` there instead of the setting.
 - Run it under **systemd with `KillMode=process`** (snippet in the Auth section) so service restarts
   don't kill the agents' tmux sessions.
 - Target needs: node ≥ 22, tmux, pnpm (one-time panel build), and optionally graphify to graph repos

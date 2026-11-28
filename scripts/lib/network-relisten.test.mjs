@@ -150,3 +150,24 @@ test("relistenServer: reintenta ante EADDRINUSE y se recupera cuando el puerto q
     await new Promise((resolve) => (target.listening ? target.close(resolve) : resolve()));
   }
 });
+
+test("closeServer corta también un socket crudo que nunca termina (túnel)", async () => {
+  const { createServer } = await import("node:http");
+  const net = await import("node:net");
+  const { trackSockets, closeServer } = await import("./network-relisten.mjs");
+  const server = createServer(() => {});
+  server.on("upgrade", () => { /* túnel abierto: nadie lo cierra */ });
+  trackSockets(server);
+  await new Promise((r) => server.listen({ port: 0, host: "127.0.0.1" }, r));
+  const { port } = server.address();
+  const client = net.connect(port, "127.0.0.1");
+  await new Promise((r) => client.once("connect", r));
+  client.write("GET / HTTP/1.1\r\nHost: x\r\nConnection: Upgrade\r\nUpgrade: websocket\r\n\r\n");
+  await new Promise((r) => setTimeout(r, 100));
+  const closed = new Promise((r) => client.once("close", r));
+  const started = Date.now();
+  await closeServer(server);
+  await closed;
+  assert.ok(Date.now() - started < 2500, "no debe esperar al timeout");
+  assert.equal(server.listening, false);
+});

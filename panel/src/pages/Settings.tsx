@@ -361,6 +361,11 @@ export default function Settings({ manifest, onChanged }: { manifest: Manifest |
                 );
               })}
             </div>
+            {network?.scope === "local" && (
+              <p className="mt-2 text-xs text-white/45">
+                Otros equipos (tu teléfono, la flota federada y "update fleet") no pueden llegar a este panel mientras esté así.
+              </p>
+            )}
             {network?.scope === "lan" && network.urls.length > 0 && (
               <p className="mt-2 font-mono text-[11px] text-white/55">
                 Accesible en: {network.urls.join(" · ")}
