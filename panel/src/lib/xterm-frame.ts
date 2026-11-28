@@ -10,6 +10,8 @@ export function snapshotLine(line: string): string {
     .replace(/(?:\x1b[P_X^]|[\x90\x98\x9e\x9f])[\s\S]*?(?:\x1b\\|\x9c|$)/g, "")
     .replace(/(?:\x1b\[|\x9b)[0-?]*[ -/]*[@-~]/g, seq =>
       /^\x1b\[[0-9;:]*m$/.test(seq) ? seq : "")
+    // kitty image placeholders: one blank cell each (same rule as ansi.ts), the image itself is not in the snapshot
+    .replace(/\u{10EEEE}\p{M}*/gu, " ")
     .replace(/\x1b(?!\[[0-9;:]*m)[ -/]*[@-~]?|[\x00-\x1a\x1c-\x1f\x7f-\x9f]/g, "");
 }
 

@@ -60,7 +60,10 @@ const stripNonSgr = (s: string) =>
   s
     .replace(/\x1b\][\s\S]*?(?:\x07|\x1b\\)/g, "") // OSC …(BEL|ST): hyperlinks, titles
     .replace(/\x1b\[[0-9;?]*[A-Za-z]/g, (seq) => (seq.endsWith("m") ? seq : "")) // CSI other than SGR
-    .replace(/\x1b[=>78]|\x1b\([0AB]/g, ""); // keypad modes, cursor save/restore, charset selects
+    .replace(/\x1b[=>78]|\x1b\([0AB]/g, "") // keypad modes, cursor save/restore, charset selects
+    // kitty image placeholders (U+10EEEE + row/column diacritics): the picture never reaches a text snapshot,
+    // so each cell is left blank instead of showing a tofu box. Same rule in xterm-frame.ts.
+    .replace(/\u{10EEEE}\p{M}*/gu, " ");
 
 // Clickable text inside the terminal. Three kinds, all produced here and nowhere else:
 //   1. bare http(s) URLs  -> <a href="https://…" target="_blank" rel="noopener noreferrer">

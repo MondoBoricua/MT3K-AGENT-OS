@@ -92,3 +92,10 @@ test("unicode11 parser width matches snapshotCols for emoji + CJK", async () => 
     });
   });
 });
+
+test("kitty image placeholders become blank cells in both painters", async () => {
+  const { ansiToHtml } = await import("../src/lib/ansi.ts");
+  const cell = "\u{10EEEE}\u0305\u030d";
+  assert.equal(snapshotLine(`a${cell}${cell}b`), "a  b");
+  assert.equal(ansiToHtml(`a${cell}${cell}b`).replace(/<[^>]+>/g, ""), "a  b");
+});
