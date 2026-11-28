@@ -10,6 +10,7 @@ import {
   buildStatusGroups,
   flattenSessions,
   formatAgo,
+  hostKeyOf,
   folderAccentColor,
   folderInitial,
   resolveSelectedSession,
@@ -108,16 +109,21 @@ function pickOpenableAgent(agents: AgentRow[]): AgentRow | null {
   return agents[0] ?? null;
 }
 
+/** Carpeta elegida en Spaces: la lista Agents muestra solo sus sesiones */
+type FolderFilter = { hostKey: string; cwd: string; label: string };
+
 type SidebarProps = {
   hostGroups: ReturnType<typeof buildHostGroups>;
   statusGroups: ReturnType<typeof buildStatusGroups>;
   selected: SpaceSession | null;
   nowMs: number;
-  onPickFolder: (folder: SpaceFolder) => void;
+  folderFilter: FolderFilter | null;
+  onPickFolder: (hostKey: string, folder: SpaceFolder) => void;
+  onClearFolder: () => void;
   onPickSession: (s: SpaceSession) => void;
 };
 
-function SpacesSidebar({ hostGroups, statusGroups, selected, nowMs, onPickFolder, onPickSession }: SidebarProps) {
+function SpacesSidebar({ hostGroups, statusGroups, selected, nowMs, folderFilter, onPickFolder, onClearFolder, onPickSession }: SidebarProps) {
   const selKey = selected ? selectionToken(selected.agent, selected.pane.paneId) : "";
   return (
     <div className="flex h-full min-h-0 flex-col divide-y divide-ink-line">
@@ -138,7 +144,8 @@ function SpacesSidebar({ hostGroups, statusGroups, selected, nowMs, onPickFolder
                       <button
                         type="button"
                         title={folder.cwd}
-                        onClick={() => onPickFolder(folder)}
+                        aria-pressed={folderFilter?.hostKey === hg.hostKey && folderFilter.cwd === folder.cwd}
+                        onClick={() => onPickFolder(hg.hostKey, folder)}
                         className={`flex w-full min-w-0 items-center gap-2 rounded-md border px-2 py-1 text-left font-mono text-[11px] transition ${
                           folderSelected
                             ? "border-accent/50 bg-accent/10 text-white"
@@ -166,7 +173,17 @@ function SpacesSidebar({ hostGroups, statusGroups, selected, nowMs, onPickFolder
       </section>
 
       <section className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-3 py-3">
-        <h2 className="mb-2 font-mono text-[10px] font-semibold uppercase tracking-[0.16em] text-white/40">Agents</h2>
+        <div className="mb-2 flex min-w-0 items-center gap-2">
+          <h2 className="shrink-0 font-mono text-[10px] font-semibold uppercase tracking-[0.16em] text-white/40">Agents</h2>
+          {folderFilter && (
+            <button type="button" onClick={onClearFolder} title="ver las sesiones de todas las carpetas"
+              className="flex min-w-0 items-center gap-1 rounded-full border border-accent/40 bg-accent/10 px-2 py-0.5 font-mono text-[10px] text-accent hover:bg-accent/20">
+              <span className="truncate">{folderFilter.label}</span>
+              <span aria-hidden>✕</span>
+              <span className="sr-only">quitar filtro de carpeta</span>
+            </button>
+          )}
+        </div>
         <div className="flex flex-col gap-3">
           {statusGroups.map((group) => (
             <div key={group.status}>
@@ -221,7 +238,13 @@ export default function AgentsSpaces({ agents, onOpen, onOpenPane, onToast, onOp
   }, []);
   const sessions = useMemo(() => flattenSessions(agents), [agents]);
   const hostGroups = useMemo(() => buildHostGroups(agents), [agents]);
-  const statusGroups = useMemo(() => buildStatusGroups(sessions), [sessions]);
+  const [folderFilter, setFolderFilter] = useState<FolderFilter | null>(null);
+  const listedSessions = useMemo(() => {
+    if (!folderFilter) return sessions;
+    const inFolder = sessions.filter((s) => hostKeyOf(s.agent) === folderFilter.hostKey && s.pane.cwd === folderFilter.cwd);
+    return inFolder.length > 0 ? inFolder : sessions; // la carpeta se quedó sin sesiones: no se deja la lista vacía
+  }, [sessions, folderFilter]);
+  const statusGroups = useMemo(() => buildStatusGroups(listedSessions), [listedSessions]);
 
   // Solo se guarda el token; la sesión se deriva de la lista viva (sin copia obsoleta entre renders)
   const [selToken, setSelToken] = useState<string | null>(() => readStoredSelection());
@@ -235,22 +258,35 @@ export default function AgentsSpaces({ agents, onOpen, onOpenPane, onToast, onOp
     if (!isDesktop) setDrawerOpen(false);
   };
 
-  const pickFolder = (folder: SpaceFolder) => {
+  // Pulsar una carpeta filtra la lista Agents a sus sesiones y abre la primera; pulsarla otra vez quita el filtro
+  const pickFolder = (hostKey: string, folder: SpaceFolder) => {
+    const same = folderFilter?.hostKey === hostKey && folderFilter.cwd === folder.cwd;
+    setFolderFilter(same ? null : { hostKey, cwd: folder.cwd, label: folder.basename });
     const first = folder.sessions[0];
-    if (first) pickSession(first);
+    if (!same && first) pickSession(first);
   };
 
   const [launchMenu, setLaunchMenu] = useState(false);
-  const [lineText, setLineText] = useState("");
+  // un borrador por sesión: cambiar de sesión no lo pierde ni lo lleva a otra
+  const [drafts, setDrafts] = useState<Readonly<Record<string, string>>>({});
+  const lineText = drafts[selectedKey] ?? "";
+  const setDraftFor = (key: string, next: string | ((current: string) => string)) =>
+    setDrafts((all) => {
+      const value = typeof next === "function" ? next(all[key] ?? "") : next;
+      if (value === "") { const { [key]: _gone, ...rest } = all; return rest; }
+      return { ...all, [key]: value };
+    });
+  const setLineText = (next: string | ((current: string) => string)) => setDraftFor(selectedKey, next);
   const [sending, setSending] = useState(false);
   const sendingRef = useRef(false);
-  const lineRef = useRef("");
-  lineRef.current = lineText;
   const keyRef = useRef(selectedKey);
   keyRef.current = selectedKey;
 
-  // El borrador pertenece a la sesión que se ve: si cambia (a mano o porque desapareció), se descarta
-  useEffect(() => { setLineText(""); }, [selectedKey]);
+  // los borradores de sesiones que ya no existen se sueltan
+  useEffect(() => {
+    const alive = new Set(sessions.map((s) => selectionToken(s.agent, s.pane.paneId)));
+    setDrafts((all) => (Object.keys(all).every((k) => alive.has(k)) ? all : Object.fromEntries(Object.entries(all).filter(([k]) => alive.has(k)))));
+  }, [sessions]);
 
   useEffect(() => {
     if (!drawerOpen && !launchMenu) return;
@@ -271,7 +307,7 @@ export default function AgentsSpaces({ agents, onOpen, onOpenPane, onToast, onOp
     sendingRef.current = false;
     setSending(false);
     if (r?.ok) {
-      if (keyRef.current === sentKey && lineRef.current === sentDraft) setLineText("");
+      setDraftFor(sentKey, (current) => (current === sentDraft ? "" : current)); // se limpia el borrador de la sesión a la que se envió
       onToast?.(`enviado a ${sessionDisplayName(selected)}`, true);
     } else {
       onToast?.(r?.err ? `error: ${r.err}` : "no se pudo enviar", false);
@@ -292,10 +328,9 @@ export default function AgentsSpaces({ agents, onOpen, onOpenPane, onToast, onOp
     const r = await uploadFile(attachUploadName(file.name, file.type, kind), file, selected.agent.host);
     setUploading(false);
     if (!r?.ok || !r.path) { onToast?.(r?.err ? `error: ${r.err}` : "no se pudo subir el archivo", false, 10000); return; }
-    if (keyRef.current !== sentKey) { onToast?.("cambiaste de sesión: el adjunto no se añadió", false, 10000); return; }
     const intro = kind === "pdf" ? "Lee este PDF" : kind === "audio" ? "Aquí tienes un audio" : "Mira este screenshot";
-    setLineText((t) => (t.trim() ? `${t.trimEnd()} ${r.path}` : `${intro}: ${r.path}`));
-    onToast?.("adjunto listo — pulsa Enter para enviarlo", true);
+    setDraftFor(sentKey, (t) => (t.trim() ? `${t.trimEnd()} ${r.path}` : `${intro}: ${r.path}`));
+    onToast?.(keyRef.current === sentKey ? "adjunto listo — pulsa Enter para enviarlo" : "adjunto guardado en el borrador de la sesión donde lo subiste", true, 8000);
   };
   const attachFrom = (items: DataTransferItemList | undefined, files: FileList | undefined) => {
     const item = Array.from(items ?? []).find((i) => i.kind === "file" && (i.type.startsWith("image/") || i.type === "application/pdf"));
@@ -332,7 +367,9 @@ export default function AgentsSpaces({ agents, onOpen, onOpenPane, onToast, onOp
       statusGroups={statusGroups}
       selected={selected}
       nowMs={nowMs}
+      folderFilter={folderFilter}
       onPickFolder={pickFolder}
+      onClearFolder={() => setFolderFilter(null)}
       onPickSession={pickSession}
     />
   );
