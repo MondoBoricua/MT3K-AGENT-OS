@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { lazy, Suspense, useEffect, useRef, useState } from "react";
 import { paneResize, setPaneLabel, type PaneEvent } from "../lib/api";
 import { measuredLineHeightPx } from "../lib/alt-pane-wheel";
 import type { Session } from "../lib/mosaic-presets";
@@ -12,6 +12,10 @@ import { TerminalLine } from "./TerminalLines";
 import { useTerminalLinks } from "../lib/use-terminal-links";
 import { usePathPreview } from "../lib/use-path-preview";
 import { PathPreviewCard } from "./PathPreviewCard";
+
+import { useTermRenderer, TerminalBoundary } from "../lib/term-renderer";
+import type { XtermViewHandle } from "./XtermView";
+const XtermView = lazy(() => import("./XtermView"));
 
 type Props = {
   session: Session;
@@ -41,7 +45,13 @@ export default function PaneTile({ session, focused, tickMs, onFocus, onExpand, 
   const [localName, setLocalName] = useState<string | null>(null);
   const latestTerm = useRef<string[]>([]);
   const termRef = useRef<HTMLPreElement>(null);
-  const pathPreview = usePathPreview(termRef, host, pane.paneId);
+  const [preference] = useTermRenderer();
+  const [failed, setFailed] = useState(false);
+  const renderer = failed ? "html" : preference;
+  const previewRef = useRef<HTMLDivElement>(null);
+  const xtermRef = useRef<XtermViewHandle>(null);
+  useEffect(() => setFailed(false), [preference]);
+  const pathPreview = usePathPreview(previewRef, host, `${pane.paneId}|${renderer}`);
   const stickToBottom = useRef(true);
   const [scrolledUp, setScrolledUp] = useState(false);
   const resizeTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -89,21 +99,24 @@ export default function PaneTile({ session, focused, tickMs, onFocus, onExpand, 
     onEvent,
   });
 
+  useEffect(() => { stickToBottom.current = true; setScrolledUp(false); }, [renderer]);
+
   useEffect(() => {
     const el = termRef.current;
     if (el && stickToBottom.current) {
       el.scrollTop = el.scrollHeight;
     }
-  }, [term]);
+  }, [term, renderer]);
 
   useEffect(() => {
-    const el = termRef.current;
+    const measure = () => renderer === "xterm" ? previewRef.current : termRef.current;
+    const el = measure();
     if (!el) return;
     const scheduleResize = () => {
       if (resizeTimer.current) clearTimeout(resizeTimer.current);
       resizeTimer.current = setTimeout(() => {
         resizeTimer.current = null;
-        const pre = termRef.current;
+        const pre = measure();
         if (isHerdrPane(pane) || !pre || pre.clientWidth <= 0 || pre.clientHeight <= 0) return; // Herdr: sin /api/pane-resize
         const lh = measuredLineHeightPx(pre, TILE_FONT_PX);
         const cols = Math.min(220, Math.max(60, Math.floor((pre.clientWidth - 24) / (0.62 * TILE_FONT_PX))));
@@ -124,7 +137,7 @@ export default function PaneTile({ session, focused, tickMs, onFocus, onExpand, 
       ro.disconnect();
       if (resizeTimer.current) clearTimeout(resizeTimer.current);
     };
-  }, [pane.paneId, host]);
+  }, [pane.paneId, host, renderer]);
 
   const onScroll = () => {
     const el = termRef.current;
@@ -136,6 +149,7 @@ export default function PaneTile({ session, focused, tickMs, onFocus, onExpand, 
 
   const jumpToBottom = (e: React.MouseEvent) => {
     e.stopPropagation();
+    xtermRef.current?.jumpToBottom();
     const el = termRef.current;
     if (el) el.scrollTop = el.scrollHeight;
     stickToBottom.current = true;
@@ -215,8 +229,16 @@ export default function PaneTile({ session, focused, tickMs, onFocus, onExpand, 
         </div>
       </header>
 
-      <div className="relative flex min-h-0 flex-1 flex-col">
-        <pre
+      <div ref={previewRef} className="relative flex min-h-0 flex-1 flex-col" style={renderer === "xterm" ? { fontSize: TILE_FONT_PX, lineHeight: 1 } : undefined}>
+        {renderer === "xterm" ? (
+          <TerminalBoundary onFailure={() => setFailed(true)}>
+            <Suspense fallback={<div className="flex-1 bg-black" />}>
+              <XtermView key={`${host}|${pane.paneId}`} ref={xtermRef} lines={term} fontSize={TILE_FONT_PX}
+                branches={links.branches} onLinkClick={links.onClick} scrollback={500}
+                onScrolledUp={setScrolledUp} />
+            </Suspense>
+          </TerminalBoundary>
+        ) : <pre
           ref={termRef}
           onScroll={onScroll}
           onClick={links.onClick}
@@ -226,7 +248,7 @@ export default function PaneTile({ session, focused, tickMs, onFocus, onExpand, 
           {term.length > 0 && !(term.length === 1 && term[0] === "")
             ? term.map((line, idx) => <TerminalLine key={idx} line={line} last={idx === term.length - 1} branches={links.branches} />)
             : <span className="opacity-40">cargando terminal…</span>}
-        </pre>
+        </pre>}
         <PathPreviewCard {...pathPreview} />
         {scrolledUp && (
           <button

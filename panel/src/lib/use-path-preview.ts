@@ -71,29 +71,35 @@ export function usePathPreview(container: RefObject<HTMLElement>, host?: string,
         }).catch(() => { if (alive()) setPreview({ path, host, x: point.x, y: point.y, data: { kind: "missing" } }); });
       }, 300);
     };
+    const virtual = () => anchor instanceof HTMLElement && anchor.hidden;
     const out = (e: PointerEvent) => {
       if (!anchor || (e.relatedTarget instanceof Node && anchor.contains(e.relatedTarget))) return;
-      if (insideCard(e.relatedTarget)) { keep(); return; }
+      // Virtual xterm anchors receive their own synthetic leave; ignore moves between its DOM layers.
+      if (virtual() && e.target !== anchor && e.relatedTarget instanceof Node && el.contains(e.relatedTarget)) return;
+      if (insideCard(e.relatedTarget)) { if (virtual()) hovering = false; keep(); return; }
       leave();
     };
     const move = (e: PointerEvent) => { point = { x: e.clientX, y: e.clientY }; };
     const keydown = (e: KeyboardEvent) => { if (e.key === "Escape") hide(); };
     const selection = () => { const selected = window.getSelection(); if (selected && !selected.isCollapsed) hide(); };
-    const observer = new MutationObserver(() => { if (anchor && (!el.contains(anchor) || anchor.getAttribute("data-fs-path") !== activePath || (anchor.getAttribute("data-fs-line") ?? "") !== activeLine)) hide(); });
+    const observer = new MutationObserver(() => { if (anchor && (hovering || !virtual()) && (!el.contains(anchor) || anchor.getAttribute("data-fs-path") !== activePath || (anchor.getAttribute("data-fs-line") ?? "") !== activeLine)) hide(); });
     // Card is portalled, so these delegated document listeners bridge the 120ms gap.
     const cardOver = (e: PointerEvent) => { if (insideCard(e.target)) keep(); };
     const cardOut = (e: PointerEvent) => { if (insideCard(e.target) && !insideCard(e.relatedTarget) && !(e.relatedTarget instanceof Node && anchor?.contains(e.relatedTarget))) leave(); };
+    // Capture: the scrolling <pre> sits inside the watched container. xterm announces its own scrolls
+    // (its viewport also fires scroll on every repaint), so a virtual anchor is left to XtermView.
+    const scrolled = () => { if (!virtual()) hide(); };
     const attach = () => {
       if (!media.matches) return;
       el.addEventListener("pointerover", over); el.addEventListener("pointerout", out); el.addEventListener("pointermove", move);
-      el.addEventListener("scroll", hide); document.addEventListener("click", hide); document.addEventListener("pointerdown", hide); document.addEventListener("selectionchange", selection);
+      el.addEventListener("scroll", scrolled, true); document.addEventListener("click", hide); document.addEventListener("pointerdown", hide); document.addEventListener("selectionchange", selection);
       document.addEventListener("keydown", keydown); window.addEventListener("resize", hide);
       document.addEventListener("pointerover", cardOver); document.addEventListener("pointerout", cardOut);
       observer.observe(el, { childList: true, subtree: true, attributes: true });
     };
     const detach = () => {
       el.removeEventListener("pointerover", over); el.removeEventListener("pointerout", out); el.removeEventListener("pointermove", move);
-      el.removeEventListener("scroll", hide); document.removeEventListener("click", hide); document.removeEventListener("pointerdown", hide); document.removeEventListener("selectionchange", selection);
+      el.removeEventListener("scroll", scrolled, true); document.removeEventListener("click", hide); document.removeEventListener("pointerdown", hide); document.removeEventListener("selectionchange", selection);
       document.removeEventListener("keydown", keydown); window.removeEventListener("resize", hide); observer.disconnect();
       document.removeEventListener("pointerover", cardOver); document.removeEventListener("pointerout", cardOut);
     };

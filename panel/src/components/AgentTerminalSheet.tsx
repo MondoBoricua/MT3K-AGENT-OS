@@ -21,6 +21,7 @@ import { useTerminalLinks } from "../lib/use-terminal-links";
 import { usePathPreview } from "../lib/use-path-preview";
 import { PathPreviewCard } from "./PathPreviewCard";
 
+import { useTermRenderer, TerminalBoundary } from "../lib/term-renderer";
 import type { XtermViewHandle } from "./XtermView";
 
 const XtermView = lazy(() => import("./XtermView"));
@@ -78,10 +79,11 @@ export default function AgentTerminalSheet({ agent, initialPaneId, projects = []
   const [webStarting, setWebStarting] = useState(false); // "prender UI web" in flight
   const [uploading, setUploading] = useState(false); // screenshot upload in flight
   const fileRef = useRef<HTMLInputElement>(null); // hidden file input behind the 📎 button
-  const [renderer, setRenderer] = useState<"html" | "xterm">(() => {
-    try { return localStorage.getItem("mt3k.termRenderer") === "xterm" ? "xterm" : "html"; }
-    catch { return "html"; }
-  });
+  const [preference, setRenderer] = useTermRenderer();
+  const [failed, setFailed] = useState(false);
+  const renderer = failed ? "html" : preference;
+  const previewRef = useRef<HTMLDivElement>(null);
+  useEffect(() => setFailed(false), [preference]);
   const termRef = useRef<HTMLPreElement>(null);
   const xtermCopyRef = useRef<XtermViewHandle>(null);
   const stickToBottom = useRef(true); // auto-scroll only while the user is at the bottom — scrolling up must not fight the live feed
@@ -263,7 +265,7 @@ export default function AgentTerminalSheet({ agent, initialPaneId, projects = []
   const [fittedMobileFont, setFittedMobileFont] = useState(11);
   const [termWide, setTermWide] = useState(false);
   const termFont = termWide ? userTermFont : fittedMobileFont;
-  const pathPreview = usePathPreview(termRef, host, `${paneToWatch}|${fullscreen}|${renderer}`);
+  const pathPreview = usePathPreview(previewRef, host, `${paneToWatch}|${fullscreen}|${renderer}`);
   // Refs para que el debounce del RO no use fuente/host viejos si el efecto no se re-montó.
   const termFontLive = useRef(termFont);
   const hostLive = useRef(host);
@@ -286,9 +288,9 @@ export default function AgentTerminalSheet({ agent, initialPaneId, projects = []
     paneResizeTimer.current = setTimeout(() => {
       paneResizeTimer.current = null;
       const pane = paneToWatch;
-      const el = termRef.current;
+      const el = renderer === "xterm" ? previewRef.current : termRef.current;
       if (!pane || isHerdrPaneId(pane) || !el || !fullscreen || el.clientWidth < 900) return; // Herdr: sin /api/pane-resize
-      if (selectionInTerm() || touchDown.current) return;
+      if (selectionInTerm() || xtermCopyRef.current?.hasSelection() || touchDown.current) return;
       const font = termFontLive.current;
       const h = hostLive.current;
       const lh = measuredLineHeightPx(el, font);
@@ -312,15 +314,15 @@ export default function AgentTerminalSheet({ agent, initialPaneId, projects = []
     return () => {
       if (paneResizeTimer.current) clearTimeout(paneResizeTimer.current);
     };
-  }, [paneToWatch, fullscreen, termFont, host]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [paneToWatch, fullscreen, termFont, host, renderer]); // eslint-disable-line react-hooks/exhaustive-deps
 
   useEffect(() => {
-    const el = termRef.current;
+    const el = renderer === "xterm" ? previewRef.current : termRef.current;
     if (!el) return;
     const fit = () => {
       const wide = el.clientWidth >= 900;
       setTermWide(wide);
-      if (!wide) setFittedMobileFont(Math.max(11, Math.min(20, Math.floor((el.clientWidth - 24) / (termCols * 0.62)))));
+      if (!wide && renderer === "html") setFittedMobileFont(Math.max(11, Math.min(20, Math.floor((el.clientWidth - 24) / (termCols * 0.62)))));
       if (wide && fullscreen) queuePaneResize();
     };
     fit();
@@ -341,6 +343,7 @@ export default function AgentTerminalSheet({ agent, initialPaneId, projects = []
   };
 
   const jumpToBottom = () => {
+    xtermCopyRef.current?.jumpToBottom();
     const el = termRef.current;
     if (el) el.scrollTop = el.scrollHeight;
     stickToBottom.current = true;
@@ -659,14 +662,13 @@ export default function AgentTerminalSheet({ agent, initialPaneId, projects = []
               </div>
             )}
             <button type="button" onClick={() => {
-              const next = renderer === "html" ? "xterm" : "html";
+              const next = preference === "html" ? "xterm" : "html";
               stickToBottom.current = true;
               setScrolledUp(false);
               setRenderer(next);
-              try { localStorage.setItem("mt3k.termRenderer", next); } catch { /* private mode */ }
             }} title="cambiar renderer de terminal"
               className="rounded-lg border border-ink-line px-2 py-1 font-mono text-[10px] text-white/55 transition hover:border-accent/50 hover:text-accent">
-              {renderer === "html" ? "xterm" : "html"}
+              {preference === "html" ? "xterm" : "html"}
             </button>
             {agent.launchable && (
               <button onClick={() => { setFullscreen(false); setPaneId(null); setShowLaunch(true); }} title="abrir otra sesión"
@@ -686,14 +688,16 @@ export default function AgentTerminalSheet({ agent, initialPaneId, projects = []
         </header>
 
         {/* sanitized HTML: ansiToHtml escapes all text; spans carry only numeric-derived colors */}
-        <div className="relative flex min-h-0 flex-1 flex-col">
+        <div ref={previewRef} className="relative flex min-h-0 flex-1 flex-col" style={renderer === "xterm" ? { fontSize: termFont, lineHeight: 1 } : undefined}>
           {renderer === "xterm" ? (
+            <TerminalBoundary onFailure={() => setFailed(true)}>
             <Suspense fallback={<div className="flex-1 bg-black" />}>
-              <XtermView ref={xtermCopyRef} key={`${host}|${paneToWatch}`} lines={term} fontSize={termFont} branches={links.branches} onLinkClick={links.onClick} altTui={altTui} onWheel={onTermWheel} onWidth={(width, cols) => {
+              <XtermView ref={xtermCopyRef} key={`${host}|${paneToWatch}`} lines={term} fontSize={termFont} branches={links.branches} onLinkClick={links.onClick} onScrolledUp={setScrolledUp} altTui={altTui} onWheel={onTermWheel} onWidth={(width, cols) => {
                 setTermWide(width >= 900);
                 if (width < 900) setFittedMobileFont(Math.max(11, Math.min(20, Math.floor((width - 24) / (cols * 0.62)))));
               }} />
             </Suspense>
+            </TerminalBoundary>
           ) : <>
           <pre ref={termRef} onScroll={onTermScroll} onWheel={(e) => onTermWheel(e)} onClick={links.onClick}
             onTouchStart={onTermTouchStart} onTouchEnd={onTermTouchEnd} onTouchCancel={onTermTouchEnd}
@@ -703,8 +707,8 @@ export default function AgentTerminalSheet({ agent, initialPaneId, projects = []
               ? term.map((line, index) => <TerminalLine key={index} line={line} last={index === term.length - 1} branches={links.branches} />)
               : <span style={{ opacity: .4 }}>cargando terminal…</span>}
           </pre>
-          <PathPreviewCard {...pathPreview} />
           </>}
+          <PathPreviewCard {...pathPreview} />
           {/* alt-screen TUI: no scrollback exists — say so, and (where it works) page the TUI itself */}
           {altPane && (
             <div className="pointer-events-none absolute right-2 top-2 flex flex-col items-end gap-1">
@@ -729,7 +733,7 @@ export default function AgentTerminalSheet({ agent, initialPaneId, projects = []
             </div>
           )}
           {/* the live feed keeps growing while you read scrollback — one tap re-engages auto-scroll */}
-          {renderer === "html" && scrolledUp && (
+          {scrolledUp && (
             <button onClick={jumpToBottom}
               className="absolute bottom-2 left-1/2 -translate-x-1/2 rounded-full border border-ink-line bg-ink-900/90 px-3 py-1.5 font-mono text-[11px] text-white/70 shadow-lg backdrop-blur transition hover:border-accent/50 hover:text-accent">
               ↓ al final

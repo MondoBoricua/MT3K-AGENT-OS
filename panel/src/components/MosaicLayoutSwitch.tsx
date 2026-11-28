@@ -1,3 +1,4 @@
+import { useTermRenderer } from "../lib/term-renderer";
 import type { MosaicLayout } from "../lib/mosaic-layout";
 
 type Props = { layout: MosaicLayout; options: readonly MosaicLayout[]; onChange: (layout: MosaicLayout) => void };
@@ -9,7 +10,9 @@ const OPTIONS: { value: MosaicLayout; title: string }[] = [
 ];
 
 export default function MosaicLayoutSwitch({ layout, options, onChange }: Props) {
+  const [renderer, setRenderer] = useTermRenderer();
   return (
+    <>
     <div role="group" aria-label="Disposición del mosaico" className="flex overflow-hidden rounded-lg border border-ink-line">
       {OPTIONS.filter((o) => options.includes(o.value)).map((o) => (
         <button
@@ -26,5 +29,11 @@ export default function MosaicLayoutSwitch({ layout, options, onChange }: Props)
         </button>
       ))}
     </div>
+    <button type="button" onClick={() => setRenderer(renderer === "html" ? "xterm" : "html")}
+      title="cambiar renderer de terminal"
+      className="rounded-lg border border-ink-line px-2 py-1 font-mono text-[10px] text-white/55 transition hover:border-accent/50 hover:text-accent">
+      {renderer === "html" ? "xterm" : "html"}
+    </button>
+    </>
   );
 }
