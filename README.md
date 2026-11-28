@@ -143,7 +143,8 @@ Set up MT3K Agent OS on this machine. Steps:
               conhost.exe --headless "<path to hc.exe>" server start
               Start it with that task (schtasks /run), never from an SSH login: a core started
               over SSH lives in session 0 and the panel on the desktop cannot reach it.
-     macOS:   run `hc server start` after login, or open the Herdr app.
+     macOS:   a LaunchAgent in ~/Library/LaunchAgents with RunAtLoad and
+              ProgramArguments [<path to hc>, server, start] (it is a no-op when the core is up).
    Confirm with GET /api/launch-backend: herdr.installed and herdr.running must both be true.
 2. Clone the repo and cd into it:
    git clone <REPO_URL> MT3K-AGENT-OS && cd MT3K-AGENT-OS
