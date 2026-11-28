@@ -129,6 +129,12 @@ Set up MT3K Agent OS on this machine. Steps:
 1. Verify prerequisites are on PATH: node ≥22, pnpm, tmux, git, and graphify
    (https://github.com/safishamsi/graphify). Install whatever is missing, then stop and
    tell me if you can't.
+   Also install Herdr Core (`hc`), the terminal backend the panel uses by default when it is
+   present (https://github.com/herdrdev/herdr-core — read its installer before running it):
+     Linux/macOS:  curl -fsSL https://releases.herdr.dev/core/install.sh | sh
+     Windows:      powershell -c "irm https://releases.herdr.dev/core/install.ps1 | iex"
+   Then check that `hc ls` answers. The panel never starts Herdr itself: without `hc`, or with
+   its core not running, new sessions open in tmux instead, so tmux stays required.
 2. Clone the repo and cd into it:
    git clone <REPO_URL> MT3K-AGENT-OS && cd MT3K-AGENT-OS
    (a fresh clone is clean by design: private data is gitignored and ships as
@@ -207,8 +213,9 @@ the panel treats Herdr terminals as panes:
 
 - **See and type** — they show up under their agent with a `herdr` badge, rendered in colour, and
   accept text and keys from the compose box like any tmux pane.
-- **Launch** — Settings → **Abrir terminales con** chooses `tmux` (default) or `Herdr` for new
-  sessions, per host. With the Herdr window open, a launch appears there as a tab in the space of
+- **Launch** — Settings → **Abrir terminales con** chooses `tmux` or `Herdr` for new
+  sessions, per host. With no choice saved, the default is Herdr when `hc` is installed on that host
+  and tmux when it is not. With the Herdr window open, a launch appears there as a tab in the space of
   that folder, or as a new space when no space has exactly that folder; with only the core running
   it is created in the background and you watch it from the panel. Same binary, flags and resume
   rules as a tmux launch.
@@ -216,7 +223,8 @@ the panel treats Herdr terminals as panes:
   yourself in Herdr asks a second, explicit confirmation first, and the server refuses to close it
   without it (`POST /api/kill` with `force: true`).
 - **Never starts Herdr** — the panel only talks to a core that is already running. If Herdr is
-  selected but not running, the session opens in tmux and the panel says so; if `hc` is not
+  selected but not running, the session opens in tmux and the panel says so (silently when Herdr is
+  only the default and nobody picked it); if `hc` is not
   installed the option is disabled.
 
 Limits: renaming, resizing and restore-after-restart are tmux-only; terminals that live on another
