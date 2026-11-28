@@ -1080,10 +1080,13 @@ function writeLaunchBackend(backend) {
 }
 
 function readNetworkScope() {
-  if (!existsSync(NETWORK_FILE)) return resolveNetworkScope(null, process.env.MT3K_LOCAL_ONLY);
   let raw = null;
-  try { raw = readFileSync(NETWORK_FILE, "utf8"); } catch { raw = null; }
-  return resolveExistingNetworkScope(raw, process.env.MT3K_LOCAL_ONLY); // existe pero ilegible/corrupto → local
+  try { raw = readFileSync(NETWORK_FILE, "utf8"); } catch (e) {
+    // solo "no existe" da el valor por defecto; cualquier otro error de lectura falla cerrado (local)
+    if (e?.code === "ENOENT") return resolveNetworkScope(null, process.env.MT3K_LOCAL_ONLY);
+    raw = null;
+  }
+  return resolveExistingNetworkScope(raw, process.env.MT3K_LOCAL_ONLY); // ilegible/corrupto → local
 }
 function writeNetworkScope(scope) {
   mkdirSync(dirname(NETWORK_FILE), { recursive: true });
@@ -1093,6 +1096,7 @@ function writeNetworkScope(scope) {
 }
 const networkServers = [];
 const relistenQueue = createRelistenQueue();
+let networkChanging = false; // un solo cambio de alcance a la vez: lectura del anterior, escritura y re-listen van juntos
 // Vuelve a escuchar con `scope`. Si el servidor principal no logra abrir con el alcance nuevo, se restaura el alcance
 // anterior (archivo incluido); si tampoco así escucha, el proceso sale con error para que el gestor de servicios lo
 // levante: un panel vivo que no escucha no le sirve a nadie. Un proxy de UI web que falla solo se registra.
@@ -2051,11 +2055,19 @@ async function api(req, res, path) {
     if (!NETWORK_SCOPES.includes(scope)) {
       return sendJSON(res, 400, { ok: false, err: "scope inválido (lan | local)" });
     }
-    const previousScope = readNetworkScope().scope;
-    writeNetworkScope(scope);
+    if (networkChanging) return sendJSON(res, 409, { ok: false, err: "hay un cambio de alcance en curso" });
+    networkChanging = true;
+    let previousScope;
+    try {
+      previousScope = readNetworkScope().scope;
+      writeNetworkScope(scope);
+    } catch (e) {
+      networkChanging = false;
+      return sendJSON(res, 500, { ok: false, err: `no se pudo guardar: ${e?.message || e}` });
+    }
     logEvent(`network · ${scope}`);
-    res.once("finish", () => {
-      setImmediate(() => { void relistenAllServers(scope, previousScope); });
+    res.once("close", () => {
+      setImmediate(() => { relistenAllServers(scope, previousScope).finally(() => { networkChanging = false; }); });
     });
     return sendJSON(res, 200, { ok: true, scope });
   }

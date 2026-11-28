@@ -126,16 +126,19 @@ export default function Settings({ manifest, onChanged }: { manifest: Manifest |
     setNetworkMsg("");
     const r = await setNetwork(next);
     if (r?.ok) {
-      const stored = r.scope ?? next;
-      setNetworkState((cur) => (cur ? { ...cur, scope: stored } : cur));
-      setNetworkMsg(stored === "local" ? "✓ el panel solo responde en este equipo" : "✓ el panel ya responde en la red local");
-      for (let attempt = 0; attempt < 3; attempt++) {
-        await new Promise((resolve) => setTimeout(resolve, 150 + attempt * 150));
-        const fresh = await getNetwork();
-        if (fresh?.ok) {
-          setNetworkState(fresh);
-          break;
-        }
+      // el servidor vuelve a escuchar tras responder: el mensaje sale del alcance REAL, leído después
+      setNetworkMsg("aplicando…");
+      let fresh: NetworkState | null = null;
+      for (let attempt = 0; attempt < 8 && !fresh?.ok; attempt++) {
+        await new Promise((resolve) => setTimeout(resolve, 400 + attempt * 300));
+        fresh = await getNetwork();
+      }
+      if (fresh?.ok) {
+        setNetworkState(fresh);
+        if (fresh.scope !== next) setNetworkMsg("no se pudo aplicar: el servidor volvió al alcance anterior (mira el log)");
+        else setNetworkMsg(next === "local" ? "✓ el panel solo responde en este equipo" : "✓ el panel ya responde en la red local");
+      } else {
+        setNetworkMsg("guardado, pero el panel no respondió al comprobarlo; recarga la página");
       }
     } else {
       setNetworkMsg(r?.err ?? "error al guardar");
