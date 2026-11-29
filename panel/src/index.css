@@ -86,11 +86,105 @@
 
 /* Nerd Font icons only (Powerline separators, file/git/clock glyphs from statuslines and
    prompts). Listed LAST in the mono stack, so text keeps its font and only the private-use
-   glyphs fall through to this. Symbols Nerd Font Mono v3.5.1, MIT — license beside the file. */
+   glyphs fall through to this. Symbols Nerd Font Mono v3.5.1, MIT — license beside the file.
+   The 1.2 MB font is split per icon set: the browser fetches only the subsets whose code
+   points are on screen (unicode-range). These blocks are generated: re-run
+   panel/scripts/split-nerd-font.py (full font in panel/scripts/fonts-src/) and paste its output. */
 @font-face {
   font-family: "Symbols Nerd Font Mono";
-  src: url("./assets/fonts/SymbolsNerdFontMono.woff2") format("woff2");
+  src: url("./assets/fonts/SymbolsNerdFontMono-iec-power.woff2") format("woff2");
   font-display: swap;
+  unicode-range: U+23FB-23FE, U+2B58;
+}
+@font-face {
+  font-family: "Symbols Nerd Font Mono";
+  src: url("./assets/fonts/SymbolsNerdFontMono-misc.woff2") format("woff2");
+  font-display: swap;
+  unicode-range: U+2630, U+276C-2771, U+EE00-EE0B;
+}
+@font-face {
+  font-family: "Symbols Nerd Font Mono";
+  src: url("./assets/fonts/SymbolsNerdFontMono-octicons.woff2") format("woff2");
+  font-display: swap;
+  unicode-range: U+2665, U+26A1, U+F400-F533;
+}
+@font-face {
+  font-family: "Symbols Nerd Font Mono";
+  src: url("./assets/fonts/SymbolsNerdFontMono-pomicons.woff2") format("woff2");
+  font-display: swap;
+  unicode-range: U+E000-E00A;
+}
+@font-face {
+  font-family: "Symbols Nerd Font Mono";
+  src: url("./assets/fonts/SymbolsNerdFontMono-powerline.woff2") format("woff2");
+  font-display: swap;
+  unicode-range: U+E0A0-E0A3, U+E0B0-E0C8, U+E0CA, U+E0CC-E0D2, U+E0D4, U+E0D6-E0D7;
+}
+@font-face {
+  font-family: "Symbols Nerd Font Mono";
+  src: url("./assets/fonts/SymbolsNerdFontMono-fontawesome-ext.woff2") format("woff2");
+  font-display: swap;
+  unicode-range: U+E200-E2A9;
+}
+@font-face {
+  font-family: "Symbols Nerd Font Mono";
+  src: url("./assets/fonts/SymbolsNerdFontMono-weather.woff2") format("woff2");
+  font-display: swap;
+  unicode-range: U+E300-E3E3;
+}
+@font-face {
+  font-family: "Symbols Nerd Font Mono";
+  src: url("./assets/fonts/SymbolsNerdFontMono-seti.woff2") format("woff2");
+  font-display: swap;
+  unicode-range: U+E5FA-E6BB;
+}
+@font-face {
+  font-family: "Symbols Nerd Font Mono";
+  src: url("./assets/fonts/SymbolsNerdFontMono-devicons.woff2") format("woff2");
+  font-display: swap;
+  unicode-range: U+E700-E958;
+}
+@font-face {
+  font-family: "Symbols Nerd Font Mono";
+  src: url("./assets/fonts/SymbolsNerdFontMono-codicons.woff2") format("woff2");
+  font-display: swap;
+  unicode-range: U+EA60-EA88, U+EA8A-EA8C, U+EA8F-EAC7, U+EAC9, U+EACC-EB09, U+EB0B-EB4E, U+EB50-EC5E, U+EC60-EC84;
+}
+@font-face {
+  font-family: "Symbols Nerd Font Mono";
+  src: url("./assets/fonts/SymbolsNerdFontMono-fontawesome.woff2") format("woff2");
+  font-display: swap;
+  unicode-range: U+ED00-EDFF, U+EE0C-EFCF, U+F000-F2FF;
+}
+@font-face {
+  font-family: "Symbols Nerd Font Mono";
+  src: url("./assets/fonts/SymbolsNerdFontMono-logos.woff2") format("woff2");
+  font-display: swap;
+  unicode-range: U+F300-F385;
+}
+@font-face {
+  font-family: "Symbols Nerd Font Mono";
+  src: url("./assets/fonts/SymbolsNerdFontMono-material-1.woff2") format("woff2");
+  font-display: swap;
+  unicode-range: U+F0001-F06FF;
+}
+@font-face {
+  font-family: "Symbols Nerd Font Mono";
+  src: url("./assets/fonts/SymbolsNerdFontMono-material-2.woff2") format("woff2");
+  font-display: swap;
+  unicode-range: U+F0700-F0DFF;
+}
+@font-face {
+  font-family: "Symbols Nerd Font Mono";
+  src: url("./assets/fonts/SymbolsNerdFontMono-material-3.woff2") format("woff2");
+  font-display: swap;
+  unicode-range: U+F0E00-F14FF;
+}
+@font-face {
+  font-family: "Symbols Nerd Font Mono";
+  src: url("./assets/fonts/SymbolsNerdFontMono-material-4.woff2") format("woff2");
+  font-display: swap;
+  unicode-range: U+F1500-F1AF0;
 }
 
 :root {

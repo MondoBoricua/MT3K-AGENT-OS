@@ -22,6 +22,7 @@ import {
 import { useAgentsLayout } from "../lib/agents-layout";
 import { paneStatus, statusLabel, statusTone } from "../lib/pane-status";
 import { DESKTOP_QUERY, useMediaQuery } from "../lib/use-media-query";
+import { neighborIndex, useSwipeNav } from "../lib/use-swipe-nav";
 import AgentLogo, { AgentAvatar, AgentLogoStack } from "../components/AgentLogo";
 import PaneTile from "../components/PaneTile";
 import { MenuIcon, CloseIcon } from "../components/icons";
@@ -244,6 +245,10 @@ function SpacesSidebar({ hostGroups, statusGroups, selected, nowMs, folderFilter
   );
 }
 
+// Phone swipe to the previous / next session: only from the pane header bar and the bottom controls block.
+// The terminal itself is left out (it scrolls and xterm reads touch).
+const SWIPE_ZONE_SELECTOR = ".mosaic-tile > header, [data-swipe-zone]";
+
 export default function AgentsSpaces({ agents, onOpen, onOpenPane, onToast, onOpenPath }: Props) {
   const isDesktop = useMediaQuery(DESKTOP_QUERY);
   const [drawerOpen, setDrawerOpen] = useState(false);
@@ -278,6 +283,19 @@ export default function AgentsSpaces({ agents, onOpen, onOpenPane, onToast, onOp
     writeStoredSelection(token);
     if (!isDesktop) setDrawerOpen(false);
   };
+
+  // phone: a horizontal swipe steps through the strip's order, without wrapping at the ends
+  const stripSessions = useMemo(() => statusGroups.flatMap((group) => group.sessions), [statusGroups]);
+  const swipeRef = useSwipeNav<HTMLDivElement>({
+    enabled: !isDesktop && !drawerOpen && stripSessions.length > 1,
+    zoneSelector: SWIPE_ZONE_SELECTOR,
+    onSwipe: (direction) => {
+      const current = stripSessions.findIndex((s) => selectionToken(s.agent, s.pane.paneId) === selectedKey);
+      const target = neighborIndex(current, stripSessions.length, direction);
+      const next = target === null ? undefined : stripSessions[target];
+      if (next) pickSession(next);
+    },
+  });
 
   // Pulsar una carpeta filtra la lista Agents a sus sesiones y abre la primera; pulsarla otra vez quita el filtro
   const pickFolder = (hostKey: string, folder: SpaceFolder) => {
@@ -440,8 +458,8 @@ export default function AgentsSpaces({ agents, onOpen, onOpenPane, onToast, onOp
       </div>
 
       {!isDesktop && sessions.length > 1 && (
-        <nav ref={stripRef} aria-label="cambiar de sesión" className="flex shrink-0 snap-x gap-1.5 overflow-x-auto overscroll-x-contain border-b border-ink-line bg-ink-900/70 px-2 py-1.5 backdrop-blur [scrollbar-width:none]">
-          {statusGroups.flatMap((group) => group.sessions).map((s) => {
+        <nav ref={stripRef} aria-label="cambiar de sesión" className="flex shrink-0 snap-x gap-1.5 overflow-x-auto overscroll-x-contain border-b border-ink-line bg-ink-900/70 px-2 py-1.5 backdrop-blur motion-safe:scroll-smooth [scrollbar-width:none]">
+          {stripSessions.map((s) => {
             const key = selectionToken(s.agent, s.pane.paneId);
             const st = paneStatus(s.pane);
             const active = key === selectedKey;
@@ -493,7 +511,7 @@ export default function AgentsSpaces({ agents, onOpen, onOpenPane, onToast, onOp
           </>
         )}
 
-        <div className="flex min-h-0 min-w-0 flex-1 flex-col">
+        <div ref={swipeRef} className="flex min-h-0 min-w-0 flex-1 flex-col">
           {sessionForTile ? (
             <>
               <div className="flex min-h-0 flex-1 flex-col px-2 py-2 sm:px-3"
@@ -514,7 +532,7 @@ export default function AgentsSpaces({ agents, onOpen, onOpenPane, onToast, onOp
                   onOpenPath={onOpenPath}
                 />
               </div>
-              <div className="shrink-0 border-t border-ink-line px-3 py-2 pb-[max(0.5rem,env(safe-area-inset-bottom))] sm:px-4">
+              <div data-swipe-zone className="shrink-0 border-t border-ink-line px-3 py-2 pb-[max(0.5rem,env(safe-area-inset-bottom))] sm:px-4">
                 <KeyStrip className="mb-2" onKey={(k) => void pressKey(k)} />
                 <div className="flex gap-2">
                   <input ref={fileRef} type="file" accept="image/*,application/pdf,.pdf,audio/*,.mp3,.m4a,.wav" className="hidden"
@@ -550,7 +568,7 @@ export default function AgentsSpaces({ agents, onOpen, onOpenPane, onToast, onOp
                   </button>
                 </div>
               </div>
-              <footer className="shrink-0 border-t border-ink-line px-4 py-1.5 font-mono text-[10px] text-white/40">
+              <footer data-swipe-zone className="shrink-0 border-t border-ink-line px-4 py-1.5 font-mono text-[10px] text-white/40">
                 {sessionForTile.agent.host ?? "This computer"} · {sessions.length} sesiones
               </footer>
             </>

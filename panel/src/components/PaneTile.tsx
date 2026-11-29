@@ -188,11 +188,11 @@ export default function PaneTile({ session, focused, tickMs, onFocus, onExpand, 
   return (
     <div
       onClick={onFocus}
-      className={`mosaic-tile flex min-h-0 min-w-0 flex-col overflow-hidden rounded-xl border border-ink-line bg-ink-900/90 ${
+      className={`mosaic-tile hud-frame hud-frame--${st} flex min-h-0 min-w-0 flex-col overflow-hidden rounded-xl border ${
         fillHeight ? "h-full min-h-0 flex-1" : ""
       } ${focused ? "ring-2 ring-accent/60" : ""}`}
     >
-      <header className="flex shrink-0 items-center justify-between gap-2 border-b border-ink-line bg-ink-850/60 px-2.5 py-1.5">
+      <header className="hud-bar flex shrink-0 items-center justify-between gap-2 border-b px-2.5 py-1.5">
         <div className="flex min-w-0 items-center gap-1.5">
           <AgentLogo id={agent.id} logo={agent.logo} online={agent.online} className="h-4 w-4 shrink-0" />
           <span className="shrink-0 font-mono text-xs font-semibold text-white">{agent.name}</span>

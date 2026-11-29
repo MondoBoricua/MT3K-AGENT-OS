@@ -392,30 +392,30 @@ export default function App() {
       {/* main */}
       <main className="flex min-w-0 flex-1 flex-col">
         <header style={{ paddingTop: `calc(${page === "Agents View" ? "0.375rem" : "0.75rem"} + env(safe-area-inset-top))` }}
-          className={`flex items-center justify-between gap-3 border-b border-ink-line px-4 sm:px-6 ${page === "Agents View" ? "py-1.5" : "py-3"}`}>
+          className={`hud-header flex items-center justify-between gap-3 border-b border-ink-line px-4 sm:px-6 ${page === "Agents View" ? "py-1.5" : "py-3"}`}>
           <div className="flex min-w-0 items-center gap-3">
             <button onClick={() => setNavOpen(true)} aria-label="abrir menú" className="text-white/60 hover:text-white lg:hidden"><MenuIcon className="h-5 w-5" /></button>
             <button onClick={toggleNavHidden} aria-label={navHidden ? "mostrar menú" : "esconder menú"} title={navHidden ? "mostrar menú" : "esconder menú"} aria-pressed={navHidden} className="hidden text-white/50 hover:text-white lg:block"><MenuIcon className="h-5 w-5" /></button>
             <div className="truncate text-sm">
-              <span className="text-white/50">Operator</span>
-              <span className="mx-2 text-white/25">/</span>
+              <span className="text-white/50 sm:font-mono sm:uppercase sm:tracking-[0.14em]">Operator</span>
+              <span className="mx-2 font-mono text-accent/70">/</span>
               <span className="font-medium">{page === "Knowledge Graph" ? (data?.meta.name ?? "local") : page}</span>
             </div>
           </div>
           <div className="flex items-center gap-2 sm:gap-3">
             {projectList.length > 0 && (
               <button onClick={() => setFocusPickerOpen(true)} title="enfocar el panel en un proyecto"
-                className={`shrink-0 rounded-full border px-3 py-1 font-mono text-xs transition ${focus ? "border-accent/50 bg-accent/15 text-accent" : "border-ink-line text-white/50 hover:text-white"}`}>
+                className={`hud-chip shrink-0 border px-3 py-1 font-mono text-xs transition ${focus ? "hud-chip--accent text-accent" : "text-white/50 hover:text-white"}`}>
                 ◎ {focus ? focus.name : "todo"}
               </button>
             )}
             {page === "Knowledge Graph" && (
               <button onClick={onRefresh} disabled={refreshing}
-                className="shrink-0 rounded-lg border border-ink-line px-3 py-1.5 text-xs text-white/70 transition hover:border-accent/50 hover:text-white disabled:opacity-40">
+                className="hud-chip shrink-0 border px-3 py-1.5 text-xs text-white/70 transition hover:text-white disabled:opacity-40">
                 {refreshing ? "↻ …" : "↻ Refresh"}
               </button>
             )}
-            <div className="flex shrink-0 items-center gap-2 rounded-full border border-ink-line bg-ink-850/60 px-3 py-1 text-xs">
+            <div className="hud-chip hud-chip--live flex shrink-0 items-center gap-2 border px-3 py-1 text-xs sm:font-mono">
               <span className="h-1.5 w-1.5 rounded-full bg-emerald-400 shadow-[0_0_8px] shadow-emerald-400" />
               <span className="text-emerald-300">{runningCount} live</span>
               <span className="text-white/25">·</span>

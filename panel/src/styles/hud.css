@@ -1,0 +1,88 @@
+/* HUD chrome for the app header and the terminal pane frame (PaneTile).
+   Paint is static: gradients on the element's own background, no extra layers over the terminal.
+   The only animation is the opacity pulse of a 1px line while a pane is working. */
+
+.hud-header, .hud-frame, .hud-chip {
+  --hud-ink: oklch(13% 0.012 270);   /* ink-900 */
+  --hud-line: oklch(30% 0.02 270);   /* ink-line */
+  --hud-red: oklch(62% 0.23 25);     /* accent */
+  --hud-c: oklch(100% 0 0 / 0.32);   /* bracket / status colour */
+  --hud-mix: 0%;                     /* how much of --hud-c tints the 1px edge */
+  --hud-bg: var(--hud-ink);
+  --hud-arm: 16px;                   /* bracket length from each corner */
+  --hud-edge: color-mix(in oklch, var(--hud-c) var(--hud-mix), var(--hud-line));
+}
+
+/* ── app header: dark scanlines (never lighter than the page) + a hairline that ends in accent ── */
+.hud-header {
+  background-image: repeating-linear-gradient(oklch(0% 0 0 / 0.2) 0 1px, transparent 1px 3px);
+  border-image: linear-gradient(90deg, oklch(62% 0.23 25 / 0.85), var(--hud-line) 24%, var(--hud-line) 76%, oklch(62% 0.23 25 / 0.4)) 1;
+}
+
+/* ── shared frame: 1px edge with brighter corner brackets, all drawn in the border box ── */
+.hud-frame, .hud-chip {
+  border-color: transparent;
+  background:
+    linear-gradient(var(--hud-bg), var(--hud-bg)) padding-box,
+    linear-gradient(var(--hud-c), var(--hud-c)) left top / var(--hud-arm) var(--hud-arm) no-repeat border-box,
+    linear-gradient(var(--hud-c), var(--hud-c)) right top / var(--hud-arm) var(--hud-arm) no-repeat border-box,
+    linear-gradient(var(--hud-c), var(--hud-c)) left bottom / var(--hud-arm) var(--hud-arm) no-repeat border-box,
+    linear-gradient(var(--hud-c), var(--hud-c)) right bottom / var(--hud-arm) var(--hud-arm) no-repeat border-box,
+    linear-gradient(var(--hud-edge), var(--hud-edge)) border-box;
+}
+
+/* ── header chips (focus, refresh, live) ── */
+.hud-chip { --hud-arm: 7px; border-radius: 4px; font-variant-numeric: tabular-nums; }
+.hud-chip--live { --hud-c: #34d399; --hud-mix: 25%; }
+.hud-chip--accent {
+  --hud-c: var(--hud-red);
+  --hud-mix: 50%;
+  --hud-bg: color-mix(in oklch, var(--hud-red) 15%, var(--hud-ink));
+}
+@media (hover: hover) and (pointer: fine) {
+  button.hud-chip:enabled:hover { --hud-c: var(--hud-red); --hud-mix: 50%; }
+}
+
+/* ── terminal pane frame: status picks the colour, the bracket length and the top line ── */
+.hud-frame { position: relative; }
+.hud-frame--working { --hud-c: #34d399; --hud-mix: 40%; }
+.hud-frame--blocked { --hud-c: #fbbf24; --hud-mix: 60%; --hud-arm: 30px; }
+.hud-frame--done    { --hud-c: #38bdf8; --hud-mix: 35%; }
+
+/* top-edge status line; idle / unknown panes have none */
+.hud-frame::before {
+  content: "";
+  position: absolute;
+  top: 0;
+  left: 14px;
+  right: 14px;
+  height: 1px;
+  pointer-events: none;
+  background: linear-gradient(90deg, transparent, var(--hud-c) 18%, var(--hud-c) 82%, transparent);
+  box-shadow: 0 1px 6px -1px var(--hud-c);
+  opacity: 0;
+}
+.hud-frame--working::before { opacity: 0.9; }
+.hud-frame--blocked::before { opacity: 1; left: 0; right: 0; background: var(--hud-c); }
+.hud-frame--done::before    { opacity: 0.55; box-shadow: none; }
+
+@media (prefers-reduced-motion: no-preference) {
+  .hud-frame--working::before { animation: hud-pulse 2.6s ease-in-out infinite; }
+}
+@keyframes hud-pulse {
+  0%, 100% { opacity: 0.9; }
+  50% { opacity: 0.3; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .hud-frame::before { animation: none; }
+}
+
+/* pane header bar: slightly darker than before, separator takes the status tint */
+.hud-frame > .hud-bar {
+  background: linear-gradient(180deg, oklch(15% 0.014 270), var(--hud-ink));
+  border-bottom-color: var(--hud-edge);
+  font-variant-numeric: tabular-nums;
+}
+@media (min-width: 600px) {
+  .mosaic-tile.hud-frame > header.hud-bar { box-shadow: inset 0 -1px var(--hud-edge); }
+}
