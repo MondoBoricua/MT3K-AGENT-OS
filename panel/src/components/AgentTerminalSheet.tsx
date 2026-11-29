@@ -210,6 +210,7 @@ export default function AgentTerminalSheet({ agent, initialPaneId, projects = []
   // exists, so the viewer maps scroll to PageUp/PageDown keys instead (see onTermWheel).
   const [altPane, setAltPane] = useState(false);
   const [mouseSgr, setMouseSgr] = useState<boolean | null>(null); // null = aún no sabemos; SGR solo si true
+  const [tuiWheel, setTuiWheel] = useState(false); // Herdr: el programa tiene el ratón activo → rueda = páginas del TUI
   useEffect(() => {
     latestTerm.current = [];
     heldTerm.current = null;
@@ -223,6 +224,7 @@ export default function AgentTerminalSheet({ agent, initialPaneId, projects = []
     setTerm([]);
     setAltPane(false);
     setMouseSgr(null);
+    setTuiWheel(false);
     return () => { touchDown.current = false; wheelAt.current = 0; };
   }, [paneToWatch, fullscreen, host]);
 
@@ -235,6 +237,7 @@ export default function AgentTerminalSheet({ agent, initialPaneId, projects = []
       if (alt !== null) setAltPane(alt);
       if (sgr !== null) setMouseSgr(sgr);
     },
+    onTuiWheel: setTuiWheel,
   });
 
   // lock body scroll behind the fullscreen overlay
@@ -418,7 +421,7 @@ export default function AgentTerminalSheet({ agent, initialPaneId, projects = []
   };
 
   // Pantalla alterna: SGR solo con mouse_sgr confirmado; si no, PageUp/Down. zcode: aviso sin teclas.
-  const altTui = altPane && agent?.id !== "zcode";
+  const altTui = (altPane || tuiWheel) && agent?.id !== "zcode";
   const useSgrWheel = altTui && mouseSgr === true;
   const usePageWheel = altTui && mouseSgr !== true;
   const altWheelAlive = useRef(false);
@@ -695,7 +698,7 @@ export default function AgentTerminalSheet({ agent, initialPaneId, projects = []
           </>}
           <PathPreviewCard {...pathPreview} />
           {/* alt-screen TUI: no scrollback exists — say so, and (where it works) page the TUI itself */}
-          {altPane && (
+          {(altPane || tuiWheel) && (
             <div className="pointer-events-none absolute right-2 top-2 flex flex-col items-end gap-1">
               <div className="rounded-full border border-ink-line bg-ink-900/85 px-2 py-0.5 font-mono text-[9px] text-white/50 backdrop-blur">
                 {altTui

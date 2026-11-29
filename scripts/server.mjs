@@ -1647,7 +1647,7 @@ async function api(req, res, path) {
       if (denyUnlessCap(res, SHELL_DEF, "view")) return;
       if (!(await herdrPanes.has(paneId))) return sendJSON(res, 404, { ok: false, err: "ese pane ya no existe" });
       const hr = await herdrPanes.view(paneId);
-      return sendJSON(res, 200, { ok: hr.ok, content: hr.ok ? hr.text : "", alternate: false, mouse_sgr: false });
+      return sendJSON(res, 200, { ok: hr.ok, content: hr.ok ? hr.text : "", alternate: false, mouse_sgr: false, tui_wheel: hr.ok && hr.tuiWheel === true });
     }
     const paneCheck = validatePaneId(paneId);
     if (!paneCheck.ok) return sendJSON(res, 400, { ok: false, err: paneCheck.err });

@@ -25,6 +25,8 @@ const PAINT_SLOW_MS = 150; // una conversión más lenta cuenta como fallo (bloq
 const COLOR_BACKOFF_MS = 60000;
 const HEADLESS = { cols: 200, rows: 120 }; // tamaño al que un attach observer sin espectador mueve el terminal
 const NO_VIEWER_PAUSE_MS = 10 * 60 * 1000;
+// Una lectura en color fallida suelta (pintado lento, backoff corto) no debe hacer parpadear la rueda del visor.
+const WHEEL_STATE_TTL_MS = 15000;
 
 const CLIENT_ERRORS = new Set(["texto inválido", "texto vacío", "texto demasiado largo", "teclas inválidas", "terminal inválido"]);
 /** Respuesta HTTP de un fallo de send/keys de Herdr (compartida por todos los backends). */
@@ -37,6 +39,24 @@ export const herdrFailure = (r) => {
 
 /** Cuerpo 400 uniforme de los endpoints que Herdr no soporta. */
 export const herdrUnavailableBody = () => ({ ok: false, err: HERDR_UNAVAILABLE });
+
+const MOUSE_MODES = new Set(["1000", "1002", "1003"]);
+/**
+ * ¿El programa del terminal tiene activado el reporte de ratón? Se lee del repintado de Herdr, que repone los modos
+ * DEC del terminal (`CSI ? … h|l`, en orden). Con ratón activo la rueda es del programa (Grok mueve su conversación),
+ * no del historial del terminal.
+ */
+export function mouseReportingOf(bytes) {
+  const text = Buffer.isBuffer(bytes) ? bytes.toString("latin1") : String(bytes ?? "");
+  const on = new Set();
+  for (const m of text.matchAll(/\x1b\[\?([0-9;]{1,64})([hl])/g)) {
+    for (const mode of m[1].split(";")) {
+      if (!MOUSE_MODES.has(mode)) continue;
+      if (m[2] === "h") on.add(mode); else on.delete(mode);
+    }
+  }
+  return on.size > 0;
+}
 
 /** Teclas del panel (lib/keys.mjs) → argumentos de `hc keys`; null = no soportada. */
 const KEY_TABLE = {
@@ -127,6 +147,7 @@ export function createHerdrPanes({
   const argvAgentOf = (g) => refineAgent("shell", g.argv, g.fgArgv, matchersNow());
   const details = new Map(); // address → { at, where, status, cwd, cols, rows, labels, argvAgent, title, statusMs }
   const colorState = new Map(); // address → { fails, until }
+  const wheelState = new Map(); // address → { on, at }: ¿ratón activo en el último snapshot en color?
   const resizeGuard = new Map(); // address → { verified, pausedUntil }
   let herdr = null;
   let hcPath = null;
@@ -163,6 +184,7 @@ export function createHerdrPanes({
     if (current) {
       for (const k of details.keys()) if (!alive.has(k)) details.delete(k);
       for (const k of colorState.keys()) if (!alive.has(k)) colorState.delete(k);
+      for (const k of wheelState.keys()) if (!alive.has(k)) wheelState.delete(k);
     }
     if (current && rows.length > 0) { // solo listas con datos: una lista vacía por core caído no cuenta como ausencia
       for (const [k, g] of resizeGuard) {
@@ -197,6 +219,7 @@ export function createHerdrPanes({
     conn?.close();
     conn = null;
     colorState.clear();
+    wheelState.clear();
     // resizeGuard se conserva: una sonda fallida suelta no debe reiniciar la pausa de 10 min
   }
 
@@ -330,7 +353,10 @@ export function createHerdrPanes({
         }
         const t0 = perfNow();
         const p = paint(snap.bytes, { cols: snap.cols, rows: snap.rows });
-        if (p.complete && p.lines.length > 0 && perfNow() - t0 <= PAINT_SLOW_MS) text = p.lines.join("\n");
+        if (p.complete && p.lines.length > 0 && perfNow() - t0 <= PAINT_SLOW_MS) {
+          text = p.lines.join("\n");
+          wheelState.set(address, { on: mouseReportingOf(snap.bytes), at: now() });
+        }
       }
     } catch { text = null; }
     // Solo cuenta como "sin visor" si el terminal acabó en el tamaño headless: eso es lo que hace NUESTRO attach.
@@ -360,9 +386,15 @@ export function createHerdrPanes({
     const address = addressOf(id);
     if (color && address) {
       const text = await colored(h, id, address);
-      if (text !== null) return { ok: true, text, colored: true };
+      if (text !== null) return { ok: true, text, colored: true, tuiWheel: wheelState.get(address)?.on === true };
     }
-    return read(id);
+    // texto plano: no hay modos que leer. Se conserva el último valor medido unos segundos; después la rueda
+    // vuelve al historial del visor.
+    const known = address ? wheelState.get(address) : null;
+    const recent = !!known && now() - known.at <= WHEEL_STATE_TTL_MS;
+    if (known && !recent) wheelState.delete(address);
+    const plain = await read(id);
+    return plain.ok && recent && known.on ? { ...plain, tuiWheel: true } : plain;
   }
 
   async function tailOf(id) {

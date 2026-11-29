@@ -1,5 +1,5 @@
 import { lazy, Suspense, useEffect, useRef, useState } from "react";
-import { paneResize, setPaneLabel, type PaneEvent } from "../lib/api";
+import { paneResize, sendKey, setPaneLabel, type PaneEvent } from "../lib/api";
 import { measuredLineHeightPx } from "../lib/alt-pane-wheel";
 import type { Session } from "../lib/mosaic-presets";
 import { paneStatus, statusLabel, statusTone } from "../lib/pane-status";
@@ -16,6 +16,8 @@ import { PathPreviewCard } from "./PathPreviewCard";
 import { useTermRenderer, TerminalBoundary } from "../lib/term-renderer";
 import type { XtermViewHandle } from "./XtermView";
 const XtermView = lazy(() => import("./XtermView"));
+/** Una página por gesto de rueda: evita una ráfaga de teclas con el trackpad. */
+const TUI_WHEEL_GAP_MS = 220;
 
 type Props = {
   session: Session;
@@ -64,6 +66,9 @@ export default function PaneTile({ session, focused, tickMs, onFocus, onExpand, 
   const [scrolledUp, setScrolledUp] = useState(false);
   const resizeTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const lastResize = useRef<{ cols: number; rows: number } | null>(null);
+  // Herdr con ratón activo en el programa (Grok): la rueda pasa página DENTRO del agente, como en la app de Herdr.
+  const [tuiWheel, setTuiWheel] = useState(false);
+  const wheelAt = useRef(0);
 
   useEffect(() => {
     latestTerm.current = [];
@@ -72,6 +77,8 @@ export default function PaneTile({ session, focused, tickMs, onFocus, onExpand, 
     stickToBottom.current = true;
     setScrolledUp(false);
     lastResize.current = null;
+    setTuiWheel(false);
+    wheelAt.current = 0;
   }, [pane.paneId, host]);
 
   useEffect(() => {
@@ -105,7 +112,18 @@ export default function PaneTile({ session, focused, tickMs, onFocus, onExpand, 
     enabled: true,
     tickMs,
     onEvent,
+    onTuiWheel: setTuiWheel,
   });
+
+  const onTuiWheelEvent = (e: Pick<WheelEvent, "deltaY">) => {
+    if (e.deltaY === 0) return;
+    const now = Date.now();
+    if (now - wheelAt.current < TUI_WHEEL_GAP_MS) return;
+    wheelAt.current = now;
+    void sendKey(pane.paneId, e.deltaY < 0 ? "PageUp" : "PageDown", host).then((r) => {
+      if (!r?.ok) onToast?.(r?.err ? `error: ${r.err}` : "no se pudo enviar la tecla", false);
+    });
+  };
 
   useEffect(() => { stickToBottom.current = true; setScrolledUp(false); }, [renderer]);
 
@@ -241,13 +259,13 @@ export default function PaneTile({ session, focused, tickMs, onFocus, onExpand, 
         </div>
       </header>
 
-      <div ref={previewRef} className="relative flex min-h-0 flex-1 flex-col" style={renderer === "xterm" ? { fontSize: fontPx, lineHeight: 1 } : undefined}>
+      <div ref={previewRef} data-tui-wheel={tuiWheel ? "1" : undefined} className="relative flex min-h-0 flex-1 flex-col" style={renderer === "xterm" ? { fontSize: fontPx, lineHeight: 1 } : undefined}>
         {renderer === "xterm" ? (
           <TerminalBoundary onFailure={() => setFailed(true)}>
             <Suspense fallback={<div className="flex-1 bg-black" />}>
               <XtermView key={`${host}|${pane.paneId}`} ref={xtermRef} lines={term} fontSize={fontPx}
                 branches={links.branches} onLinkClick={links.onClick} scrollback={500}
-                onScrolledUp={setScrolledUp} />
+                onScrolledUp={setScrolledUp} altTui={tuiWheel} onWheel={onTuiWheelEvent} />
             </Suspense>
           </TerminalBoundary>
         ) : <pre

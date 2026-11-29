@@ -10,13 +10,19 @@ export function usePaneStream(opts: {
   // Each flag is independent: `null` means "this frame did not carry it" (a partial diff or an
   // old/federated server), so the caller keeps its previous value for that flag.
   onAlt?: (alt: boolean | null, mouseSgr: boolean | null) => void;
+  // Herdr: the program in the terminal has mouse reporting on, so the wheel belongs to it (it scrolls its own
+  // conversation). Only called when a frame carries the flag.
+  onTuiWheel?: (on: boolean) => void;
 }): void {
-  const { paneId, host, enabled, tickMs, onEvent, onAlt } = opts;
+  const { paneId, host, enabled, tickMs, onEvent, onAlt, onTuiWheel } = opts;
   const onEventRef = useRef(onEvent);
   const onAltRef = useRef(onAlt);
   onEventRef.current = onEvent;
   onAltRef.current = onAlt;
-  const emitFlags = (alt: unknown, mouseSgr: unknown) => {
+  const onTuiWheelRef = useRef(onTuiWheel);
+  onTuiWheelRef.current = onTuiWheel;
+  const emitFlags = (alt: unknown, mouseSgr: unknown, tuiWheel?: unknown) => {
+    if (typeof tuiWheel === "boolean") onTuiWheelRef.current?.(tuiWheel);
     const a = typeof alt === "boolean" ? alt : null;
     const m = typeof mouseSgr === "boolean" ? mouseSgr : null;
     if (a !== null || m !== null) onAltRef.current?.(a, m);
@@ -33,7 +39,7 @@ export function usePaneStream(opts: {
         const r = await getPane(paneId, host);
         if (alive && r?.ok) {
           onEventRef.current(r.content ?? "");
-          emitFlags(r.alternate, r.mouse_sgr);
+          emitFlags(r.alternate, r.mouse_sgr, r.tui_wheel);
         }
       };
       void pull();
@@ -51,15 +57,15 @@ export function usePaneStream(opts: {
         const ev = JSON.parse(e.data) as PaneEvent;
         onEventRef.current(ev);
         // diffs also carry `alt`: a proxy that drops NAMED events can't leave the alt state stale
-        const frame = ev as { alt?: unknown; mouse_sgr?: unknown };
-        emitFlags(frame.alt, frame.mouse_sgr);
+        const frame = ev as { alt?: unknown; mouse_sgr?: unknown; tui_wheel?: unknown };
+        emitFlags(frame.alt, frame.mouse_sgr, frame.tui_wheel);
       };
       es.addEventListener("alt", (e) => {
         // named event: old servers never send it, old bundles ignore it
         try {
           if (!alive) return;
-          const frame = JSON.parse((e as MessageEvent).data) as { alt?: boolean; mouse_sgr?: boolean };
-          emitFlags(frame.alt === true, frame.mouse_sgr);
+          const frame = JSON.parse((e as MessageEvent).data) as { alt?: boolean; mouse_sgr?: boolean; tui_wheel?: boolean };
+          emitFlags(frame.alt === true, frame.mouse_sgr, frame.tui_wheel);
         } catch {
           /* bad frame */
         }

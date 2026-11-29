@@ -68,7 +68,7 @@ export const getLogs = (days?: number) => jget<{ logs: LogEntry[] }>(`/api/logs$
 export const getUsage = (fresh = false) => jget<UsageReport>(`/api/usage${fresh ? "?fresh=1" : ""}`);
 export const askQuery = (projectId: string, q: string) => jpost<{ ok: boolean; answer: string }>("/api/query", { projectId, q });
 export const sendToPane = (paneId: string, text: string, enter = true, host?: string) => jpost<{ ok: boolean; paneId?: string; err?: string }>(`/api/send${hostQ(host)}`, { paneId, text, enter });
-export const getPane = (paneId: string, host?: string) => jget<{ ok: boolean; content: string; alternate?: boolean; mouse_sgr?: boolean }>(`/api/pane?id=${encodeURIComponent(paneId)}${host ? `&host=${encodeURIComponent(host)}` : ""}`);
+export const getPane = (paneId: string, host?: string) => jget<{ ok: boolean; content: string; alternate?: boolean; mouse_sgr?: boolean; tui_wheel?: boolean }>(`/api/pane?id=${encodeURIComponent(paneId)}${host ? `&host=${encodeURIComponent(host)}` : ""}`);
 export const sendKey = (paneId: string, key: string, host?: string) => jpost<{ ok: boolean; paneId?: string; key?: string; err?: string }>(`/api/key${hostQ(host)}`, { paneId, key });
 export const killPane = (paneId: string, host?: string, force?: boolean) =>
   jpost<{ ok: boolean; err?: string; needsConfirm?: boolean }>(`/api/kill${hostQ(host)}`, force === true ? { paneId, force: true } : { paneId });

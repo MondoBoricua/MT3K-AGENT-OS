@@ -83,7 +83,7 @@ test("streamFrame: completa, igual y diffs por línea", () => {
   assert.equal(a.payload, JSON.stringify("uno\ndos"));
   assert.equal(streamFrame(a.lines, "uno\ndos", true).same, true);
   const b = streamFrame(a.lines, "uno\ntres\ncuatro", true);
-  assert.deepEqual(JSON.parse(b.payload), { from: 1, lines: ["tres", "cuatro"], alt: false, mouse_sgr: false });
+  assert.deepEqual(JSON.parse(b.payload), { from: 1, lines: ["tres", "cuatro"], alt: false, mouse_sgr: false, tui_wheel: false });
   assert.equal(streamFrame(a.lines, "uno\ntres", false).payload, JSON.stringify("uno\ntres"));
 });
 
@@ -205,9 +205,9 @@ test("stream: alt una vez, cadena completa, diff, gone tras 2 ausencias", async 
   present = false;
   await new Promise((r) => setTimeout(r, 60));
   s.stop();
-  assert.equal(out[0], `event: alt\ndata: {"alt":false,"mouse_sgr":false}\n\n`);
+  assert.equal(out[0], `event: alt\ndata: {"alt":false,"mouse_sgr":false,"tui_wheel":false}\n\n`);
   assert.equal(out[1], `data: ${JSON.stringify("uno")}\n\n`);
-  assert.deepEqual(JSON.parse(out[2].replace(/^data: /, "")), { from: 1, lines: ["uno", "dos"].slice(1), alt: false, mouse_sgr: false });
+  assert.deepEqual(JSON.parse(out[2].replace(/^data: /, "")), { from: 1, lines: ["uno", "dos"].slice(1), alt: false, mouse_sgr: false, tui_wheel: false });
   assert.equal(out.filter((c) => c.startsWith("event: alt")).length, 1);
   assert.equal(out.at(-1), "event: gone\ndata: {}\n\n");
   assert.equal(ended, true);
@@ -273,7 +273,7 @@ test("color: snapshot con el tamaño ACTUAL, SGR unido con \\n; read plano no se
   const { panes } = mk({ createHerdr: () => herdr, createConn: () => conn, paint: () => ({ lines: ["\x1b[31mrojo\x1b[0m", "x"], complete: true }) });
   await panes.refresh();
   const v = await panes.view("hc:t9");
-  assert.deepEqual(v, { ok: true, text: "\x1b[31mrojo\x1b[0m\nx", colored: true });
+  assert.deepEqual(v, { ok: true, text: "\x1b[31mrojo\x1b[0m\nx", colored: true, tuiWheel: false });
   assert.deepEqual(snaps[0], ["t9", { cols: 90, rows: 30, history: 1000 }]);
   assert.equal(calls.read, 0);
   panes.close();

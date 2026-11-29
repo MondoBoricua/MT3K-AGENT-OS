@@ -96,12 +96,17 @@ const XtermView = forwardRef<XtermViewHandle, Props>(function XtermView(props, r
       let shrinkSince = 0;
       let shrinkTimer: ReturnType<typeof setTimeout> | undefined;
 
-      term.attachCustomWheelEventHandler(event => {
-        if (!latest.current.altTui) return true;
+      // xterm 6 mueve su historial desde el elemento desplazable del viewport, que no consulta el manejador
+      // personalizado: con un TUI dueño de la rueda se corta el evento en captura, antes de que llegue a xterm.
+      const captureWheel = (event: WheelEvent) => {
+        // zoom del navegador (ctrl/⌘ + rueda, pellizco) y gestos horizontales no son del TUI
+        if (!latest.current.altTui || event.ctrlKey || event.metaKey || event.deltaY === 0) return;
         event.preventDefault();
+        event.stopPropagation();
         latest.current.onWheel?.(event, el);
-        return false;
-      });
+      };
+      el.addEventListener("wheel", captureWheel, { capture: true, passive: false });
+      term.attachCustomWheelEventHandler(event => !latest.current.altTui || event.ctrlKey || event.metaKey || event.deltaY === 0);
 
       // Reuse the exact HTML matcher on the last committed ANSI snapshot.
       // The inert template is never inserted into the document.
@@ -264,6 +269,7 @@ const XtermView = forwardRef<XtermViewHandle, Props>(function XtermView(props, r
         clearTimeout(shrinkTimer);
         clearHover();
         scroll.dispose();
+        el.removeEventListener("wheel", captureWheel, { capture: true });
         selection.dispose();
         provider.dispose();
         update.current = () => {};

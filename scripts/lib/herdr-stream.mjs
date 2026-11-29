@@ -5,14 +5,14 @@ export const HERDR_STREAM_MIN_TICK_MS = 1000;
 const STREAM_MISS_LIMIT = 2;
 
 /** Un fotograma: misma forma que el SSE de tmux (cadena completa primero; con fmt=lines luego diffs). */
-export function streamFrame(last, text, lineDiffs) {
+export function streamFrame(last, text, lineDiffs, tuiWheel = false) {
   const lines = text.split("\n");
   let from = 0;
   while (last !== null && from < last.length && from < lines.length && last[from] === lines[from]) from++;
   if (last !== null && from === last.length && from === lines.length) return { same: true, lines };
   const payload = last === null || !lineDiffs
     ? JSON.stringify(text)
-    : JSON.stringify({ from, lines: lines.slice(from), alt: false, mouse_sgr: false });
+    : JSON.stringify({ from, lines: lines.slice(from), alt: false, mouse_sgr: false, tui_wheel: tuiWheel === true });
   return { same: false, lines, payload };
 }
 
@@ -21,7 +21,7 @@ export function startHerdrStream({ id, tickMs, lineDiffs, write, end, has, view,
   const interval = Math.max(minTickMs, tickMs || 0);
   let last = null;
   let closed = false;
-  let altSent = false;
+  let sentWheel = null; // último `tui_wheel` avisado; null = aún no se envió el evento `alt`
   let misses = 0;
   let readFails = 0;
   let timer = null;
@@ -51,10 +51,12 @@ export function startHerdrStream({ id, tickMs, lineDiffs, write, end, has, view,
         return;
       }
       readFails = 0;
-      const frame = streamFrame(last, r.text, lineDiffs);
-      if (!altSent) {
-        altSent = true;
-        write(`event: alt\ndata: ${JSON.stringify({ alt: false, mouse_sgr: false })}\n\n`);
+      const tuiWheel = r.tuiWheel === true;
+      const frame = streamFrame(last, r.text, lineDiffs, tuiWheel);
+      // también cuando el fotograma no cambió: el programa puede activar el ratón sin repintar nada
+      if (sentWheel !== tuiWheel) {
+        sentWheel = tuiWheel;
+        write(`event: alt\ndata: ${JSON.stringify({ alt: false, mouse_sgr: false, tui_wheel: tuiWheel })}\n\n`);
       }
       if (frame.same) return;
       write(`data: ${frame.payload}\n\n`);
