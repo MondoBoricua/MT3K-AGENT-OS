@@ -8,6 +8,9 @@ export const TERMINAL_KEYS = [
   { k: "Escape", label: "esc", title: "Escape" },
   { k: "Tab", label: "tab", title: "Tab" },
   { k: "ShiftTab", label: "⇧ modo", title: "Shift+Tab: cambia el modo de permisos" },
+  // El TUI mueve su propia conversación (Grok, Codex): la rueda del visor solo recorre el historial del terminal.
+  { k: "PageUp", label: "pg↑", title: "Página arriba dentro del agente" },
+  { k: "PageDown", label: "pg↓", title: "Página abajo dentro del agente" },
 ] as const;
 
 type Props = { disabled?: boolean; onKey: (key: string) => void; className?: string };
