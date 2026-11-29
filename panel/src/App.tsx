@@ -258,6 +258,13 @@ export default function App() {
     .map((a) => ({ ...a, running: (a.panes && a.panes.length > 0) || !!a.webPort ? a.running : false }));
   const onlineCount = agents.filter((a) => a.online).length;
   const runningCount = agents.filter((a) => a.running).length;
+  // one entry per agent brand across hosts: the header shows each logo once with its live count
+  const runningByAgent = agents.filter((a) => a.running).reduce<{ id: string; name: string; logo?: string; count: number }[]>((acc, a) => {
+    const seen = acc.find((r) => r.id === a.id);
+    return seen
+      ? acc.map((r) => (r.id === a.id ? { ...r, count: r.count + 1 } : r))
+      : [...acc, { id: a.id, name: a.name, logo: a.logo, count: 1 }];
+  }, []);
   // open the shared terminal sheet (from the room or the sidebar). We key by host:id so the sheet
   // tracks the live agent (panes refresh on each poll) even across federated hosts.
   const openAgent = (a: AgentRow) => { setSheetInitialPaneId(undefined); setSheetAgentId(agentKey(a)); setNavOpen(false); };
@@ -401,7 +408,18 @@ export default function App() {
               <span className="text-emerald-300">{runningCount} live</span>
               <span className="text-white/25">·</span>
               <span className="text-white/45">{onlineCount} ready</span>
-              {runningCount > 0 && <span className="hidden font-mono text-white/55 xl:inline">· {agents.filter((a) => a.running).map((a) => a.name).join(" · ")}</span>}
+              {runningCount > 0 && (
+                <span className="hidden items-center gap-2 xl:flex">
+                  <span className="text-white/25">·</span>
+                  {runningByAgent.map((r) => (
+                    <span key={r.id} title={`${r.name}: ${r.count} en vivo`} className="flex items-center gap-1 font-mono text-white/60">
+                      <AgentLogo id={r.id} logo={r.logo} online className="h-3.5 w-3.5" />
+                      {r.count > 1 && <span aria-hidden className="tabular-nums text-white/40">×{r.count}</span>}
+                      <span className="sr-only">{r.name} {r.count}</span>
+                    </span>
+                  ))}
+                </span>
+              )}
             </div>
           </div>
         </header>

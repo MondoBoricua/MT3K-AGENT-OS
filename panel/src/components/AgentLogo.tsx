@@ -45,3 +45,47 @@ export default function AgentLogo({
   }
   return <GenericGlyph className={className} dim={dim} />;
 }
+
+/** Logo inside a rounded tile, with an optional status dot on its corner (lists where the row is the session). */
+export function AgentAvatar({
+  id,
+  logo,
+  online = true,
+  dotClassName,
+  dotTitle,
+}: {
+  id: string;
+  logo?: string;
+  online?: boolean;
+  dotClassName?: string;
+  dotTitle?: string;
+}) {
+  return (
+    <span className="relative grid h-7 w-7 shrink-0 place-items-center rounded-lg border border-white/10 bg-white/[0.04]">
+      <AgentLogo id={id} logo={logo} online={online} className="h-4 w-4" />
+      {dotClassName && (
+        <span title={dotTitle} className={`absolute -bottom-0.5 -right-0.5 h-2.5 w-2.5 rounded-full ring-2 ring-ink-900 ${dotClassName}`} />
+      )}
+    </span>
+  );
+}
+
+const STACK_LIMIT = 3;
+
+/** Overlapping logos of the distinct agents in a group, plus how many did not fit. */
+export function AgentLogoStack({ agents }: { agents: readonly { id: string; logo?: string; online?: boolean }[] }) {
+  const distinct = agents.filter((a, i) => agents.findIndex((b) => b.id === a.id) === i);
+  if (distinct.length === 0) return null;
+  const shown = distinct.slice(0, STACK_LIMIT);
+  const hidden = distinct.length - shown.length;
+  return (
+    <span className="flex shrink-0 items-center">
+      {shown.map((a, i) => (
+        <span key={a.id} className={`grid h-[18px] w-[18px] place-items-center rounded-full border border-white/10 bg-ink-850 ${i > 0 ? "-ml-1.5" : ""}`}>
+          <AgentLogo id={a.id} logo={a.logo} online={a.online ?? true} className="h-3 w-3" />
+        </span>
+      ))}
+      {hidden > 0 && <span className="ml-1 font-mono text-[9px] text-white/40">+{hidden}</span>}
+    </span>
+  );
+}

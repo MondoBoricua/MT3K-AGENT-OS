@@ -22,7 +22,7 @@ import {
 import { useAgentsLayout } from "../lib/agents-layout";
 import { paneStatus, statusLabel, statusTone } from "../lib/pane-status";
 import { DESKTOP_QUERY, useMediaQuery } from "../lib/use-media-query";
-import AgentLogo from "../components/AgentLogo";
+import AgentLogo, { AgentAvatar, AgentLogoStack } from "../components/AgentLogo";
 import PaneTile from "../components/PaneTile";
 import { MenuIcon, CloseIcon } from "../components/icons";
 import type { Session } from "../lib/mosaic-presets";
@@ -146,7 +146,7 @@ function SpacesSidebar({ hostGroups, statusGroups, selected, nowMs, folderFilter
                         title={folder.cwd}
                         aria-pressed={folderFilter?.hostKey === hg.hostKey && folderFilter.cwd === folder.cwd}
                         onClick={() => onPickFolder(hg.hostKey, folder)}
-                        className={`flex w-full min-w-0 items-center gap-2 rounded-md border px-2 py-1 text-left font-mono text-[11px] transition ${
+                        className={`flex w-full min-w-0 items-center gap-2 rounded-md border px-2 py-1 text-left font-mono text-[11px] transition max-lg:min-h-11 max-lg:text-xs ${
                           folderSelected
                             ? "border-accent/50 bg-accent/10 text-white"
                             : "border-transparent text-white/70 hover:border-ink-line hover:bg-ink-850/60"
@@ -159,6 +159,10 @@ function SpacesSidebar({ hostGroups, statusGroups, selected, nowMs, folderFilter
                           {folderInitial(folder.basename)}
                         </span>
                         <span className="min-w-0 flex-1 truncate">{folder.basename}</span>
+                        <AgentLogoStack agents={folder.sessions.map((s) => s.agent)} />
+                        {folder.sessions.length > 1 && (
+                          <span className="shrink-0 font-mono text-[10px] tabular-nums text-white/35" title={`${folder.sessions.length} sesiones`}>{folder.sessions.length}</span>
+                        )}
                         {folder.hasBlocked && (
                           <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-amber-400 shadow-[0_0_6px] shadow-amber-400" title="sesión esperando input" />
                         )}
@@ -205,16 +209,27 @@ function SpacesSidebar({ hostGroups, statusGroups, selected, nowMs, folderFilter
                       <button
                         type="button"
                         onClick={() => onPickSession(s)}
-                        className={`flex w-full min-w-0 items-center gap-2 rounded-md border px-2 py-1 text-left transition ${
+                        title={`${s.agent.name} · ${statusLabel(st)}`}
+                        className={`flex w-full min-w-0 items-center gap-2 rounded-lg border px-1.5 py-1 text-left transition max-lg:min-h-12 ${
                           active ? "border-accent/50 bg-accent/10" : "border-transparent hover:border-ink-line hover:bg-ink-850/60"
                         }`}
                       >
-                        <AgentLogo id={s.agent.id} logo={s.agent.logo} online={s.agent.online} className="h-4 w-4 shrink-0" />
-                        <span className={`truncate font-mono text-[11px] text-white ${summary ? "max-w-[50%] shrink-0" : "min-w-0 flex-1"}`}>{name}</span>
-                        {summary && <span title={summary} className="min-w-0 flex-1 truncate font-mono text-[10px] text-white/45">{summary}</span>}
-                        {s.agent.host && <span className="shrink-0 font-mono text-[10px] text-white/35">{s.agent.host}</span>}
-                        {ago && <span className="shrink-0 font-mono text-[10px] text-white/35">{ago}</span>}
-                        <span title={`${statusLabel(st)}${s.pane.statusRule ? ` · ${s.pane.statusRule}` : ""}`} className={`h-2 w-2 shrink-0 rounded-full ${DOT_CLS[tone]}`} />
+                        <AgentAvatar
+                          id={s.agent.id}
+                          logo={s.agent.logo}
+                          online={s.agent.online}
+                          dotClassName={`${DOT_CLS[tone]} ${st === "working" ? "motion-safe:animate-pulse" : ""}`}
+                          dotTitle={`${statusLabel(st)}${s.pane.statusRule ? ` · ${s.pane.statusRule}` : ""}`}
+                        />
+                        <span className="flex min-w-0 flex-1 flex-col">
+                          <span className="flex min-w-0 items-baseline gap-1.5">
+                            <span className="min-w-0 flex-1 truncate font-mono text-[11px] font-medium text-white">{name}</span>
+                            {s.agent.host && <span className="shrink-0 rounded border border-sky-400/25 px-1 font-mono text-[9px] text-sky-300/80">{s.agent.host}</span>}
+                            {ago && <span className="shrink-0 font-mono text-[10px] tabular-nums text-white/35">{ago}</span>}
+                          </span>
+                          <span title={summary || undefined} className="truncate font-mono text-[10px] text-white/45">{summary || s.agent.name}</span>
+                          <span className="sr-only">{statusLabel(st)}</span>
+                        </span>
                       </button>
                     </li>
                   );
@@ -250,6 +265,11 @@ export default function AgentsSpaces({ agents, onOpen, onOpenPane, onToast, onOp
   const [selToken, setSelToken] = useState<string | null>(() => readStoredSelection());
   const selected = useMemo(() => resolveSelectedSession(selToken, sessions), [selToken, sessions]);
   const selectedKey = selected ? selectionToken(selected.agent, selected.pane.paneId) : "";
+  // phone strip: keep the selected session's chip in view when the selection changes elsewhere (drawer, palette)
+  const stripRef = useRef<HTMLElement>(null);
+  useEffect(() => {
+    stripRef.current?.querySelector('[aria-current="true"]')?.scrollIntoView({ inline: "nearest", block: "nearest" });
+  }, [selectedKey]);
 
   const pickSession = (s: SpaceSession) => {
     const token = selectionToken(s.agent, s.pane.paneId);
@@ -418,6 +438,37 @@ export default function AgentsSpaces({ agents, onOpen, onOpenPane, onToast, onOp
         </div>
       </div>
 
+      {!isDesktop && sessions.length > 1 && (
+        <nav ref={stripRef} aria-label="cambiar de sesión" className="flex shrink-0 snap-x gap-1.5 overflow-x-auto overscroll-x-contain border-b border-ink-line px-2 py-1.5 [scrollbar-width:none]">
+          {statusGroups.flatMap((group) => group.sessions).map((s) => {
+            const key = selectionToken(s.agent, s.pane.paneId);
+            const st = paneStatus(s.pane);
+            const active = key === selectedKey;
+            return (
+              <button
+                key={key}
+                type="button"
+                onClick={() => pickSession(s)}
+                aria-current={active ? "true" : undefined}
+                title={`${s.agent.name} · ${statusLabel(st)}`}
+                className={`flex min-h-11 shrink-0 snap-start items-center gap-1.5 rounded-xl border py-1 pl-1.5 pr-2.5 transition ${
+                  active ? "border-accent/60 bg-accent/10" : "border-ink-line bg-ink-850/50 active:bg-ink-850"
+                }`}
+              >
+                <AgentAvatar
+                  id={s.agent.id}
+                  logo={s.agent.logo}
+                  online={s.agent.online}
+                  dotClassName={`${DOT_CLS[statusTone(st)]} ${st === "working" ? "motion-safe:animate-pulse" : ""}`}
+                />
+                <span className={`max-w-[112px] truncate font-mono text-[11px] ${active ? "text-white" : "text-white/70"}`}>{sessionDisplayName(s)}</span>
+                <span className="sr-only">{statusLabel(st)}</span>
+              </button>
+            );
+          })}
+        </nav>
+      )}
+
       <div className="relative flex min-h-0 flex-1">
         {isDesktop && (
           <aside className="flex w-[260px] shrink-0 flex-col border-r border-ink-line bg-ink-850/30">
@@ -428,7 +479,7 @@ export default function AgentsSpaces({ agents, onOpen, onOpenPane, onToast, onOp
         {!isDesktop && drawerOpen && (
           <>
             <div className="fixed inset-0 z-30 bg-black/55 lg:hidden" onClick={() => setDrawerOpen(false)} aria-hidden />
-            <aside className="fixed inset-y-0 left-0 z-40 flex w-[min(280px,88vw)] flex-col border-r border-ink-line bg-ink-850/98 pb-[env(safe-area-inset-bottom)] pl-[env(safe-area-inset-left)] pt-[env(safe-area-inset-top)] backdrop-blur lg:hidden">
+            <aside className="fixed inset-y-0 left-0 z-40 flex w-[min(340px,92vw)] flex-col border-r border-ink-line bg-ink-850/98 pb-[env(safe-area-inset-bottom)] pl-[env(safe-area-inset-left)] pt-[env(safe-area-inset-top)] backdrop-blur lg:hidden">
               <div className="flex shrink-0 items-center justify-between border-b border-ink-line px-3 py-2">
                 <span className="font-mono text-[10px] uppercase tracking-wider text-white/40">Sesiones</span>
                 <button type="button" aria-label="cerrar lista de espacios" onClick={() => setDrawerOpen(false)} className="text-white/45 hover:text-white">
