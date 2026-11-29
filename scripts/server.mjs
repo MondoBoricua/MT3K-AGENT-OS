@@ -48,6 +48,8 @@ import { fileURLToPath } from "node:url";
 import { homedir, userInfo, networkInterfaces, loadavg, cpus, totalmem, freemem } from "node:os";
 import { spawn, spawnSync, execFile } from "node:child_process";
 import { sessionCookie } from "./lib/web-session.mjs";
+import { createStaticCompressor } from "./lib/static-compress.mjs";
+import { resolveInside } from "./lib/static-path.mjs";
 import { keyArgs } from "./lib/keys.mjs";
 import { parseAlternateMouseSgr, TMUX_ALT_MOUSE_DISPLAY } from "./lib/tmux-pane-flags.mjs";
 import { missingHooks } from "./lib/tmux-hooks.mjs";
@@ -2919,23 +2921,39 @@ async function proxyToHost(req, res, path, hostId) {
   res.end(bytes);
 }
 
-function serveStatic(res, path) {
+const staticCompressor = createStaticCompressor();
+
+// Sends a file, compressed (brotli or gzip) when the client accepts it and the type benefits.
+// The compressed bytes are cached per file version, so each build is compressed once.
+function sendStaticFile(req, res, file, cacheControl) {
+  const mtimeMs = statSync(file).mtimeMs; // before the read: a rewrite in between is cached under the older version
+  const raw = readFileSync(file);
+  const ext = extname(file);
+  const headers = { "content-type": MIME[ext] || "application/octet-stream", "cache-control": cacheControl, vary: "accept-encoding" };
+  const packed = staticCompressor.encode({ file, ext, raw, mtimeMs, acceptEncoding: req.headers["accept-encoding"] });
+  if (packed) {
+    res.writeHead(200, { ...headers, "content-encoding": packed.encoding, "content-length": packed.body.length });
+    return res.end(req.method === "HEAD" ? undefined : packed.body);
+  }
+  res.writeHead(200, { ...headers, "content-length": raw.length });
+  res.end(req.method === "HEAD" ? undefined : raw);
+}
+
+function serveStatic(req, res, path) {
   // /data/* is served live from public/data (rebuilt by build-data.mjs on every add/refresh)
   if (path.startsWith("/data/")) {
-    const live = join(ROOT, "panel", "public", "data", path.slice(6));
-    if (existsSync(live)) {
-      res.writeHead(200, { "content-type": MIME[extname(live)] || "application/octet-stream", "cache-control": "no-cache" });
-      return res.end(readFileSync(live));
-    }
+    const live = resolveInside(join(ROOT, "panel", "public", "data"), path.slice(6));
+    if (live && existsSync(live) && statSync(live).isFile()) return sendStaticFile(req, res, live, "no-cache");
   }
-  let file = join(DIST, path === "/" ? "index.html" : path.replace(/^\//, ""));
+  // the path arrives URL-decoded, so "..%2f" is a real ".." here: nothing outside the build folder is served
+  let file = resolveInside(DIST, path === "/" ? "index.html" : path);
+  if (!file) { res.writeHead(400, { "content-type": "text/plain" }); return res.end("bad path"); }
   if (!existsSync(file) || statSync(file).isDirectory()) file = join(DIST, "index.html"); // SPA fallback
   if (!existsSync(file)) { res.writeHead(404); return res.end("build the panel first: pnpm build"); }
   // Vite assets carry a content hash → cache forever. Everything else (index.html, icons) must
   // NOT be heuristically cached: a stale index.html keeps pointing at a pre-deploy bundle.
   const cache = path.startsWith("/assets/") ? "public, max-age=31536000, immutable" : "no-cache";
-  res.writeHead(200, { "content-type": MIME[extname(file)] || "application/octet-stream", "cache-control": cache });
-  res.end(readFileSync(file));
+  sendStaticFile(req, res, file, cache);
 }
 
 // optional auth: set MT3K_TOKEN in the env to require `Authorization: Bearer <token>` on /api/*.
@@ -2993,7 +3011,7 @@ const mainServer = createServer(async (req, res) => {
       if (targetHost) return await proxyToHost(req, res, path, targetHost);
       return await api(req, res, path);
     }
-    return serveStatic(res, path);
+    return serveStatic(req, res, path);
   } catch (e) {
     sendJSON(res, 500, { ok: false, err: String(e) });
   }

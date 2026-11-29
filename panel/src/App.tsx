@@ -1,16 +1,28 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { lazy, Suspense, useCallback, useEffect, useRef, useState } from "react";
 import type { Manifest, ProjectData } from "./types";
 import { refreshProject, getStatus, getToken, setToken, agentKey, type AgentRow, type SearchHit, type FocusProject } from "./lib/api";
 import CommandPalette from "./components/CommandPalette";
 import { HomeIcon, SkillsIcon, MemoryIcon, GraphIcon, ActivityIcon, SettingsIcon, MenuIcon, CloseIcon, GitHubIcon, XIcon, LinkedInIcon, TikTokIcon, YouTubeIcon, MailIcon, AgentsViewIcon, FilesIcon } from "./components/icons";
-import KnowledgeGraph from "./pages/KnowledgeGraph";
-import Skills from "./pages/Skills";
-import Memory from "./pages/Memory";
-import Activity from "./pages/Activity";
-import Home from "./pages/Home";
-import Settings from "./pages/Settings";
 import AgentsView from "./pages/AgentsView";
-import Files from "./pages/Files";
+// Agents View is the working screen and stays in the entry chunk; every other page loads on first visit.
+const KnowledgeGraph = lazy(() => import("./pages/KnowledgeGraph"));
+const Skills = lazy(() => import("./pages/Skills"));
+const Memory = lazy(() => import("./pages/Memory"));
+const Activity = lazy(() => import("./pages/Activity"));
+const Home = lazy(() => import("./pages/Home"));
+const Settings = lazy(() => import("./pages/Settings"));
+const Files = lazy(() => import("./pages/Files"));
+
+function PageLoading() {
+  return (
+    <div role="status" aria-label="cargando" className="flex flex-1 flex-col gap-3 p-4 sm:p-6">
+      <div className="page-shimmer h-7 w-48 rounded-lg" />
+      <div className="page-shimmer h-28 rounded-2xl" />
+      <div className="page-shimmer h-28 rounded-2xl opacity-70" />
+      <div className="page-shimmer h-28 rounded-2xl opacity-40" />
+    </div>
+  );
+}
 import AgentTerminalSheet from "./components/AgentTerminalSheet";
 import Mosaic from "./components/Mosaic";
 import AgentLogo from "./components/AgentLogo";
@@ -424,6 +436,7 @@ export default function App() {
           </div>
         </header>
 
+        <Suspense fallback={<PageLoading />}>
         {page === "Knowledge Graph" && <KnowledgeGraph manifest={manifest} selected={selected} setSelected={setSelected} data={data} onReload={() => loadManifest(`?t=${Date.now()}`)} pendingSel={pendingSel} onPendingDone={() => setPendingSel(null)} />}
         {page === "Home" && <Home manifest={manifest} go={goProject} />}
         {page === "Skills" && <Skills />}
@@ -442,6 +455,7 @@ export default function App() {
           />
         )}
         {page === "Settings" && <Settings manifest={manifest} onChanged={() => loadManifest(`?t=${Date.now()}`)} />}
+        </Suspense>
       </main>
 
       {paletteOpen && (
