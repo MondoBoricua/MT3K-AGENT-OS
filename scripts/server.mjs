@@ -2996,7 +2996,10 @@ const authorized = (req) => {
 };
 
 const mainServer = createServer(async (req, res) => {
-  const path = decodeURIComponent(new URL(req.url, "http://x").pathname);
+  // a malformed escape ("%E0%A4%A") or an unparsable URL throws here; unhandled, that took the whole server down
+  let path;
+  try { path = decodeURIComponent(new URL(req.url, "http://x").pathname); }
+  catch { res.writeHead(400, { "content-type": "text/plain" }); return res.end("bad request"); }
   if (req.method === "OPTIONS") { res.writeHead(204, { "access-control-allow-origin": "*", "access-control-allow-headers": "content-type,authorization", "access-control-allow-methods": "GET,POST,OPTIONS" }); return res.end(); }
   try {
     if (path.startsWith("/api/")) {

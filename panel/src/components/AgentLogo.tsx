@@ -53,15 +53,23 @@ export function AgentAvatar({
   online = true,
   dotClassName,
   dotTitle,
+  glow,
 }: {
   id: string;
   logo?: string;
   online?: boolean;
   dotClassName?: string;
   dotTitle?: string;
+  /** halo around the tile for sessions that are doing something: working or waiting for the user */
+  glow?: "working" | "blocked";
 }) {
+  const halo = glow === "working"
+    ? "border-emerald-400/45 bg-emerald-400/[0.07] shadow-[0_0_12px_-3px] shadow-emerald-400/70"
+    : glow === "blocked"
+      ? "border-amber-400/55 bg-amber-400/[0.08] shadow-[0_0_12px_-3px] shadow-amber-400/80"
+      : "border-white/10 bg-white/[0.04]";
   return (
-    <span className="relative grid h-7 w-7 shrink-0 place-items-center rounded-lg border border-white/10 bg-white/[0.04]">
+    <span className={`relative grid h-7 w-7 shrink-0 place-items-center rounded-lg border transition-shadow ${halo}`}>
       <AgentLogo id={id} logo={logo} online={online} className="h-4 w-4" />
       {dotClassName && (
         <span title={dotTitle} className={`absolute -bottom-0.5 -right-0.5 h-2.5 w-2.5 rounded-full ring-2 ring-ink-900 ${dotClassName}`} />

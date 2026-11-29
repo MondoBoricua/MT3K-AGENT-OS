@@ -218,6 +218,7 @@ function SpacesSidebar({ hostGroups, statusGroups, selected, nowMs, folderFilter
                           id={s.agent.id}
                           logo={s.agent.logo}
                           online={s.agent.online}
+                          glow={st === "working" || st === "blocked" ? st : undefined}
                           dotClassName={`${DOT_CLS[tone]} ${st === "working" ? "motion-safe:animate-pulse" : ""}`}
                           dotTitle={`${statusLabel(st)}${s.pane.statusRule ? ` · ${s.pane.statusRule}` : ""}`}
                         />
@@ -439,7 +440,7 @@ export default function AgentsSpaces({ agents, onOpen, onOpenPane, onToast, onOp
       </div>
 
       {!isDesktop && sessions.length > 1 && (
-        <nav ref={stripRef} aria-label="cambiar de sesión" className="flex shrink-0 snap-x gap-1.5 overflow-x-auto overscroll-x-contain border-b border-ink-line px-2 py-1.5 [scrollbar-width:none]">
+        <nav ref={stripRef} aria-label="cambiar de sesión" className="flex shrink-0 snap-x gap-1.5 overflow-x-auto overscroll-x-contain border-b border-ink-line bg-ink-900/70 px-2 py-1.5 backdrop-blur [scrollbar-width:none]">
           {statusGroups.flatMap((group) => group.sessions).map((s) => {
             const key = selectionToken(s.agent, s.pane.paneId);
             const st = paneStatus(s.pane);
@@ -452,13 +453,14 @@ export default function AgentsSpaces({ agents, onOpen, onOpenPane, onToast, onOp
                 aria-current={active ? "true" : undefined}
                 title={`${s.agent.name} · ${statusLabel(st)}`}
                 className={`flex min-h-11 shrink-0 snap-start items-center gap-1.5 rounded-xl border py-1 pl-1.5 pr-2.5 transition ${
-                  active ? "border-accent/60 bg-accent/10" : "border-ink-line bg-ink-850/50 active:bg-ink-850"
+                  active ? "border-accent/60 bg-accent/10 shadow-[0_0_14px_-4px] shadow-accent/70" : "border-ink-line bg-ink-850/50 active:bg-ink-850"
                 }`}
               >
                 <AgentAvatar
                   id={s.agent.id}
                   logo={s.agent.logo}
                   online={s.agent.online}
+                  glow={st === "working" || st === "blocked" ? st : undefined}
                   dotClassName={`${DOT_CLS[statusTone(st)]} ${st === "working" ? "motion-safe:animate-pulse" : ""}`}
                 />
                 <span className={`max-w-[112px] truncate font-mono text-[11px] ${active ? "text-white" : "text-white/70"}`}>{sessionDisplayName(s)}</span>
