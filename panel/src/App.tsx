@@ -32,6 +32,7 @@ import { diffAlerts, loadSoundSettings, paneAlertKey, summarizeAlerts, type Aler
 import { installAudioUnlock, playAlertSequence } from "./lib/alert-audio";
 import { useUsage } from "./lib/use-usage";
 import { fmtReset, highCrossings, windowLabel } from "./lib/usage";
+import { applyFleetState, fleetState } from "./lib/glass";
 
 const BASE = import.meta.env.BASE_URL;
 const NAV = [
@@ -44,6 +45,8 @@ const NAV = [
   { name: "Activity", Icon: ActivityIcon },
 ] as const;
 type Page = (typeof NAV)[number]["name"] | "Settings";
+const DOCK_PAGES: Page[] = ["Agents View", "Home", "Files", "Activity"];
+const DOCK = NAV.filter((n) => DOCK_PAGES.includes(n.name));
 
 const SOCIALS = [
   { name: "GitHub", href: "https://github.com/MondoBoricua", Icon: GitHubIcon },
@@ -270,6 +273,9 @@ export default function App() {
     .map((a) => ({ ...a, running: (a.panes && a.panes.length > 0) || !!a.webPort ? a.running : false }));
   const onlineCount = agents.filter((a) => a.online).length;
   const runningCount = agents.filter((a) => a.running).length;
+  const waitingCount = agents.filter((a) => a.running && a.waiting).length;
+  // the ambient backdrop takes its third light from the fleet: calm, working (green) or waiting on someone (amber)
+  useEffect(() => { applyFleetState(fleetState(runningCount, waitingCount)); }, [runningCount, waitingCount]);
   // one entry per agent brand across hosts: the header shows each logo once with its live count
   const runningByAgent = agents.filter((a) => a.running).reduce<{ id: string; name: string; logo?: string; count: number }[]>((acc, a) => {
     const seen = acc.find((r) => r.id === a.id);
@@ -292,17 +298,20 @@ export default function App() {
   const viewSessions = viewAgents.flatMap((a) => (a.panes ?? []).map((p) => ({ agent: a, pane: p })));
 
   return (
-    <div className="relative flex h-screen supports-[height:100dvh]:h-dvh overflow-hidden text-white">
+    <div className="app-root relative flex h-screen supports-[height:100dvh]:h-dvh overflow-hidden text-white">
+      <div className="ambient" aria-hidden><i className="orb-a" /><i className="orb-b" /><i className="orb-c" /><i className="grain" /></div>
       {/* mobile backdrop */}
       {navOpen && <div className="backdrop-enter fixed inset-0 z-30 bg-black/55 lg:hidden" onClick={() => setNavOpen(false)} />}
 
       {/* sidebar — static on lg, slide-in drawer on mobile */}
       <aside style={{ paddingTop: "calc(1rem + env(safe-area-inset-top))", paddingLeft: "calc(1rem + env(safe-area-inset-left))" }}
-        className={`fixed inset-y-0 left-0 z-40 flex w-[220px] shrink-0 flex-col border-r border-ink-line bg-ink-850/95 p-4 backdrop-blur transition-transform ${navOpen ? "duration-[var(--dur-sheet)]" : "duration-200"} ease-[var(--ease-drawer)] motion-reduce:transition-none lg:translate-x-0 lg:bg-ink-850/40 ${navHidden ? "lg:hidden" : "lg:static"} ${navOpen ? "translate-x-0" : "-translate-x-full"}`}>
+        className={`glass-chrome fixed inset-y-0 left-0 z-40 flex w-[228px] shrink-0 flex-col rounded-r-[22px] p-4 transition-transform ${navOpen ? "duration-[var(--dur-sheet)]" : "duration-200"} ease-[var(--ease-drawer)] motion-reduce:transition-none lg:my-2.5 lg:ml-2.5 lg:translate-x-0 lg:rounded-[22px] ${navHidden ? "lg:hidden" : "lg:static"} ${navOpen ? "translate-x-0" : "-translate-x-full"}`}>
         <div className="mb-7 flex items-center justify-between">
           <div className="flex items-center gap-2.5">
-            <div className="grid h-9 w-9 place-items-center overflow-hidden rounded-xl border border-accent/30 bg-ink-900 shadow-[0_0_18px_-6px] shadow-accent">
-              <img src={`${BASE}logo.png`} alt="MT3K" className="h-7 w-7 object-contain" />
+            <div className="brand-live shrink-0">
+              <div className="grid h-9 w-9 place-items-center overflow-hidden rounded-xl border border-white/15 bg-ink-900 shadow-[0_0_18px_-6px] shadow-accent">
+                <img src={`${BASE}logo.png`} alt="MT3K" className="h-7 w-7 object-contain" />
+              </div>
             </div>
             <div>
               <div className="text-sm font-semibold leading-tight">MT3K Agent OS</div>
@@ -314,10 +323,8 @@ export default function App() {
 
         <nav className="flex flex-col gap-1">
           {NAV.map(({ name, Icon }) => (
-            <button key={name} onClick={() => { setPage(name); setNavOpen(false); }}
-              className={`relative flex items-center gap-3 rounded-lg px-3 py-2 text-left text-sm transition before:absolute before:left-0 before:top-1/2 before:h-4 before:w-[3px] before:-translate-y-1/2 before:rounded-full before:bg-accent before:transition-opacity before:content-[''] ${
-                page === name ? "bg-accent/12 text-accent shadow-[0_0_24px_-14px] shadow-accent before:opacity-100" : "text-white/55 before:opacity-0 hover:bg-white/5 hover:text-white"
-              }`}>
+            <button key={name} onClick={() => { setPage(name); setNavOpen(false); }} aria-current={page === name ? "page" : undefined}
+              className={`nav-item flex items-center gap-3 px-3 py-2 text-left text-sm ${page === name ? "" : "text-white/60 hover:bg-white/[0.06] hover:text-white"}`}>
               <Icon className="h-[18px] w-[18px] shrink-0" /> {name}
             </button>
           ))}
@@ -339,15 +346,15 @@ export default function App() {
                 || !!a.webOff
                 || (caps.view?.supported && !!a.url && !sendable)
               : sendable || !!a.launchable || !!a.webPort || !!a.webOff;
-            const cls = `flex items-center gap-2.5 rounded-lg border px-3 py-1.5 text-left font-mono text-xs transition ${
-              a.running ? "border-emerald-400/40 bg-emerald-400/10 font-semibold text-white/90" : a.online ? "border-ink-line text-white/55" : "border-ink-line text-white/30"
+            const cls = `flex items-center gap-2.5 rounded-xl border px-3 py-1.5 text-left font-mono text-xs transition ${
+              a.running ? "border-emerald-300/30 bg-emerald-400/[0.12] font-semibold text-white/90 shadow-[inset_0_1px_0_rgb(255_255_255/0.08)]" : a.online ? "border-white/[0.07] bg-white/[0.03] text-white/60" : "border-white/[0.05] text-white/30"
             } ${openable ? "cursor-pointer hover:border-accent/50 hover:bg-accent/10" : ""}`;
             // brand logo + a status dot at its corner (amber = waiting for input, green = working)
             const logo = (
               <span className="relative shrink-0">
                 <AgentLogo id={a.id} online={a.online} className="h-[18px] w-[18px]" />
                 {a.running && (
-                  <span className={`absolute -bottom-0.5 -right-0.5 h-1.5 w-1.5 animate-pulse rounded-full ring-2 ring-ink-850 ${a.waiting ? "bg-amber-400 shadow-[0_0_6px] shadow-amber-400" : "bg-emerald-400 shadow-[0_0_6px] shadow-emerald-400"}`} />
+                  <span className={`absolute -bottom-0.5 -right-0.5 h-1.5 w-1.5 animate-pulse rounded-full ring-2 ring-black/60 ${a.waiting ? "bg-amber-400 shadow-[0_0_6px] shadow-amber-400" : "bg-emerald-400 shadow-[0_0_6px] shadow-emerald-400"}`} />
                 )}
               </span>
             );
@@ -374,25 +381,25 @@ export default function App() {
           })}
         </div>
         <div className="mt-auto">
-          <div className="mb-3 flex gap-1.5 border-t border-ink-line pt-3">
+          <div className="mb-3 flex gap-1.5 border-t border-white/[0.08] pt-3">
             {SOCIALS.map(({ name, href, Icon }) => (
               <a key={name} href={href} target="_blank" rel="noopener noreferrer" title={name}
-                className="grid h-8 flex-1 place-items-center rounded-lg border border-ink-line text-white/50 transition hover:-translate-y-0.5 motion-reduce:hover:translate-y-0 hover:border-accent/50 hover:text-accent hover:shadow-[0_0_18px_-8px] hover:shadow-accent">
+                className="grid h-8 flex-1 place-items-center rounded-lg border border-white/[0.08] bg-white/[0.03] text-white/50 transition hover:-translate-y-0.5 motion-reduce:hover:translate-y-0 hover:border-accent/50 hover:text-accent hover:shadow-[0_0_18px_-8px] hover:shadow-accent">
                 <Icon className="h-4 w-4" />
               </a>
             ))}
           </div>
-          <button onClick={() => { setPage("Settings"); setNavOpen(false); }}
-            className={`flex w-full items-center gap-3 rounded-lg px-3 py-2 text-left text-sm transition ${page === "Settings" ? "bg-accent/12 text-accent" : "text-white/50 hover:text-white"}`}>
+          <button onClick={() => { setPage("Settings"); setNavOpen(false); }} aria-current={page === "Settings" ? "page" : undefined}
+            className={`nav-item flex w-full items-center gap-3 px-3 py-2 text-left text-sm ${page === "Settings" ? "" : "text-white/55 hover:bg-white/[0.06] hover:text-white"}`}>
             <SettingsIcon className="h-[18px] w-[18px]" /> Settings
           </button>
         </div>
       </aside>
 
       {/* main */}
-      <main className="flex min-w-0 flex-1 flex-col">
+      <main className={`flex min-w-0 flex-1 flex-col ${page === "Agents View" ? "" : "has-dock"}`}>
         <header style={{ paddingTop: `calc(${page === "Agents View" ? "0.375rem" : "0.75rem"} + env(safe-area-inset-top))` }}
-          className={`hud-header flex items-center justify-between gap-3 border-b border-ink-line px-4 sm:px-6 ${page === "Agents View" ? "py-1.5" : "py-3"}`}>
+          className={`glass-chrome relative z-20 flex items-center justify-between gap-3 border-x-0 border-t-0 px-4 sm:px-5 lg:mx-2.5 lg:mt-2.5 lg:rounded-2xl lg:border ${page === "Agents View" ? "py-1.5" : "py-3"}`}>
           <div className="flex min-w-0 items-center gap-3">
             <button onClick={() => setNavOpen(true)} aria-label="abrir menú" className="text-white/60 hover:text-white lg:hidden"><MenuIcon className="h-5 w-5" /></button>
             <button onClick={toggleNavHidden} aria-label={navHidden ? "mostrar menú" : "esconder menú"} title={navHidden ? "mostrar menú" : "esconder menú"} aria-pressed={navHidden} className="hidden text-white/50 hover:text-white lg:block"><MenuIcon className="h-5 w-5" /></button>
@@ -405,17 +412,17 @@ export default function App() {
           <div className="flex items-center gap-2 sm:gap-3">
             {projectList.length > 0 && (
               <button onClick={() => setFocusPickerOpen(true)} title="enfocar el panel en un proyecto"
-                className={`hud-chip shrink-0 border px-3 py-1 font-mono text-xs transition ${focus ? "hud-chip--accent text-accent" : "text-white/50 hover:text-white"}`}>
+                className={`glass-chip shrink-0 px-3 py-1 font-mono text-xs transition ${focus ? "!border-accent/50 !bg-accent/15 text-accent" : "text-white/60 hover:text-white"}`}>
                 ◎ {focus ? focus.name : "todo"}
               </button>
             )}
             {page === "Knowledge Graph" && (
               <button onClick={onRefresh} disabled={refreshing}
-                className="hud-chip shrink-0 border px-3 py-1.5 text-xs text-white/70 transition hover:text-white disabled:opacity-40">
+                className="glass-chip shrink-0 px-3 py-1.5 text-xs text-white/70 transition hover:text-white disabled:opacity-40">
                 {refreshing ? "↻ …" : "↻ Refresh"}
               </button>
             )}
-            <div className="hud-chip hud-chip--live flex shrink-0 items-center gap-2 border px-3 py-1 text-xs sm:font-mono">
+            <div className="glass-chip flex shrink-0 items-center gap-2 px-3 py-1 text-xs sm:font-mono">
               <span className="h-1.5 w-1.5 rounded-full bg-emerald-400 shadow-[0_0_8px] shadow-emerald-400" />
               <span className="text-emerald-300">{runningCount} live</span>
               <span className="text-white/25">·</span>
@@ -458,6 +465,18 @@ export default function App() {
         </Suspense>
       </main>
 
+      {/* phones: a floating glass dock for the screens used most; the drawer keeps the full menu */}
+      {!sheetAgent && !(mosaicOpen && canMosaic) && page !== "Agents View" && (
+        <nav className="dock glass-pop" aria-label="pantallas">
+          {DOCK.map(({ name, Icon }) => (
+            <button key={name} onClick={() => setPage(name)} aria-label={name} aria-current={page === name ? "page" : undefined}>
+              <Icon className="h-5 w-5" />
+            </button>
+          ))}
+          <button onClick={() => setNavOpen(true)} aria-label="más"><MenuIcon className="h-5 w-5" /></button>
+        </nav>
+      )}
+
       {paletteOpen && (
         <CommandPalette
           onClose={() => setPaletteOpen(false)}
@@ -474,7 +493,7 @@ export default function App() {
       {focusPickerOpen && (
         <>
           <div className="backdrop-enter fixed inset-0 z-[75] bg-black/60 backdrop-blur-sm" onClick={() => { focusAsked.current = true; try { if (localStorage.getItem("mt3k.focus") === null) localStorage.setItem("mt3k.focus", ""); } catch { /* private */ } setFocusPickerOpen(false); }} />
-          <div className="sheet-enter sheet-center fixed inset-x-0 bottom-0 z-[80] mx-auto w-full max-w-md rounded-t-2xl border border-ink-line bg-ink-900/95 p-4 shadow-2xl backdrop-blur-xl sm:bottom-auto sm:top-1/3 sm:rounded-2xl"
+          <div className="glass-pop sheet-enter sheet-center fixed inset-x-0 bottom-0 z-[80] mx-auto w-full max-w-md rounded-t-[22px] p-4 sm:bottom-auto sm:top-1/3 sm:rounded-[22px]"
             style={{ paddingBottom: "calc(1rem + env(safe-area-inset-bottom))" }}>
             <div className="mx-auto mb-3 h-1 w-10 rounded-full bg-white/20 sm:hidden" />
             <h2 className="mb-1 text-sm font-semibold">¿En qué vas a trabajar?</h2>
@@ -499,7 +518,7 @@ export default function App() {
       {/* token gate — shows when the server requires MT3K_TOKEN and ours is missing/wrong */}
       {authNeeded && (
         <div className="fixed inset-0 z-[80] grid place-items-center bg-black/70 backdrop-blur-sm">
-          <div className="w-[min(360px,90%)] rounded-2xl border border-ink-line bg-ink-900/95 p-5 shadow-2xl">
+          <div className="glass-pop w-[min(360px,90%)] rounded-[22px] p-5">
             <div className="mb-1 font-mono text-sm font-semibold">🔐 Token requerido</div>
             <p className="mb-3 font-mono text-[11px] text-white/45">Este servidor corre con MT3K_TOKEN. Pégalo una vez y queda guardado en este navegador.</p>
             <input value={tokenDraft} onChange={(e) => setTokenDraft(e.target.value)} type="password" placeholder="token…" autoFocus
@@ -526,7 +545,7 @@ export default function App() {
             tabIndex={0}
             onClick={() => dismissToast(t.id)}
             onKeyDown={(e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); dismissToast(t.id); } }}
-            className={`toast-enter pointer-events-auto flex cursor-pointer items-center gap-2 rounded-xl border px-3 py-2 text-sm shadow-2xl backdrop-blur ${t.live ? "border-emerald-400/40 bg-emerald-400/10 text-emerald-200" : "border-ink-line bg-ink-800/90 text-white/70"}`}
+            className={`glass-pop glass-solid toast-enter pointer-events-auto flex cursor-pointer items-center gap-2 rounded-full px-3.5 py-2 text-sm ${t.live ? "text-emerald-200" : "text-white/75"}`}
           >
             <span className={`h-1.5 w-1.5 rounded-full ${t.live ? "animate-pulse bg-emerald-400" : "bg-white/30"}`} /> {t.text}
           </div>

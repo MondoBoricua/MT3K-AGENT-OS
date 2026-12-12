@@ -1,0 +1,173 @@
+/* MT3K Glass — dark frosted-glass system.
+   Rules of the system:
+   - Glass goes on chrome and cards. A terminal or an editor sits in an opaque .glass-well: never put
+     backdrop-filter or an animated layer over terminal text.
+   - html[data-glass] picks the mode: full (blur), lite (no blur, denser tint), off (flat, no ambient).
+   - html[data-fleet] (idle | working | blocked) tints the ambient backdrop. */
+
+@property --fleet-c { syntax: "<color>"; inherits: true; initial-value: oklch(48% 0.14 270); }
+
+:root {
+  --glass-blur: 18px;
+  --glass-blur-chrome: 28px;
+  --glass-blur-pop: 40px;
+  --glass-sat: 170%;
+  --glass-tint: oklch(24% 0.022 270 / 0.44);
+  --glass-tint-chrome: oklch(18% 0.02 270 / 0.56);
+  --glass-tint-pop: oklch(19% 0.022 270 / 0.74);
+  --glass-tint-chip: oklch(100% 0 0 / 0.06);
+  --glass-hi: oklch(100% 0 0 / 0.26);
+  --glass-mid: oklch(100% 0 0 / 0.07);
+  --glass-lo: oklch(100% 0 0 / 0.03);
+  --glass-shadow: inset 0 1px 0 oklch(100% 0 0 / 0.07), 0 18px 44px -26px oklch(0% 0 0 / 0.85);
+  --glass-shadow-pop: inset 0 1px 0 oklch(100% 0 0 / 0.1), 0 30px 80px -20px oklch(0% 0 0 / 0.9);
+  --r-card: 16px;
+  --r-sheet: 22px;
+  --fleet-c: oklch(48% 0.14 270);
+  transition: --fleet-c 1800ms ease;
+}
+html[data-fleet="working"] { --fleet-c: oklch(62% 0.15 160); }
+html[data-fleet="blocked"] { --fleet-c: oklch(74% 0.16 75); }
+
+html[data-glass="lite"] {
+  --glass-blur: 0px; --glass-blur-chrome: 0px; --glass-blur-pop: 0px;
+  --glass-tint: oklch(21% 0.02 270 / 0.86);
+  --glass-tint-chrome: oklch(17% 0.018 270 / 0.92);
+  --glass-tint-pop: oklch(18% 0.02 270 / 0.97);
+}
+html[data-glass="off"] {
+  --glass-blur: 0px; --glass-blur-chrome: 0px; --glass-blur-pop: 0px;
+  --glass-tint: oklch(19% 0.018 270);
+  --glass-tint-chrome: oklch(16% 0.015 270);
+  --glass-tint-pop: oklch(17% 0.018 270);
+  --glass-hi: oklch(100% 0 0 / 0.12);
+}
+@media (prefers-reduced-transparency: reduce) {
+  html {
+    --glass-blur: 0px; --glass-blur-chrome: 0px; --glass-blur-pop: 0px;
+    --glass-tint: oklch(19% 0.018 270);
+    --glass-tint-chrome: oklch(16% 0.015 270);
+    --glass-tint-pop: oklch(17% 0.018 270);
+  }
+  html :is(.glass, .glass-chrome, .glass-pop, .surface) { -webkit-backdrop-filter: none; backdrop-filter: none; }
+}
+/* a surface that can sit over a terminal for a long time (toasts): tinted, never filtered */
+.glass-solid { -webkit-backdrop-filter: none !important; backdrop-filter: none !important; --_tint: oklch(19% 0.02 270 / 0.94); }
+
+/* ── ambient backdrop: three soft lights behind everything ── */
+.app-root { isolation: isolate; }
+.ambient { position: fixed; inset: 0; z-index: -1; overflow: hidden; pointer-events: none; background: oklch(12% 0.014 270); }
+.ambient > i { position: absolute; display: block; border-radius: 50%; will-change: transform; }
+.ambient > .orb-a { width: 70vmax; height: 70vmax; right: -22vmax; top: -30vmax;
+  background: radial-gradient(closest-side, oklch(58% 0.22 25 / 0.42), oklch(58% 0.22 25 / 0.12) 55%, transparent); }
+.ambient > .orb-b { width: 78vmax; height: 78vmax; left: -30vmax; bottom: -38vmax;
+  background: radial-gradient(closest-side, oklch(46% 0.16 285 / 0.5), oklch(46% 0.16 285 / 0.14) 55%, transparent); }
+.ambient > .orb-c { width: 56vmax; height: 56vmax; left: 28vw; top: 30vh; opacity: 0.55;
+  background: radial-gradient(closest-side, color-mix(in oklch, var(--fleet-c) 55%, transparent), color-mix(in oklch, var(--fleet-c) 14%, transparent) 55%, transparent); }
+.ambient > .grain { inset: 0; border-radius: 0; opacity: 0.06; mix-blend-mode: overlay;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='160' height='160'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.9' numOctaves='2' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='160' height='160' filter='url(%23n)'/%3E%3C/svg%3E"); }
+html[data-glass="off"] .ambient > i { display: none; }
+@media (prefers-reduced-motion: no-preference) and (hover: hover) and (pointer: fine) {
+  html[data-glass="full"] .ambient > .orb-a { animation: orb-a 46s ease-in-out infinite alternate; }
+  html[data-glass="full"] .ambient > .orb-b { animation: orb-b 58s ease-in-out infinite alternate; }
+  html[data-glass="full"] .ambient > .orb-c { animation: orb-c 38s ease-in-out infinite alternate; }
+  html[data-hidden] .ambient > i { animation-play-state: paused; }
+}
+@keyframes orb-a { to { transform: translate3d(-14vw, 12vh, 0) scale(1.12); } }
+@keyframes orb-b { to { transform: translate3d(12vw, -10vh, 0) scale(0.92); } }
+@keyframes orb-c { to { transform: translate3d(-16vw, -14vh, 0) scale(1.2); } }
+
+/* ── surfaces ── */
+.glass, .glass-chrome, .glass-pop, .surface {
+  border: 1px solid transparent;
+  background:
+    radial-gradient(260px circle at var(--mx, -999px) var(--my, -999px), oklch(100% 0 0 / 0.09), transparent 62%) padding-box,
+    linear-gradient(var(--_tint), var(--_tint)) padding-box,
+    linear-gradient(140deg, var(--glass-hi), var(--glass-mid) 26%, var(--glass-lo) 62%, var(--glass-mid)) border-box;
+  -webkit-backdrop-filter: blur(var(--_blur)) saturate(var(--glass-sat));
+          backdrop-filter: blur(var(--_blur)) saturate(var(--glass-sat));
+  box-shadow: var(--glass-shadow);
+}
+.glass, .surface { --_tint: var(--glass-tint); --_blur: var(--glass-blur); border-radius: var(--r-card); }
+.glass-chrome { --_tint: var(--glass-tint-chrome); --_blur: var(--glass-blur-chrome); }
+.glass-pop { --_tint: var(--glass-tint-pop); --_blur: var(--glass-blur-pop); box-shadow: var(--glass-shadow-pop); }
+html[data-glass="lite"] :is(.glass, .glass-chrome, .glass-pop, .surface),
+html[data-glass="off"] :is(.glass, .glass-chrome, .glass-pop, .surface) { -webkit-backdrop-filter: none; backdrop-filter: none; }
+
+/* lift on hover for cards that are buttons */
+.surface-hover { transition: transform 220ms var(--ease-out), box-shadow 220ms ease; }
+@media (hover: hover) and (pointer: fine) {
+  .surface-hover:hover {
+    transform: translateY(-3px);
+    box-shadow: inset 0 1px 0 oklch(100% 0 0 / 0.12), 0 26px 50px -26px oklch(60% 0.23 25 / 0.5);
+    --glass-hi: oklch(72% 0.2 25 / 0.75);
+  }
+}
+
+/* pill / chip */
+.glass-chip {
+  border: 1px solid oklch(100% 0 0 / 0.1);
+  border-radius: 999px;
+  background: var(--glass-tint-chip);
+  box-shadow: inset 0 1px 0 oklch(100% 0 0 / 0.08);
+}
+
+/* opaque well for terminals, editors and code: crisp text, no blur */
+.glass-well {
+  border: 1px solid oklch(100% 0 0 / 0.07);
+  border-radius: var(--r-card);
+  background: oklch(12.5% 0.012 270);
+  box-shadow: inset 0 1px 12px oklch(0% 0 0 / 0.55);
+}
+
+/* text fields on glass */
+.glass-field {
+  border: 1px solid oklch(100% 0 0 / 0.09);
+  border-radius: 12px;
+  background: oklch(0% 0 0 / 0.28);
+  box-shadow: inset 0 1px 3px oklch(0% 0 0 / 0.45);
+  transition: border-color var(--dur-fast) ease, box-shadow var(--dur-fast) ease;
+}
+.glass-field:focus, .glass-field:focus-within { outline: none; border-color: oklch(62% 0.23 25 / 0.6); box-shadow: inset 0 1px 3px oklch(0% 0 0 / 0.45), 0 0 0 3px oklch(62% 0.23 25 / 0.16); }
+
+/* nav item */
+.nav-item { position: relative; border: 1px solid transparent; border-radius: 12px; transition: background-color var(--dur-fast) ease, color var(--dur-fast) ease, border-color var(--dur-fast) ease; }
+.nav-item[aria-current="page"] {
+  color: white;
+  border-color: oklch(100% 0 0 / 0.12);
+  background: linear-gradient(120deg, oklch(62% 0.23 25 / 0.32), oklch(62% 0.23 25 / 0.08) 60%, oklch(100% 0 0 / 0.04));
+  box-shadow: inset 0 1px 0 oklch(100% 0 0 / 0.14), 0 10px 24px -16px oklch(62% 0.23 25 / 0.9);
+}
+
+/* phone dock */
+.dock { display: none; }
+@media (max-width: 1023px) {
+  .dock {
+    position: fixed; z-index: 35; left: 50%; transform: translateX(-50%);
+    bottom: calc(10px + env(safe-area-inset-bottom));
+    display: flex; gap: 2px; padding: 5px; border-radius: 999px;
+    --_tint: var(--glass-tint-pop); --_blur: var(--glass-blur-chrome);
+  }
+  .dock > button { display: grid; place-items: center; width: 52px; height: 44px; border-radius: 999px; color: oklch(100% 0 0 / 0.55); transition: background-color var(--dur-fast) ease, color var(--dur-fast) ease; }
+  .dock > button[aria-current="page"] { color: white; background: linear-gradient(140deg, oklch(62% 0.23 25 / 0.55), oklch(62% 0.23 25 / 0.2)); box-shadow: inset 0 1px 0 oklch(100% 0 0 / 0.2); }
+  .has-dock { padding-bottom: calc(72px + env(safe-area-inset-bottom)); }
+}
+
+/* brand tile: a ring turns while agents work */
+.brand-live { position: relative; }
+.brand-live::after { content: ""; position: absolute; inset: -3px; border-radius: 15px; pointer-events: none; opacity: 0;
+  background: conic-gradient(from 0deg, transparent 0 62%, var(--fleet-c) 82%, transparent);
+  -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0); -webkit-mask-composite: xor; mask-composite: exclude; padding: 1.5px; }
+html:is([data-fleet="working"], [data-fleet="blocked"]) .brand-live::after { opacity: 1; }
+@media (prefers-reduced-motion: no-preference) {
+  html:is([data-fleet="working"], [data-fleet="blocked"]) .brand-live::after { animation: brand-spin 3.2s linear infinite; }
+}
+@keyframes brand-spin { to { transform: rotate(360deg); } }
+
+/* headline numbers */
+.glass-num { font-variant-numeric: tabular-nums; letter-spacing: -0.02em;
+  background: linear-gradient(180deg, white, oklch(100% 0 0 / 0.62)); -webkit-background-clip: text; background-clip: text; color: transparent; }
+
+/* meters */
+.glass-meter { height: 6px; border-radius: 99px; background: oklch(0% 0 0 / 0.35); box-shadow: inset 0 1px 2px oklch(0% 0 0 / 0.5); overflow: hidden; }
+.glass-meter > i { display: block; height: 100%; border-radius: inherit; box-shadow: 0 0 12px -2px currentColor; background: currentColor; transition: width 600ms var(--ease-out); }
