@@ -58,6 +58,7 @@ export default function AgentTerminalSheet({ agent, initialPaneId, projects = []
     catch { return true; }
   });
   const [sending, setSending] = useState(false);
+  const [toolsOpen, setToolsOpen] = useState(false);
   const [fullscreen, setFullscreen] = useState(false);
   const [term, setTerm] = useState<string[]>([]);
   const latestTerm = useRef<string[]>([]);
@@ -107,6 +108,7 @@ export default function AgentTerminalSheet({ agent, initialPaneId, projects = []
   );
   const activePane = panes.find((p) => p.paneId === paneId) ?? (panes.length === 1 ? panes[0] : null);
   const paneToWatch = activePane?.paneId;
+  useEffect(() => setToolsOpen(false), [paneToWatch, fullscreen]);
   const activePaneCb = useRef(onActivePaneChange);
   activePaneCb.current = onActivePaneChange;
   useEffect(() => { activePaneCb.current?.(paneToWatch ?? null); }, [paneToWatch]);
@@ -626,8 +628,8 @@ export default function AgentTerminalSheet({ agent, initialPaneId, projects = []
             <AgentLogo id={agent.id} online={agent.online} className="h-5 w-5 shrink-0" />
             <div className="min-w-0">
               <div className="flex items-center gap-1.5 truncate font-mono text-xs font-semibold">
-                {agent.name} <span className="text-white/75">{statusLabel(paneStatus(activePane))}</span>
-                <span className="truncate font-normal text-sky-200">{host ?? "local"}</span>
+                <span className="truncate">{agent.name}</span> <span className="hidden text-white/75 md:inline">{statusLabel(paneStatus(activePane))}</span>
+                <span className="max-w-[45%] shrink-0 truncate font-normal text-sky-200">{host ?? "local"}</span>
                 {isHerdrPane(activePane) && <HerdrBadge />}
               </div>
               <div className="flex items-center gap-1.5 truncate font-mono text-[11px] text-white/65">
@@ -636,7 +638,15 @@ export default function AgentTerminalSheet({ agent, initialPaneId, projects = []
               </div>
             </div>
           </div>
-          <div className="flex shrink-0 items-center gap-1.5">
+          <div className="sheet-nav flex shrink-0 items-center gap-1">
+            <button onClick={exitFullscreen}
+              className="rounded-lg border border-ink-line px-2.5 py-1 font-mono text-[11px] text-white/55 transition hover:text-white">
+              {panes.length > 1 ? "← sesiones" : "✕ salir"}
+            </button>
+            <button type="button" aria-expanded={toolsOpen} aria-label="Opciones de terminal"
+              className="glass-chip px-2 sm:hidden" onClick={() => setToolsOpen(open => !open)}>•••</button>
+          </div>
+          <div className={`sheet-actions shrink-0 items-center gap-1.5 ${toolsOpen ? "flex" : "hidden sm:flex"}`}>
             <button type="button" onClick={() => void renamePane(activePane)} disabled={isHerdrPane(activePane)} title={isHerdrPane(activePane) ? HERDR_UNAVAILABLE_TITLE : "renombrar esta sesión"}
               className="rounded-lg border border-ink-line px-2 py-1 font-mono text-[11px] text-white/55 transition hover:border-accent/50 hover:text-accent disabled:cursor-not-allowed disabled:opacity-40 disabled:hover:border-ink-line disabled:hover:text-white/55">
               ✎
@@ -668,10 +678,6 @@ export default function AgentTerminalSheet({ agent, initialPaneId, projects = []
             <button onClick={() => kill(activePane)} title={killPlan(activePane).title}
               className="rounded-lg border border-red-400/25 px-2.5 py-1 font-mono text-[11px] text-red-300/70 transition hover:border-red-400/60 hover:bg-red-400/10 hover:text-red-200 disabled:cursor-not-allowed disabled:opacity-40 disabled:hover:border-red-400/25 disabled:hover:bg-transparent disabled:hover:text-red-300/70">
               ⏻ matar
-            </button>
-            <button onClick={exitFullscreen}
-              className="rounded-lg border border-ink-line px-2.5 py-1 font-mono text-[11px] text-white/55 transition hover:text-white">
-              {panes.length > 1 ? "← sesiones" : "✕ salir"}
             </button>
           </div>
         </header>

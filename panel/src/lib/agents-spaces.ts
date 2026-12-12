@@ -222,3 +222,15 @@ export function sessionScope(sessions: SpaceSession[], folder: { hostKey: string
     : sessions;
   return { listed, waiting: listed.filter(s => paneStatus(s.pane) === "blocked") };
 }
+
+const searchable = (value: string) => value.normalize("NFD").replace(/\p{M}/gu, "").toLowerCase();
+
+/** Filter only the supplied scope, without indexing terminal output or draft text. */
+export function searchSessions(sessions: readonly SpaceSession[], query: string): readonly SpaceSession[] {
+  const terms = searchable(query).trim().split(/\s+/);
+  if (!terms[0]) return sessions;
+  return sessions.filter(({ agent, pane }) => {
+    const haystack = searchable([hostKeyOf(agent), agent.name, agent.id, pane.paneId, pane.name, pane.cwd, pane.title].join(" "));
+    return terms.every(term => haystack.includes(term));
+  });
+}
