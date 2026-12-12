@@ -43,7 +43,7 @@ html[data-glass="off"] {
   --glass-hi: oklch(100% 0 0 / 0.12);
 }
 @media (prefers-reduced-transparency: reduce) {
-  html {
+  html, html[data-glass] {
     --glass-blur: 0px; --glass-blur-chrome: 0px; --glass-blur-pop: 0px;
     --glass-tint: oklch(19% 0.018 270);
     --glass-tint-chrome: oklch(16% 0.015 270);
@@ -51,8 +51,7 @@ html[data-glass="off"] {
   }
   html :is(.glass, .glass-chrome, .glass-pop, .surface) { -webkit-backdrop-filter: none; backdrop-filter: none; }
 }
-/* a surface that can sit over a terminal for a long time (toasts): tinted, never filtered */
-.glass-solid { -webkit-backdrop-filter: none !important; backdrop-filter: none !important; --_tint: oklch(19% 0.02 270 / 0.94); }
+
 
 /* ── ambient backdrop: three soft lights behind everything ── */
 .app-root { isolation: isolate; }
@@ -93,6 +92,10 @@ html[data-glass="off"] .ambient > i { display: none; }
 .glass-pop { --_tint: var(--glass-tint-pop); --_blur: var(--glass-blur-pop); box-shadow: var(--glass-shadow-pop); }
 html[data-glass="lite"] :is(.glass, .glass-chrome, .glass-pop, .surface),
 html[data-glass="off"] :is(.glass, .glass-chrome, .glass-pop, .surface) { -webkit-backdrop-filter: none; backdrop-filter: none; }
+
+/* a surface that can sit over a terminal for a long time (toasts): denser tint, never filtered, in every mode */
+.glass-solid { -webkit-backdrop-filter: none !important; backdrop-filter: none !important; }
+.glass-pop.glass-solid { --_tint: color-mix(in oklch, var(--glass-tint-pop), oklch(19% 0.02 270) 75%); }
 
 /* lift on hover for cards that are buttons */
 .surface-hover { transition: transform 220ms var(--ease-out), box-shadow 220ms ease; }
@@ -137,7 +140,7 @@ html[data-glass="off"] :is(.glass, .glass-chrome, .glass-pop, .surface) { -webki
   background-color: oklch(0% 0 0 / 0.28);
   box-shadow: inset 0 1px 3px oklch(0% 0 0 / 0.45);
 }
-.app-root :is(input, textarea, select):not(.bg-transparent):not(.xterm-helper-textarea):focus {
+.app-root :is(input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="file"]), textarea, select):not(.bg-transparent):not(.xterm-helper-textarea):focus {
   outline: none; border-color: oklch(62% 0.23 25 / 0.6);
   box-shadow: inset 0 1px 3px oklch(0% 0 0 / 0.45), 0 0 0 3px oklch(62% 0.23 25 / 0.16);
 }
@@ -170,9 +173,9 @@ html[data-glass="off"] :is(.glass, .glass-chrome, .glass-pop, .surface) { -webki
 .brand-live::after { content: ""; position: absolute; inset: -3px; border-radius: 15px; pointer-events: none; opacity: 0;
   background: conic-gradient(from 0deg, transparent 0 62%, var(--fleet-c) 82%, transparent);
   -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0); -webkit-mask-composite: xor; mask-composite: exclude; padding: 1.5px; }
-html:is([data-fleet="working"], [data-fleet="blocked"]) .brand-live::after { opacity: 1; }
+html[data-glass="full"]:is([data-fleet="working"], [data-fleet="blocked"]) .brand-live::after { opacity: 1; }
 @media (prefers-reduced-motion: no-preference) {
-  html:is([data-fleet="working"], [data-fleet="blocked"]) .brand-live::after { animation: brand-spin 3.2s linear infinite; }
+  html[data-glass="full"]:is([data-fleet="working"], [data-fleet="blocked"]) .brand-live::after { animation: brand-spin 3.2s linear infinite; }
 }
 @keyframes brand-spin { to { transform: rotate(360deg); } }
 

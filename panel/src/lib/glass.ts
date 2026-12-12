@@ -39,6 +39,8 @@ export function installGlassPointer(): () => void {
   const paint = () => {
     frame = 0;
     if (!ev) return;
+    // the highlight is decoration: only the full mode pays for it
+    if (document.documentElement.dataset.glass !== "full") { if (last) { last.style.removeProperty("--mx"); last.style.removeProperty("--my"); last = null; } return; }
     const el = (ev.target as Element | null)?.closest?.<HTMLElement>(".surface, .glass-sheen") ?? null;
     if (last && last !== el) { last.style.removeProperty("--mx"); last.style.removeProperty("--my"); }
     last = el;

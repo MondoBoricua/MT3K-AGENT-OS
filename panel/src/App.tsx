@@ -46,7 +46,7 @@ const NAV = [
 ] as const;
 type Page = (typeof NAV)[number]["name"] | "Settings";
 const DOCK_PAGES: Page[] = ["Agents View", "Home", "Files", "Activity"];
-const DOCK = NAV.filter((n) => DOCK_PAGES.includes(n.name));
+const DOCK = DOCK_PAGES.flatMap((name) => NAV.filter((n) => n.name === name));
 
 const SOCIALS = [
   { name: "GitHub", href: "https://github.com/MondoBoricua", Icon: GitHubIcon },
@@ -476,7 +476,7 @@ export default function App() {
       </main>
 
       {/* phones: a floating glass dock for the screens used most; the drawer keeps the full menu */}
-      {!sheetAgent && !(mosaicOpen && canMosaic) && page !== "Agents View" && (
+      {!navOpen && !sheetAgent && !(mosaicOpen && canMosaic) && page !== "Agents View" && (
         <nav className="dock glass-pop" aria-label="pantallas">
           {DOCK.map(({ name, Icon }) => (
             <button key={name} onClick={() => setPage(name)} aria-label={name} aria-current={page === name ? "page" : undefined}>
