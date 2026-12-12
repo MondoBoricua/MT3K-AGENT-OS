@@ -49,7 +49,7 @@ export default function AddProjectModal({ onClose, onAdded }: { onClose: () => v
           <div className="flex gap-2">
             <input value={manual} onChange={(e) => setManual(e.target.value)}
               placeholder="~/Developer/mi-repo"
-              className="flex-1 rounded-lg border border-ink-line bg-ink-850/60 px-3 py-2 font-mono text-sm text-white placeholder:text-white/30 focus:border-accent/50 focus:outline-none" />
+              className="flex-1 glass-field px-3 py-2 font-mono text-sm text-white placeholder:text-white/30 focus:border-accent/50 focus:outline-none" />
             <button disabled={!manual.trim() || !!busy} onClick={() => add(manual.trim(), undefined, "manual")}
               className="rounded-lg bg-accent/20 px-4 py-2 text-sm font-medium text-accent transition hover:bg-accent/30 disabled:opacity-40">
               {busy === "manual" ? "grafiando…" : "Agregar"}

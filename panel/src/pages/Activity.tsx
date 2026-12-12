@@ -89,9 +89,9 @@ export default function Activity() {
         </div>
         <div className="flex min-w-0 flex-1 items-center justify-end gap-2 sm:flex-none">
           <input value={query} onChange={(e) => { setQuery(e.target.value); setLimit(PAGE); }} placeholder="buscar texto, sesión o fecha…" spellCheck={false}
-            className="min-w-0 flex-1 rounded-lg border border-ink-line bg-ink-850/60 px-2.5 py-1.5 font-mono text-xs text-white placeholder:text-white/25 focus:border-accent/50 focus:outline-none sm:w-72 sm:flex-none" />
+            className="min-w-0 flex-1 glass-field px-2.5 py-1.5 font-mono text-xs text-white placeholder:text-white/25 focus:border-accent/50 focus:outline-none sm:w-72 sm:flex-none" />
           <button type="button" onClick={() => void pull()} title="actualizar"
-            className="shrink-0 rounded-lg border border-ink-line bg-ink-850/60 px-2.5 py-1.5 font-mono text-xs text-white/60 transition hover:border-accent/50 hover:text-white">↻</button>
+            className="shrink-0 glass-field px-2.5 py-1.5 font-mono text-xs text-white/60 transition hover:border-accent/50 hover:text-white">↻</button>
         </div>
       </div>
 
@@ -140,7 +140,7 @@ export default function Activity() {
         ))}
         {shown.length > limit && (
           <button type="button" onClick={() => setLimit((n) => n + PAGE)}
-            className="mb-6 w-full rounded-lg border border-ink-line bg-ink-850/60 py-2 font-mono text-xs text-white/60 transition hover:border-accent/50 hover:text-white">
+            className="mb-6 w-full glass-field py-2 font-mono text-xs text-white/60 transition hover:border-accent/50 hover:text-white">
             ver {Math.min(PAGE, shown.length - limit)} más · quedan {(shown.length - limit).toLocaleString("es")}
           </button>
         )}

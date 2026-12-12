@@ -294,6 +294,11 @@ export default function App() {
     setPage("Files"); setSheetAgentId(null); setSheetInitialPaneId(undefined); setMosaicOpen(false);
   }, []);
   sheetRef.current = { agentId: sheetAgentId, paneId: sheetInitialPaneId };
+  // header shortcut to the first session that is waiting on someone (explicit click only; nothing moves on its own)
+  const waitingTarget = (() => {
+    for (const a of viewAgents) for (const p of a.panes ?? []) if (paneStatus(p) === "blocked") return { agent: a, paneId: p.paneId, label: p.label ?? a.name };
+    return null;
+  })();
   const sheetAgent = sheetAgentId ? agents.find((a) => agentKey(a) === sheetAgentId) ?? null : null;
   const viewSessions = viewAgents.flatMap((a) => (a.panes ?? []).map((p) => ({ agent: a, pane: p })));
 
@@ -422,6 +427,12 @@ export default function App() {
                 {refreshing ? "↻ …" : "↻ Refresh"}
               </button>
             )}
+            {waitingTarget && (
+              <button onClick={() => openPane(waitingTarget.agent, waitingTarget.paneId)} title={`${waitingCount} esperan respuesta · abrir ${waitingTarget.label}`}
+                className="glass-chip flex shrink-0 items-center gap-1.5 !border-amber-300/40 !bg-amber-400/15 px-3 py-1 font-mono text-xs text-amber-200 transition hover:!bg-amber-400/25">
+                <span aria-hidden>⏳</span>{waitingCount}<span className="hidden sm:inline"> {waitingCount === 1 ? "espera" : "esperan"}</span>
+              </button>
+            )}
             <div className="glass-chip flex shrink-0 items-center gap-2 px-3 py-1 text-xs sm:font-mono">
               <span className="h-1.5 w-1.5 rounded-full bg-emerald-400 shadow-[0_0_8px] shadow-emerald-400" />
               <span className="text-emerald-300">{runningCount} live</span>
@@ -536,7 +547,7 @@ export default function App() {
       {/* agent notifications — top-right: bottom-right sat on top of the terminal sheet's
           compose bar (z-60) and covered the send button right when you needed it */}
       <div className="pointer-events-none fixed right-4 z-[70] flex flex-col gap-2"
-        style={{ top: "calc(1rem + env(safe-area-inset-top))" }}>
+        style={{ top: "calc(4.25rem + env(safe-area-inset-top))" }}>
         {toasts.map((t) => (
           <div
             key={t.id}

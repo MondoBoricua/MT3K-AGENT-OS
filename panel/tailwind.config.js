@@ -13,7 +13,7 @@ export default {
           850: "oklch(16% 0.015 270)",
           800: "oklch(19% 0.018 270)",
           700: "oklch(24% 0.02 270)",
-          line: "oklch(30% 0.02 270)",
+          line: "oklch(100% 0 0 / 0.1)", // hairline on glass: translucent white, not an opaque grey
         },
         accent: "oklch(62% 0.23 25)",       // MT3K brand red (#d4202b family)
         "accent-bright": "oklch(68% 0.25 25)",

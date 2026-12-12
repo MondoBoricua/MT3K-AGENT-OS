@@ -33,7 +33,7 @@ export default function CommandPalette({ onClose, onPick }: { onClose: () => voi
 
   return (
     <div className="fixed inset-0 z-[60] flex items-start justify-center bg-black/60 p-4 pt-[12vh] backdrop-blur-sm" onClick={onClose}>
-      <div className="surface w-full max-w-xl overflow-hidden" onClick={(e) => e.stopPropagation()}>
+      <div className="glass-pop w-full max-w-xl overflow-hidden rounded-[22px]" onClick={(e) => e.stopPropagation()}>
         <div className="flex items-center gap-3 border-b border-ink-line px-4 py-3">
           <SearchIcon className="h-4 w-4 text-white/40" />
           <input ref={inputRef} value={q} onChange={(e) => setQ(e.target.value)} onKeyDown={onKey}
@@ -46,7 +46,7 @@ export default function CommandPalette({ onClose, onPick }: { onClose: () => voi
           {!loading && q && results.length === 0 && <div className="px-3 py-4 text-center text-sm text-white/40">sin resultados</div>}
           {results.map((r, i) => (
             <button key={`${r.project}-${r.id}`} onMouseEnter={() => setActive(i)} onClick={() => onPick(r)}
-              className={`flex w-full items-center gap-3 rounded-lg px-3 py-2 text-left ${i === active ? "bg-accent/12" : "hover:bg-white/5"}`}>
+              className={`flex w-full items-center gap-3 rounded-lg px-3 py-2 text-left ${i === active ? "bg-accent/20 shadow-[inset_0_1px_0_rgb(255_255_255/0.1)]" : "hover:bg-white/5"}`}>
               <span className="h-2 w-2 shrink-0 rounded-full" style={{ background: communityColor(r.community) }} />
               <span className="min-w-0 flex-1">
                 <span className="block truncate font-mono text-sm text-white/90">{r.label}</span>
@@ -54,7 +54,7 @@ export default function CommandPalette({ onClose, onPick }: { onClose: () => voi
               <span className="shrink-0 font-mono text-[11px] text-white/40">{r.projectName}</span>
             </button>
           ))}
-          {!q && <div className="px-3 py-4 text-center font-mono text-xs text-white/30">escribe para buscar across {""}los 7 proyectos · ↑↓ + enter</div>}
+          {!q && <div className="px-3 py-4 text-center font-mono text-xs text-white/30">escribe para buscar en todos los proyectos · ↑↓ + enter</div>}
         </div>
       </div>
     </div>

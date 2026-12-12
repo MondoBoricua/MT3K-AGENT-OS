@@ -99,7 +99,7 @@ export default function KnowledgeGraph({ manifest, selected, setSelected, data, 
             onChange={(e) => setQ(e.target.value)}
             onKeyDown={(e) => e.key === "Enter" && send(q)}
             placeholder={`Pregúntale a ${data?.meta.name ?? "este proyecto"}… (corre graphify query)`}
-            className="flex-1 rounded-lg border border-ink-line bg-ink-850/60 px-3 py-2 text-sm text-white placeholder:text-white/30 focus:border-accent/50 focus:outline-none"
+            className="flex-1 glass-field px-3 py-2 text-sm text-white placeholder:text-white/30 focus:border-accent/50 focus:outline-none"
           />
           <button onClick={() => send(q)} disabled={asking}
             className="rounded-lg bg-accent/20 px-4 py-2 text-sm font-medium text-accent transition hover:bg-accent/30 disabled:opacity-40">

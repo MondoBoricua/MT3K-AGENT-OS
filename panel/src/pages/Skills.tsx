@@ -22,7 +22,7 @@ export default function Skills() {
           <p className="font-mono text-xs text-white/45">{loading ? "cargando…" : `${skills.length} skills en tu canon · ~/.agents/skills`}</p>
         </div>
         <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Buscar skill…"
-          className="w-64 rounded-lg border border-ink-line bg-ink-850/60 px-3 py-2 text-sm text-white placeholder:text-white/30 focus:border-accent/50 focus:outline-none" />
+          className="w-64 glass-field px-3 py-2 text-sm text-white placeholder:text-white/30 focus:border-accent/50 focus:outline-none" />
       </div>
       <div className="grid min-h-0 flex-1 grid-cols-1 gap-3 overflow-y-auto pr-1 sm:grid-cols-2 xl:grid-cols-3">
         {filtered.map((k) => (

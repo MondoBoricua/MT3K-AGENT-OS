@@ -35,16 +35,9 @@ export default function Home({ manifest, go }: { manifest: Manifest | null; go: 
 
   return (
     <div className="flex min-h-0 flex-1 flex-col overflow-y-auto p-6">
-      <div className="mb-6">
-        <h1 className="text-2xl font-semibold tracking-tight">Operator Console</h1>
+      <div className="mb-7">
+        <h1 className="glass-num text-3xl font-semibold tracking-tight sm:text-4xl">Operator Console</h1>
         <p className="text-sm text-white/50">Tu cerebro compartido — {ps.length} proyectos mapeados con graphify.</p>
-      </div>
-
-      <div className="mb-7 grid grid-cols-2 gap-3 md:grid-cols-4">
-        <Big icon="◆" label="Proyectos" value={String(ps.length)} />
-        <Big icon="⦿" label="Archivos mapeados" value={fmt(sum("files"))} />
-        <Big icon="↬" label="Relaciones" value={fmt(sum("links"))} />
-        <Big icon="$" label="Ahorro / sesión" value={`~${money(savings)}`} accent />
       </div>
 
       {/* fleet health: one card per host, refreshed every 15s straight from each panel */}
@@ -53,13 +46,13 @@ export default function Home({ manifest, go }: { manifest: Manifest | null; go: 
           <div className="mb-2 flex items-center gap-1.5 font-mono text-[11px] uppercase tracking-wider text-white/50"><span className="text-accent">✦</span> Salud de la flota</div>
           <div className="grid grid-cols-2 gap-3 md:grid-cols-3 xl:grid-cols-6">
             {fleet.map((h) => (
-              <div key={h.id} className="surface p-3">
+              <div key={h.id} className={`surface p-3.5 ${h.vitals ? "" : "opacity-60"}`}>
                 <div className="mb-1.5 flex items-center justify-between">
                   <span className="font-mono text-xs font-semibold">{h.name}</span>
-                  <span className={`h-1.5 w-1.5 rounded-full ${h.vitals ? "bg-emerald-400" : "bg-red-400/70"}`} />
+                  <span className={`h-2 w-2 rounded-full ${h.vitals ? "bg-emerald-400 shadow-[0_0_10px] shadow-emerald-400" : "bg-red-400/70"}`} />
                 </div>
                 {h.vitals ? (
-                  <div className="space-y-1 font-mono text-[10px] text-white/55">
+                  <div className="space-y-1.5 font-mono text-[11px] text-white/60">
                     <Meter label="cpu" value={h.vitals.cpu ?? 0} suffix="%" />
                     <Meter label="ram" value={pct(h.vitals.mem.total - h.vitals.mem.free, h.vitals.mem.total)} suffix="%" />
                     {h.vitals.disk && <Meter label="disk" value={pct(h.vitals.disk.total - h.vitals.disk.free, h.vitals.disk.total)} suffix={`% · ${gb(h.vitals.disk.free)}GB libres`} />}
@@ -73,6 +66,13 @@ export default function Home({ manifest, go }: { manifest: Manifest | null; go: 
           </div>
         </div>
       )}
+
+      <div className="mb-7 grid grid-cols-2 gap-3 md:grid-cols-4">
+        <Big icon="◆" label="Proyectos" value={String(ps.length)} />
+        <Big icon="⦿" label="Archivos mapeados" value={fmt(sum("files"))} />
+        <Big icon="↬" label="Relaciones" value={fmt(sum("links"))} />
+        <Big icon="$" label="Ahorro / sesión" value={`~${money(savings)}`} accent />
+      </div>
 
       <UsagePanel />
 
@@ -91,7 +91,7 @@ export default function Home({ manifest, go }: { manifest: Manifest | null; go: 
                   <span>{fmt(p.files)} files</span><span>{p.clusters} clusters</span>
                   <span className="text-emerald-300/80">~{money(p.savings.costPerSession)}</span>
                 </div>
-                <div className="mt-3 flex h-1 overflow-hidden rounded-full bg-ink-700">
+                <div className="mt-3 flex h-1.5 overflow-hidden rounded-full bg-black/35">
                   <div className="bg-emerald-400/80" style={{ width: `${p.confidence.extracted}%` }} />
                   <div className="bg-violet-400/70" style={{ width: `${p.confidence.inferred}%` }} />
                 </div>
@@ -116,7 +116,7 @@ export default function Home({ manifest, go }: { manifest: Manifest | null; go: 
                       <span style={{ color: langTint(lang) }}>{lang}</span>
                       <span className="font-mono text-white/45">{fmt(files)}</span>
                     </div>
-                    <div className="mt-1 h-1 overflow-hidden rounded-full bg-ink-700">
+                    <div className="mt-1 h-1.5 overflow-hidden rounded-full bg-black/35">
                       <div className="h-full rounded-full" style={{ width: `${(files / total) * 100}%`, background: langTint(lang) }} />
                     </div>
                   </div>
@@ -131,7 +131,7 @@ export default function Home({ manifest, go }: { manifest: Manifest | null; go: 
               <div className="relative border-l border-ink-line pl-4">
                 {events.map((e, i) => (
                   <div key={i} className="relative pb-4 last:pb-0">
-                    <span className="absolute -left-[19px] top-1 h-2 w-2 rounded-full bg-accent ring-4 ring-ink-850" />
+                    <span className="absolute -left-[19px] top-1 h-2 w-2 rounded-full bg-accent ring-4 ring-black/40" />
                     <div className="font-mono text-[11px] text-white/40">{e.time}</div>
                     <div className={`font-mono text-xs ${e.text.startsWith("query") ? "text-accent" : e.text.startsWith("refresh") ? "text-amber" : "text-white/65"}`}>{e.text}</div>
                   </div>
@@ -158,17 +158,17 @@ function Big({ icon, label, value, accent }: { icon: string; label: string; valu
         <div className="font-mono text-[10px] uppercase tracking-wider text-white/40">{label}</div>
         <span className={`font-mono text-sm ${accent ? "text-emerald-300/70" : "text-white/25"}`}>{icon}</span>
       </div>
-      <div className={`mt-1.5 font-mono text-3xl font-bold ${accent ? "text-emerald-300 drop-shadow-[0_0_12px_oklch(80%_0.15_150_/_0.4)]" : ""}`}>{value}</div>
+      <div className={`mt-1.5 font-mono text-3xl font-bold ${accent ? "text-emerald-300 drop-shadow-[0_0_12px_oklch(80%_0.15_150_/_0.4)]" : "glass-num"}`}>{value}</div>
     </div>
   );
 }
 
 function Meter({ label, value, suffix, hot }: { label: string; value: number; suffix?: string; hot?: boolean }) {
-  const color = hot || value >= 90 ? "bg-red-400" : value >= 70 ? "bg-amber-400" : "bg-emerald-400";
+  const color = hot || value >= 90 ? "text-red-400" : value >= 70 ? "text-amber-400" : "text-emerald-400";
   return (
     <div>
       <div className="flex justify-between"><span>{label}</span><span className={hot ? "text-red-300" : ""}>{value}{suffix ?? ""}</span></div>
-      <div className="h-1 overflow-hidden rounded-full bg-white/10"><div className={`h-full rounded-full ${color}`} style={{ width: `${Math.min(100, value)}%` }} /></div>
+      <div className={`glass-meter mt-0.5 ${color}`}><i style={{ width: `${Math.min(100, value)}%` }} /></div>
     </div>
   );
 }

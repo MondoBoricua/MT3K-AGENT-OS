@@ -5,6 +5,7 @@ import { getStatus, removeProject, reingest, getHosts, saveHost, removeHost, tog
 import { fmt } from "../lib/ui";
 import { loadSoundSettings, saveSoundSettings, type SoundSettings } from "../lib/alert-sounds";
 import { playAlertSequence, unlockAudio } from "../lib/alert-audio";
+import { GLASS_MODES, getGlassMode, setGlassMode, type GlassMode } from "../lib/glass";
 
 const REFRESH_KEY = "mt3k.refreshMs";
 const INTERVALS = [
@@ -21,6 +22,8 @@ function fmtDur(ms: number): string {
 export default function Settings({ manifest, onChanged }: { manifest: Manifest | null; onChanged: () => void }) {
   const [st, setSt] = useState<SystemStatus | null>(null);
   const [busy, setBusy] = useState("");
+  const [glass, setGlass] = useState<GlassMode>(getGlassMode);
+  const pickGlass = (mode: GlassMode) => { setGlassMode(mode); setGlass(mode); };
   const [refreshMs, setRefreshMs] = useState<number>(() => Number(localStorage.getItem(REFRESH_KEY) ?? 10000));
 
   // avisos sonoros (por dispositivo, se guardan al cambiar)
@@ -183,13 +186,33 @@ export default function Settings({ manifest, onChanged }: { manifest: Manifest |
         <p className="font-mono text-xs text-white/45">configuración del OS · todo file-based</p>
       </div>
 
+      {/* appearance: device-local, changes nothing on the server */}
+      <div className="surface mb-5 p-5">
+        <div className="mb-1 flex items-center gap-1.5 font-mono text-[11px] uppercase tracking-wider text-white/50"><span className="text-accent">✦</span> Apariencia · efecto cristal</div>
+        <p className="mb-3 text-xs text-white/45">Solo en este dispositivo. Los terminales nunca llevan desenfoque. Si el sistema pide menos transparencia, el panel se vuelve opaco aunque elijas Cristal.</p>
+        <div role="radiogroup" aria-label="efecto cristal" className="grid gap-2 sm:grid-cols-3">
+          {GLASS_MODES.map((m) => (
+            <button key={m.id} role="radio" aria-checked={glass === m.id} onClick={() => pickGlass(m.id)}
+              className={`rounded-2xl border p-3 text-left transition ${glass === m.id ? "border-accent/60 bg-accent/15 shadow-[inset_0_1px_0_rgb(255_255_255/0.12)]" : "border-white/10 bg-white/[0.03] hover:border-white/25"}`}>
+              <span aria-hidden className="mb-2 block h-10 overflow-hidden rounded-xl border border-white/10"
+                style={{ background: "radial-gradient(60px 40px at 20% 30%, oklch(58% 0.22 25 / 0.8), transparent), radial-gradient(70px 50px at 85% 80%, oklch(46% 0.16 285 / 0.9), transparent), oklch(12% 0.014 270)" }}>
+                <span className="mx-auto mt-2 block h-6 w-2/3 rounded-lg border border-white/20"
+                  style={m.id === "full" ? { background: "oklch(100% 0 0 / 0.1)", backdropFilter: "blur(6px)", WebkitBackdropFilter: "blur(6px)" } : m.id === "lite" ? { background: "oklch(21% 0.02 270 / 0.86)" } : { background: "oklch(19% 0.018 270)" }} />
+              </span>
+              <span className="block text-sm font-medium">{m.label}</span>
+              <span className="block font-mono text-[11px] text-white/45">{m.hint}</span>
+            </button>
+          ))}
+        </div>
+      </div>
+
       <div className="grid gap-5 lg:grid-cols-2">
         {/* system */}
         <div className="surface p-5">
           <div className="mb-3 flex items-center gap-1.5 font-mono text-[11px] uppercase tracking-wider text-white/50"><span className="text-accent">✦</span> Sistema</div>
           <div className="space-y-2 text-sm">
             {rows.map(([k, v]) => (
-              <div key={k} className="flex items-center justify-between border-b border-ink-line/50 pb-2 last:border-0">
+              <div key={k} className="flex items-center justify-between border-b border-white/[0.07] pb-2 last:border-0">
                 <span className="text-white/50">{k}</span>
                 {k === "LAN" ? (
                   <button onClick={() => navigator.clipboard?.writeText(`http://${v}`)} title="copiar URL"
@@ -270,13 +293,13 @@ export default function Settings({ manifest, onChanged }: { manifest: Manifest |
           {/* add / edit form */}
           <div className="mt-4 grid gap-2 sm:grid-cols-[1fr_1.4fr_1.4fr_auto]">
             <input value={hName} onChange={(e) => setHName(e.target.value)} placeholder="nombre (ej. coding)" spellCheck={false}
-              className="rounded-lg border border-ink-line bg-ink-850/60 px-3 py-2 font-mono text-base text-white placeholder:text-white/30 focus:border-accent/50 focus:outline-none sm:text-xs" />
+              className="glass-field px-3 py-2 font-mono text-base text-white placeholder:text-white/30 focus:border-accent/50 focus:outline-none sm:text-xs" />
             <input value={hUrl} onChange={(e) => setHUrl(e.target.value)} placeholder="http://192.168.1.x:4288" spellCheck={false} autoCapitalize="off"
               onKeyDown={(e) => { if (e.key === "Enter") doSaveHost(); }}
-              className="rounded-lg border border-ink-line bg-ink-850/60 px-3 py-2 font-mono text-base text-white placeholder:text-white/30 focus:border-accent/50 focus:outline-none sm:text-xs" />
+              className="glass-field px-3 py-2 font-mono text-base text-white placeholder:text-white/30 focus:border-accent/50 focus:outline-none sm:text-xs" />
             <input value={hToken} onChange={(e) => setHToken(e.target.value)} placeholder={hId ? "token (vacío = mantener)" : "MT3K_TOKEN del host"} type="password" spellCheck={false}
               onKeyDown={(e) => { if (e.key === "Enter") doSaveHost(); }}
-              className="rounded-lg border border-ink-line bg-ink-850/60 px-3 py-2 font-mono text-base text-white placeholder:text-white/30 focus:border-accent/50 focus:outline-none sm:text-xs" />
+              className="glass-field px-3 py-2 font-mono text-base text-white placeholder:text-white/30 focus:border-accent/50 focus:outline-none sm:text-xs" />
             <button onClick={doSaveHost} disabled={!hUrl.trim() || busy === "save-host"}
               className="rounded-lg bg-accent/20 px-4 py-2 text-sm font-medium text-accent transition hover:bg-accent/30 disabled:opacity-40">
               {busy === "save-host" ? "probando…" : hId ? "guardar" : "＋ agregar"}
@@ -302,7 +325,7 @@ export default function Settings({ manifest, onChanged }: { manifest: Manifest |
           <div className="mb-3 flex items-center gap-1.5 font-mono text-[11px] uppercase tracking-wider text-white/50"><span className="text-accent">✦</span> Quick prompts (macros)</div>
           <p className="mb-2 text-sm text-white/55">Los botones ⚡ del compose del terminal — uno por línea, host-local.</p>
           <textarea value={macrosText} onChange={(e) => setMacrosText(e.target.value)} rows={4} spellCheck={false}
-            className="mb-2 w-full resize-y rounded-lg border border-ink-line bg-ink-850/60 px-3 py-2 font-mono text-xs text-white placeholder:text-white/30 focus:border-accent/50 focus:outline-none" />
+            className="mb-2 w-full resize-y glass-field px-3 py-2 font-mono text-xs text-white placeholder:text-white/30 focus:border-accent/50 focus:outline-none" />
           <div className="flex items-center gap-3">
             <button onClick={doSaveMacros} className="rounded-lg border border-ink-line px-3 py-1.5 font-mono text-xs text-white/70 transition hover:border-accent/50 hover:text-accent">guardar</button>
             {macrosMsg && <span className="font-mono text-[11px] text-white/55">{macrosMsg}</span>}

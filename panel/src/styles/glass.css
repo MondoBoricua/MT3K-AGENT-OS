@@ -64,7 +64,7 @@ html[data-glass="off"] {
   background: radial-gradient(closest-side, oklch(46% 0.16 285 / 0.5), oklch(46% 0.16 285 / 0.14) 55%, transparent); }
 .ambient > .orb-c { width: 56vmax; height: 56vmax; left: 28vw; top: 30vh; opacity: 0.55;
   background: radial-gradient(closest-side, color-mix(in oklch, var(--fleet-c) 55%, transparent), color-mix(in oklch, var(--fleet-c) 14%, transparent) 55%, transparent); }
-.ambient > .grain { inset: 0; border-radius: 0; opacity: 0.06; mix-blend-mode: overlay;
+.ambient > .grain { inset: 0; border-radius: 0; opacity: 0.035;
   background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='160' height='160'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.9' numOctaves='2' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='160' height='160' filter='url(%23n)'/%3E%3C/svg%3E"); }
 html[data-glass="off"] .ambient > i { display: none; }
 @media (prefers-reduced-motion: no-preference) and (hover: hover) and (pointer: fine) {
