@@ -211,18 +211,50 @@ html[data-glass="full"]:is([data-fleet="working"], [data-fleet="blocked"]) .bran
 .agent-send:disabled { opacity: .5; }
 .agent-keys button { border-radius: 999px; min-width: 40px; white-space: nowrap; }
 .agent-keys button[title*="Shift"] { min-width: 64px; }
-.mosaic { background: radial-gradient(ellipse at top right, #331622, #0b0c13 60%); }
-.mosaic .mosaic-band, .mosaic > footer { margin: 3px; }
+/* Separate the controls from the grid. The well and gutters stay opaque. */
+.mosaic {
+  background:
+    radial-gradient(65% 100px at 80% 0%, #93253c80, transparent),
+    radial-gradient(65% 110px at 18% 100%, #415bad80, transparent),
+    #10111c;
+}
+.mosaic .mosaic-band, .mosaic > footer {
+  margin: 7px clamp(6px, 1vw, 16px);
+  padding: 5px 7px;
+  border-radius: 20px;
+  --glass-hi: rgb(255 255 255 / .36);
+  --glass-mid: rgb(255 255 255 / .14);
+  box-shadow: inset 0 1px #ffffff24, inset 0 -1px #0003, 0 4px 12px #0005;
+}
+.mosaic .mosaic-band [aria-current="true"], .mosaic .mosaic-band [aria-pressed="true"] {
+  color: white;
+  border-color: #ffa6ae65;
+  background: linear-gradient(130deg, #dd43595c, #ffffff12);
+  box-shadow: inset 0 1px #ffffff32;
+}
+.mosaic .mosaic-band [aria-label="Slots del mosaico"] button:not([aria-current]) {
+  background: #ffffff08;
+  border-color: #ffffff1c;
+}
+.mosaic .mosaic-band select { flex-shrink: 1; }
+@media (max-width: 660px) {
+  .mosaic .mosaic-band { padding-inline: 4px; gap: 2px; }
+  .mosaic .mosaic-title { display: none; }
+  .mosaic .mosaic-band > div:last-child { gap: 2px; }
+}
 .mosaic .mosaic-band button, .mosaic .mosaic-band select { border-radius: 12px; }
 .mosaic .mosaic-message { display: flex; flex-direction: column; gap: 2px; }
 .mosaic .mosaic-message textarea { min-height: 34px; padding-block: 5px; }
 .sheet-controls { max-height: 48dvh; overflow-y: auto; }
 .terminal-sheet { padding-inline: 4px; }
-.terminal-sheet > header > div:last-child { overflow-x: auto; max-width: 65%; scrollbar-width: thin; }
+.sheet-actions { overflow-x: auto; max-width: 57%; scrollbar-width: thin; }
+@media (min-width: 640px) { .sheet-nav { order: 1; } }
 .terminal-sheet > header button { flex-shrink: 0; white-space: nowrap; }
 @media (max-width: 639px) {
   .terminal-sheet > header { flex-wrap: wrap; }
-  .terminal-sheet > header > div:last-child { max-width: 100%; width: 100%; justify-content: space-between; }
+  .sheet-actions { max-width: 100%; width: 100%; border-top: 1px solid #ffffff1c; padding-top: 6px; }
+  .sheet-actions > button:last-child { margin-left: auto; }
+  .terminal-sheet > header > div:first-child { flex: 1; }
   .sheet-controls textarea { height: 44px; }
   .sheet-controls label { line-height: 1.2; }
   .space-compose button { padding-inline: 6px; }
@@ -238,7 +270,7 @@ html[data-glass="full"]:is([data-fleet="working"], [data-fleet="blocked"]) .bran
 }
 /* Fixed shell layers can cross a live terminal, including the mobile drawer and palette. */
 .app-root:has(.hud-frame, .terminal-sheet) > .fixed:not(aside),
-.app-root:has(.hud-frame, .terminal-sheet) > .fixed :is(.glass-pop, .glass-chrome, .surface) {
+.app-root:has(.hud-frame, .terminal-sheet) > .fixed:not(.mosaic) :is(.glass-pop, .glass-chrome, .surface) {
   -webkit-backdrop-filter: none;
   backdrop-filter: none;
 }
@@ -261,8 +293,6 @@ html[data-glass="full"]:is([data-fleet="working"], [data-fleet="blocked"]) .bran
   .sheet-controls > div:last-child, .sheet-controls > div:last-child > div { gap: 4px; }
 }
 @media (max-width: 639px) {
-  .terminal-sheet > header > div:last-child { gap: 3px; }
   .terminal-sheet > header button { padding-inline: 5px; }
-  .terminal-sheet > header button:last-child { order: -1; }
   .room .room-crowd { align-self: flex-start; }
 }

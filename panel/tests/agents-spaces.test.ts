@@ -18,6 +18,7 @@ import {
   resolveSelectedSession,
   selectionToken,
   sessionDisplayName,
+  searchSessions,
   sortSessions,
 } from "../src/lib/agents-spaces.ts";
 import { parseAgentsLayout, AGENTS_LAYOUT_KEY } from "../src/lib/agents-layout.ts";
@@ -161,4 +162,16 @@ test("waiting queue matches both host and exact folder and never widens an empty
   assert.deepEqual(sessionScope(all, scope).waiting.map(s => s.pane.paneId), ["b"]);
   assert.equal(sessionScope(all, scope).listed.length, 2);
   assert.equal(sessionScope(all, { ...scope, cwd: "/gone" }).listed.length, 0);
+});
+
+test("session search combines host, path, title and agent, preserving status order", () => {
+  const sessions = flattenSessions([
+    agent("codex", "fold", [pane("p1", "/apps/café", { name: "Roadmap", title: "Revisión visual" })]),
+    agent("shell", undefined, [pane("p2", "/apps/café", { status: "blocked" })]),
+  ]);
+  assert.deepEqual(searchSessions(sessions, " CAFE "), sessions);
+  assert.deepEqual(searchSessions(sessions, "fold visual road CODEX").map(s => s.pane.paneId), ["p1"]);
+  assert.deepEqual(searchSessions(sessions, "local /apps").map(s => s.pane.paneId), ["p2"]);
+  assert.deepEqual(searchSessions(sessions, "fold p2"), []);
+  assert.deepEqual(searchSessions(sessions, "   "), sessions);
 });

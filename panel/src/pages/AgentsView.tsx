@@ -263,7 +263,7 @@ function AgentsViewClassic({ agents, onOpen, onOpenPane, onOpenMosaic, onToast, 
           {feed.length > 0 && (
             <div className="mt-2 flex flex-col gap-0.5 border-t border-white/10 pt-2">
               {feed.map((l, i) => (
-                <div key={i} className="truncate font-mono text-[11px] text-white/35" style={{ opacity: 1 - i * 0.18 }}>{l}</div>
+                <div key={i} className="truncate font-mono text-[11px] text-white/50" style={{ opacity: Math.max(0.55, 1 - i * 0.18) }}>{l}</div>
               ))}
             </div>
           )}
