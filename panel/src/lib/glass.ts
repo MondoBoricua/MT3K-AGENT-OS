@@ -32,7 +32,9 @@ export function applyFleetState(state: FleetState): void {
 
 /** One delegated listener: the glass surface under a fine pointer gets --mx/--my for its highlight. */
 export function installGlassPointer(): () => void {
-  if (typeof window === "undefined" || !window.matchMedia("(hover: hover) and (pointer: fine)").matches) return () => {};
+  if (typeof window === "undefined") return () => {};
+  // asked on every frame: a mouse can be plugged into a tablet after the page loaded
+  const fine = window.matchMedia("(hover: hover) and (pointer: fine)");
   let last: HTMLElement | null = null;
   let frame = 0;
   let ev: PointerEvent | null = null;
@@ -40,7 +42,7 @@ export function installGlassPointer(): () => void {
     frame = 0;
     if (!ev) return;
     // the highlight is decoration: only the full mode pays for it
-    if (document.documentElement.dataset.glass !== "full") { if (last) { last.style.removeProperty("--mx"); last.style.removeProperty("--my"); last = null; } return; }
+    if (document.documentElement.dataset.glass !== "full" || !fine.matches) { if (last) { last.style.removeProperty("--mx"); last.style.removeProperty("--my"); last = null; } return; }
     const el = (ev.target as Element | null)?.closest?.<HTMLElement>(".surface, .glass-sheen") ?? null;
     if (last && last !== el) { last.style.removeProperty("--mx"); last.style.removeProperty("--my"); }
     last = el;

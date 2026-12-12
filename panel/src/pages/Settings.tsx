@@ -192,7 +192,16 @@ export default function Settings({ manifest, onChanged }: { manifest: Manifest |
         <p className="mb-3 text-xs text-white/45">Solo en este dispositivo. Los terminales nunca llevan desenfoque. Si el sistema pide menos transparencia, el panel se vuelve opaco aunque elijas Cristal.</p>
         <div role="radiogroup" aria-label="efecto cristal" className="grid gap-2 sm:grid-cols-3">
           {GLASS_MODES.map((m) => (
-            <button key={m.id} role="radio" aria-checked={glass === m.id} onClick={() => pickGlass(m.id)}
+            <button key={m.id} role="radio" aria-checked={glass === m.id} tabIndex={glass === m.id ? 0 : -1} onClick={() => pickGlass(m.id)}
+              onKeyDown={(e) => {
+                const step = e.key === "ArrowRight" || e.key === "ArrowDown" ? 1 : e.key === "ArrowLeft" || e.key === "ArrowUp" ? -1 : 0;
+                if (!step) return;
+                e.preventDefault();
+                const i = GLASS_MODES.findIndex((x) => x.id === glass);
+                pickGlass(GLASS_MODES[(i + step + GLASS_MODES.length) % GLASS_MODES.length].id);
+                const group = e.currentTarget.parentElement;
+                requestAnimationFrame(() => group?.querySelector<HTMLElement>('[aria-checked="true"]')?.focus());
+              }}
               className={`rounded-2xl border p-3 text-left transition ${glass === m.id ? "border-accent/60 bg-accent/15 shadow-[inset_0_1px_0_rgb(255_255_255/0.12)]" : "border-white/10 bg-white/[0.03] hover:border-white/25"}`}>
               <span aria-hidden className="mb-2 block h-10 overflow-hidden rounded-xl border border-white/10"
                 style={{ background: "radial-gradient(60px 40px at 20% 30%, oklch(58% 0.22 25 / 0.8), transparent), radial-gradient(70px 50px at 85% 80%, oklch(46% 0.16 285 / 0.9), transparent), oklch(12% 0.014 270)" }}>

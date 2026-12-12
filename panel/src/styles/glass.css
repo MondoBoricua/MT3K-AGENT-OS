@@ -56,7 +56,7 @@ html[data-glass="off"] {
 /* ── ambient backdrop: three soft lights behind everything ── */
 .app-root { isolation: isolate; }
 .ambient { position: fixed; inset: 0; z-index: -1; overflow: hidden; pointer-events: none; background: oklch(12% 0.014 270); }
-.ambient > i { position: absolute; display: block; border-radius: 50%; will-change: transform; }
+.ambient > i { position: absolute; display: block; border-radius: 50%; }
 .ambient > .orb-a { width: 70vmax; height: 70vmax; right: -22vmax; top: -30vmax;
   background: radial-gradient(closest-side, oklch(58% 0.22 25 / 0.42), oklch(58% 0.22 25 / 0.12) 55%, transparent); }
 .ambient > .orb-b { width: 78vmax; height: 78vmax; left: -30vmax; bottom: -38vmax;
@@ -67,6 +67,7 @@ html[data-glass="off"] {
   background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='160' height='160'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.9' numOctaves='2' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='160' height='160' filter='url(%23n)'/%3E%3C/svg%3E"); }
 html[data-glass="off"] .ambient > i { display: none; }
 @media (prefers-reduced-motion: no-preference) and (hover: hover) and (pointer: fine) {
+  html[data-glass="full"] .ambient > i:not(.grain) { will-change: transform; }
   html[data-glass="full"] .ambient > .orb-a { animation: orb-a 46s ease-in-out infinite alternate; }
   html[data-glass="full"] .ambient > .orb-b { animation: orb-b 58s ease-in-out infinite alternate; }
   html[data-glass="full"] .ambient > .orb-c { animation: orb-c 38s ease-in-out infinite alternate; }
@@ -134,13 +135,13 @@ html[data-glass="off"] :is(.glass, .glass-chrome, .glass-pop, .surface) { -webki
 .glass-field:focus, .glass-field:focus-within { outline: none; border-color: oklch(62% 0.23 25 / 0.6); box-shadow: inset 0 1px 3px oklch(0% 0 0 / 0.45), 0 0 0 3px oklch(62% 0.23 25 / 0.16); }
 
 /* every text field in the app is a glass field, whatever utility classes it carries */
-.app-root :is(input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="file"]), textarea, select):not(.bg-transparent):not(.xterm-helper-textarea) {
+:where(.app-root) :is(input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="file"]), textarea, select):not(.bg-transparent):not(.xterm-helper-textarea) {
   border: 1px solid oklch(100% 0 0 / 0.09);
   border-radius: 12px;
   background-color: oklch(0% 0 0 / 0.28);
   box-shadow: inset 0 1px 3px oklch(0% 0 0 / 0.45);
 }
-.app-root :is(input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="file"]), textarea, select):not(.bg-transparent):not(.xterm-helper-textarea):focus {
+:where(.app-root) :is(input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="file"]), textarea, select):not(.bg-transparent):not(.xterm-helper-textarea):focus {
   outline: none; border-color: oklch(62% 0.23 25 / 0.6);
   box-shadow: inset 0 1px 3px oklch(0% 0 0 / 0.45), 0 0 0 3px oklch(62% 0.23 25 / 0.16);
 }

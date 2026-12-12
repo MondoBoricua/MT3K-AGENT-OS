@@ -273,7 +273,8 @@ export default function App() {
     .map((a) => ({ ...a, running: (a.panes && a.panes.length > 0) || !!a.webPort ? a.running : false }));
   const onlineCount = agents.filter((a) => a.online).length;
   const runningCount = agents.filter((a) => a.running).length;
-  const waitingCount = agents.filter((a) => a.running && a.waiting).length;
+  // same rule as the waiting lists: a session waits when its pane status is blocked
+  const waitingCount = agents.reduce((n, a) => n + (a.panes ?? []).filter((p) => paneStatus(p) === "blocked").length, 0);
   // the ambient backdrop takes its third light from the fleet: calm, working (green) or waiting on someone (amber)
   useEffect(() => { applyFleetState(fleetState(runningCount, waitingCount)); }, [runningCount, waitingCount]);
   // one entry per agent brand across hosts: the header shows each logo once with its live count

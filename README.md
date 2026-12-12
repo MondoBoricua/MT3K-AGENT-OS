@@ -410,6 +410,8 @@ and the two html attributes it reads are set from `panel/src/lib/glass.ts`.
   while (toasts) are `.glass-solid`.
 - **Classes** — `.glass` / `.surface` (cards), `.glass-chrome` (sidebar, header), `.glass-pop` (sheets, palette,
   dock), `.glass-chip`, `.glass-field`, `.glass-well`. New UI uses these instead of ad-hoc backgrounds.
+- **Browsers** — the look needs `backdrop-filter`, `color-mix`, `:has()` and `@property` (Safari 16.4+, Firefox 128+,
+  current Chrome). Older engines still work: they lose the blur or a transition, nothing else.
 - **Phones** — a floating dock gives one-tap access to Agents, Home, Files and Activity outside Agents View;
   the drawer keeps the full menu.
 
