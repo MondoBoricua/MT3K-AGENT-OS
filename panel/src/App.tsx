@@ -295,10 +295,9 @@ export default function App() {
   }, []);
   sheetRef.current = { agentId: sheetAgentId, paneId: sheetInitialPaneId };
   // header shortcut to the first session that is waiting on someone (explicit click only; nothing moves on its own)
-  const waitingTarget = (() => {
-    for (const a of viewAgents) for (const p of a.panes ?? []) if (paneStatus(p) === "blocked") return { agent: a, paneId: p.paneId, label: p.label ?? a.name };
-    return null;
-  })();
+  const waitingPanes = viewAgents.flatMap((a) => (a.panes ?? []).filter((p) => paneStatus(p) === "blocked").map((p) => ({ agent: a, paneId: p.paneId, label: p.label ?? a.name })));
+  // Agents View has its own waiting list with a row to confirm; the shortcut is for the other screens
+  const waitingTarget = page === "Agents View" ? null : waitingPanes[0] ?? null;
   const sheetAgent = sheetAgentId ? agents.find((a) => agentKey(a) === sheetAgentId) ?? null : null;
   const viewSessions = viewAgents.flatMap((a) => (a.panes ?? []).map((p) => ({ agent: a, pane: p })));
 
@@ -428,16 +427,16 @@ export default function App() {
               </button>
             )}
             {waitingTarget && (
-              <button onClick={() => openPane(waitingTarget.agent, waitingTarget.paneId)} title={`${waitingCount} esperan respuesta · abrir ${waitingTarget.label}`}
+              <button onClick={() => openPane(waitingTarget.agent, waitingTarget.paneId)} title={`${waitingPanes.length} esperan respuesta · abrir ${waitingTarget.label}`}
                 className="glass-chip flex shrink-0 items-center gap-1.5 !border-amber-300/40 !bg-amber-400/15 px-3 py-1 font-mono text-xs text-amber-200 transition hover:!bg-amber-400/25">
-                <span aria-hidden>⏳</span>{waitingCount}<span className="hidden sm:inline"> {waitingCount === 1 ? "espera" : "esperan"}</span>
+                <span aria-hidden>⏳</span>{waitingPanes.length}<span className="hidden sm:inline"> {waitingPanes.length === 1 ? "espera" : "esperan"}</span>
               </button>
             )}
             <div className="glass-chip flex shrink-0 items-center gap-2 px-3 py-1 text-xs sm:font-mono">
               <span className="h-1.5 w-1.5 rounded-full bg-emerald-400 shadow-[0_0_8px] shadow-emerald-400" />
               <span className="text-emerald-300">{runningCount} live</span>
-              <span className="text-white/25">·</span>
-              <span className="text-white/45">{onlineCount} ready</span>
+              <span className="hidden text-white/25 sm:inline">·</span>
+              <span className="hidden text-white/45 sm:inline">{onlineCount} ready</span>
               {runningCount > 0 && (
                 <span className="hidden items-center gap-2 xl:flex">
                   <span className="text-white/25">·</span>

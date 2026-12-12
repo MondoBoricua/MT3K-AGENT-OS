@@ -130,6 +130,18 @@ html[data-glass="off"] :is(.glass, .glass-chrome, .glass-pop, .surface) { -webki
 }
 .glass-field:focus, .glass-field:focus-within { outline: none; border-color: oklch(62% 0.23 25 / 0.6); box-shadow: inset 0 1px 3px oklch(0% 0 0 / 0.45), 0 0 0 3px oklch(62% 0.23 25 / 0.16); }
 
+/* every text field in the app is a glass field, whatever utility classes it carries */
+.app-root :is(input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="file"]), textarea, select):not(.bg-transparent):not(.xterm-helper-textarea) {
+  border: 1px solid oklch(100% 0 0 / 0.09);
+  border-radius: 12px;
+  background-color: oklch(0% 0 0 / 0.28);
+  box-shadow: inset 0 1px 3px oklch(0% 0 0 / 0.45);
+}
+.app-root :is(input, textarea, select):not(.bg-transparent):not(.xterm-helper-textarea):focus {
+  outline: none; border-color: oklch(62% 0.23 25 / 0.6);
+  box-shadow: inset 0 1px 3px oklch(0% 0 0 / 0.45), 0 0 0 3px oklch(62% 0.23 25 / 0.16);
+}
+
 /* nav item */
 .nav-item { position: relative; border: 1px solid transparent; border-radius: 12px; transition: background-color var(--dur-fast) ease, color var(--dur-fast) ease, border-color var(--dur-fast) ease; }
 .nav-item[aria-current="page"] {
