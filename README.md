@@ -395,6 +395,24 @@ sudo systemctl daemon-reload && sudo systemctl restart mt3k-agent-os
   that browser's `localStorage` (`mt3k.token`) — you paste it once per device. To change the
   token: update the override, restart the service, and the panel will prompt again.
 
+## Appearance (glass)
+
+The panel is drawn as dark frosted glass over a slow ambient backdrop. The stylesheet is `panel/src/styles/glass.css`
+and the two html attributes it reads are set from `panel/src/lib/glass.ts`.
+
+- **Modes** — Settings → *Apariencia · efecto cristal*, stored per device in `localStorage` (`mt3k.glass`):
+  `full` (blur, drifting backdrop on desktop), `lite` (no blur, denser tint) and `off` (flat and opaque).
+  When the system asks for reduced transparency the panel is opaque in every mode.
+- **Fleet light** — `html[data-fleet]` is `idle`, `working` or `blocked`; the third backdrop light turns green
+  while agents work and amber while a session waits on someone.
+- **Terminals stay crisp** — a terminal, an editor or a log sits in an opaque `.glass-well`. Nothing with
+  `backdrop-filter` and no animated layer goes over terminal text; overlays that can cover a terminal for a
+  while (toasts) are `.glass-solid`.
+- **Classes** — `.glass` / `.surface` (cards), `.glass-chrome` (sidebar, header), `.glass-pop` (sheets, palette,
+  dock), `.glass-chip`, `.glass-field`, `.glass-well`. New UI uses these instead of ad-hoc backgrounds.
+- **Phones** — a floating dock gives one-tap access to Agents, Home, Files and Activity outside Agents View;
+  the drawer keeps the full menu.
+
 ## Files
 
 The **Files** page is a file browser + viewer/editor for the host's disk (and, via the host picker,
