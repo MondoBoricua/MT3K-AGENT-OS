@@ -1,3 +1,4 @@
+import { sessionDisplayName } from "../lib/agents-spaces";
 import type { Session } from "../lib/mosaic-presets";
 import { paneStatus, statusLabel, statusTone } from "../lib/pane-status";
 import { isHerdrPane } from "../lib/herdr-pane";
@@ -20,10 +21,10 @@ export default function MosaicSlotStrip({ slots, active, visible = [], onSelect 
   return (
     <nav aria-label="Slots del mosaico" className="flex shrink-0 gap-1.5 px-2 pt-2">
       {slots.map((slot, idx) => {
-        const label = slot ? slot.pane.name || slot.agent.name : null;
+        const label = slot ? sessionDisplayName(slot) : null;
         const tone = slot ? statusTone(paneStatus(slot.pane)) : null;
         const status = slot ? statusLabel(paneStatus(slot.pane)).replace(/^[●⏳✓○] /, "") : null;
-        const title = slot ? `Slot ${idx + 1}: ${slot.agent.name} · ${label} · ${status} · ${slot.pane.cwd}${isHerdrPane(slot.pane) ? " · herdr" : ""} (tecla ${idx + 1})` : `Slot ${idx + 1}: vacío, asignar sesión (tecla ${idx + 1})`;
+        const title = slot ? `Slot ${idx + 1}: ${slot.agent.host ?? "local"} · ${slot.agent.name} · ${label} · ${status} · ${slot.pane.cwd}${isHerdrPane(slot.pane) ? " · herdr" : ""} (tecla ${idx + 1})` : `Slot ${idx + 1}: vacío, asignar sesión (tecla ${idx + 1})`;
         return (
           <button
             key={idx}

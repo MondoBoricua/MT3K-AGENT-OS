@@ -1,3 +1,4 @@
+import { hostKeyOf, sessionDisplayName } from "../lib/agents-spaces";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { agentKey, sendKey, sendToPane, type AgentRow } from "../lib/api";
 import { isHerdrPane } from "../lib/herdr-pane";
@@ -253,17 +254,16 @@ function MosaicBody({ sessions, onClose, onExpand, onToast, onOpenPath }: Props)
     if (!r?.ok) onToast?.(r?.err ? `error: ${r.err}` : "no se pudo enviar la tecla", false);
   };
 
-  const shorten = (value: string, limit: number) => value.length > limit ? `…${value.slice(-(limit - 1))}` : value;
   const sendTarget = focusedSession
-    ? `${focusedSession.agent.name} · ${shorten(focusedSession.pane.cwd, 24)}${focusedSession.pane.name ? ` · ${shorten(focusedSession.pane.name, 20)}` : ""} (${focus! + 1})`
-    : "elige un tile";
+    ? `#${focus! + 1} · ${hostKeyOf(focusedSession.agent)} · ${sessionDisplayName(focusedSession)}`
+    : "Elige una terminal";
 
   return (
     <div
       className="mosaic fixed inset-0 z-[60] flex flex-col bg-black"
       style={{ paddingTop: "env(safe-area-inset-top)", paddingBottom: "env(safe-area-inset-bottom)", paddingLeft: "env(safe-area-inset-left)", paddingRight: "env(safe-area-inset-right)" }}
     >
-      <header className="mosaic-band flex shrink-0 items-center justify-between gap-3 border-b border-ink-line px-4 py-2.5">
+      <header className="mosaic-band glass-chrome rounded-2xl flex shrink-0 items-center justify-between gap-3 border-b border-ink-line px-4 py-2.5">
         <div className="flex items-center gap-3">
           <span title="Mosaico" className="mosaic-title font-mono text-sm font-semibold text-white"><span aria-hidden="true">⊞</span> Mosaico</span>
           <span className="font-mono text-xs text-white/45">
@@ -326,6 +326,7 @@ function MosaicBody({ sessions, onClose, onExpand, onToast, onOpenPath }: Props)
             <PaneTile
               key={`${idx}-${sessionUid(slot)}`}
               session={slot}
+              slotNumber={idx + 1}
               focused={focus === idx}
               tickMs={1000}
               onFocus={() => setFocus(idx)}
@@ -386,29 +387,32 @@ function MosaicBody({ sessions, onClose, onExpand, onToast, onOpenPath }: Props)
       </div>
 
       <footer
-        className="shrink-0 border-t border-ink-line bg-ink-900/95 p-3"
+        className="glass-chrome rounded-2xl shrink-0 p-3"
       >
         <KeyStrip className="mb-2" disabled={!focusedSession} onKey={(k) => void key(k)} />
 
-        <textarea
-          ref={inputRef}
-          aria-label={focusedSession ? `Mensaje a ${sendTarget}` : sendTarget}
-          value={text}
-          disabled={!focusedSession}
-          onChange={(e) => setText(e.target.value)}
-          onKeyDown={(e) => {
-            if ((e.metaKey || e.ctrlKey) && e.key === "Enter") {
-              e.preventDefault();
-              void send();
-            } else if (e.key === "Enter" && !e.shiftKey && !e.altKey && enterSends && !e.nativeEvent.isComposing) {
-              e.preventDefault();
-              void send();
-            }
-          }}
-          rows={compact ? 1 : 2}
-          placeholder={focusedSession ? `Mensaje a ${sendTarget}…` : sendTarget}
-          className="w-full resize-none rounded-lg border border-ink-line bg-ink-850/60 px-3 py-2 font-mono text-sm text-white placeholder:text-white/30 focus:border-accent/50 focus:outline-none disabled:opacity-40"
-        />
+        <label className="mosaic-message min-w-0">
+          <span className="mosaic-focus block truncate px-2 font-mono text-[11px] text-sky-200" title={sendTarget}>{sendTarget}</span>
+          <textarea
+            ref={inputRef}
+            aria-label={focusedSession ? `Mensaje a ${sendTarget}` : sendTarget}
+            value={text}
+            disabled={!focusedSession}
+            onChange={(e) => setText(e.target.value)}
+            onKeyDown={(e) => {
+              if ((e.metaKey || e.ctrlKey) && e.key === "Enter") {
+                e.preventDefault();
+                void send();
+              } else if (e.key === "Enter" && !e.shiftKey && !e.altKey && enterSends && !e.nativeEvent.isComposing) {
+                e.preventDefault();
+                void send();
+              }
+            }}
+            rows={compact ? 1 : 2}
+            placeholder="Mensaje…"
+            className="glass-field w-full resize-none px-3 py-2 font-mono text-sm text-white placeholder:text-white/60 focus:border-accent/50 focus:outline-none disabled:opacity-40"
+          />
+        </label>
 
         <div className="mt-2 flex items-center justify-between gap-3">
           <div className="flex items-center gap-3">
@@ -429,15 +433,12 @@ function MosaicBody({ sessions, onClose, onExpand, onToast, onOpenPath }: Props)
               />
               ↵ enviar
             </label>
-            <span className="mosaic-focus font-mono text-[11px] text-white/40" title={sendTarget}>
-              {focusedSession ? `foco: ${sendTarget}` : sendTarget}
-            </span>
           </div>
           <button
             type="button"
             onClick={() => void send()}
             disabled={!focusedSession || !text.trim() || sending}
-            className="rounded-lg bg-accent/20 px-4 py-1.5 font-mono text-sm font-medium text-accent transition hover:bg-accent/30 disabled:opacity-40"
+            className="agent-send px-4 py-1.5 font-mono text-sm font-medium transition hover:bg-accent/30 disabled:opacity-40"
           >
             {sending ? "enviando…" : "enviar"}
           </button>

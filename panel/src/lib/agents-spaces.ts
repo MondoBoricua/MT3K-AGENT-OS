@@ -215,3 +215,10 @@ export function resolveSelectedSession(
 export function firstSessionInFolder(folder: SpaceFolder): SpaceSession | null {
   return folder.sessions[0] ?? null;
 }
+/** Scope the queue independently of the active terminal, even if its last member leaves. */
+export function sessionScope(sessions: SpaceSession[], folder: { hostKey: string; cwd: string } | null) {
+  const listed = folder
+    ? sessions.filter(s => hostKeyOf(s.agent) === folder.hostKey && s.pane.cwd === folder.cwd)
+    : sessions;
+  return { listed, waiting: listed.filter(s => paneStatus(s.pane) === "blocked") };
+}

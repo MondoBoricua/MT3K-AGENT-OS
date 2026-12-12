@@ -617,19 +617,20 @@ export default function AgentTerminalSheet({ agent, initialPaneId, projects = []
   // Fullscreen terminal: big live view + docked compose bar so you can watch and type comfortably (mobile-first).
   if (fullscreen && activePane) {
     return (
-      <div className="fixed inset-0 z-[60] flex flex-col bg-black"
+      <div className="terminal-sheet fixed inset-0 z-[60] flex flex-col bg-ink-900"
         style={{ paddingTop: "env(safe-area-inset-top)", paddingBottom: "env(safe-area-inset-bottom)" }}>
-        <header className="flex items-center justify-between border-b border-ink-line px-3 py-2"
+        <div aria-hidden className="mx-auto my-1 h-1 w-10 shrink-0 rounded-full bg-white/25 sm:hidden" />
+        <header className="glass-pop glass-solid flex shrink-0 items-center justify-between gap-2 rounded-2xl px-3 py-1.5"
           style={{ paddingLeft: "calc(0.75rem + env(safe-area-inset-left))", paddingRight: "calc(0.75rem + env(safe-area-inset-right))" }}>
           <div className="flex min-w-0 items-center gap-2">
             <AgentLogo id={agent.id} online={agent.online} className="h-5 w-5 shrink-0" />
             <div className="min-w-0">
               <div className="flex items-center gap-1.5 truncate font-mono text-xs font-semibold">
-                {agent.name} <span className="text-emerald-400">●</span>
-                {host && <span className="rounded border border-sky-400/30 bg-sky-400/10 px-1 text-[9px] font-normal text-sky-300">{host}</span>}
+                {agent.name} <span className="text-white/75">{statusLabel(paneStatus(activePane))}</span>
+                <span className="truncate font-normal text-sky-200">{host ?? "local"}</span>
                 {isHerdrPane(activePane) && <HerdrBadge />}
               </div>
-              <div className="flex items-center gap-1.5 truncate font-mono text-[10px] text-white/40">
+              <div className="flex items-center gap-1.5 truncate font-mono text-[11px] text-white/65">
                 {activePane.name && <span className="font-semibold text-accent">{activePane.name}</span>}
                 <span className="truncate">{activePane.cwd} ({activePane.label})</span>
               </div>
@@ -637,11 +638,11 @@ export default function AgentTerminalSheet({ agent, initialPaneId, projects = []
           </div>
           <div className="flex shrink-0 items-center gap-1.5">
             <button type="button" onClick={() => void renamePane(activePane)} disabled={isHerdrPane(activePane)} title={isHerdrPane(activePane) ? HERDR_UNAVAILABLE_TITLE : "renombrar esta sesión"}
-              className="rounded-lg border border-ink-line px-2 py-1 font-mono text-[10px] text-white/55 transition hover:border-accent/50 hover:text-accent disabled:cursor-not-allowed disabled:opacity-40 disabled:hover:border-ink-line disabled:hover:text-white/55">
+              className="rounded-lg border border-ink-line px-2 py-1 font-mono text-[11px] text-white/55 transition hover:border-accent/50 hover:text-accent disabled:cursor-not-allowed disabled:opacity-40 disabled:hover:border-ink-line disabled:hover:text-white/55">
               ✎
             </button>
             {termWide && (
-              <div className="flex items-center gap-0.5 rounded-lg border border-ink-line px-1 py-0.5 font-mono text-[10px] text-white/55">
+              <div className="flex items-center gap-0.5 rounded-lg border border-ink-line px-1 py-0.5 font-mono text-[11px] text-white/55">
                 <button type="button" onClick={() => bumpUserFont(-1)} disabled={userTermFont <= 11} title="texto más pequeño"
                   className="px-1.5 transition hover:text-accent disabled:opacity-30">A−</button>
                 <span className="min-w-[2ch] text-center text-white/70">{userTermFont}</span>
@@ -655,28 +656,28 @@ export default function AgentTerminalSheet({ agent, initialPaneId, projects = []
               setScrolledUp(false);
               setRenderer(next);
             }} title="cambiar renderer de terminal"
-              className="rounded-lg border border-ink-line px-2 py-1 font-mono text-[10px] text-white/55 transition hover:border-accent/50 hover:text-accent">
+              className="rounded-lg border border-ink-line px-2 py-1 font-mono text-[11px] text-white/55 transition hover:border-accent/50 hover:text-accent">
               {preference === "html" ? "xterm" : "html"}
             </button>
             {agent.launchable && (
               <button onClick={() => { setFullscreen(false); setPaneId(null); setShowLaunch(true); }} title="abrir otra sesión"
-                className="rounded-lg border border-ink-line px-2.5 py-1 font-mono text-[10px] text-white/55 transition hover:border-accent/50 hover:text-accent">
+                className="rounded-lg border border-ink-line px-2.5 py-1 font-mono text-[11px] text-white/55 transition hover:border-accent/50 hover:text-accent">
                 ＋ nueva
               </button>
             )}
             <button onClick={() => kill(activePane)} title={killPlan(activePane).title}
-              className="rounded-lg border border-red-400/25 px-2.5 py-1 font-mono text-[10px] text-red-300/70 transition hover:border-red-400/60 hover:bg-red-400/10 hover:text-red-200 disabled:cursor-not-allowed disabled:opacity-40 disabled:hover:border-red-400/25 disabled:hover:bg-transparent disabled:hover:text-red-300/70">
+              className="rounded-lg border border-red-400/25 px-2.5 py-1 font-mono text-[11px] text-red-300/70 transition hover:border-red-400/60 hover:bg-red-400/10 hover:text-red-200 disabled:cursor-not-allowed disabled:opacity-40 disabled:hover:border-red-400/25 disabled:hover:bg-transparent disabled:hover:text-red-300/70">
               ⏻ matar
             </button>
             <button onClick={exitFullscreen}
-              className="rounded-lg border border-ink-line px-2.5 py-1 font-mono text-[10px] text-white/55 transition hover:text-white">
+              className="rounded-lg border border-ink-line px-2.5 py-1 font-mono text-[11px] text-white/55 transition hover:text-white">
               {panes.length > 1 ? "← sesiones" : "✕ salir"}
             </button>
           </div>
         </header>
 
         {/* sanitized HTML: ansiToHtml escapes all text; spans carry only numeric-derived colors */}
-        <div ref={previewRef} className="relative flex min-h-0 flex-1 flex-col" style={renderer === "xterm" ? { fontSize: termFont, lineHeight: 1 } : undefined}>
+        <div ref={previewRef} className="glass-well relative my-1 flex min-h-0 flex-1 flex-col overflow-hidden" style={renderer === "xterm" ? { fontSize: termFont, lineHeight: 1 } : undefined}>
           {renderer === "xterm" ? (
             <TerminalBoundary onFailure={() => setFailed(true)}>
             <Suspense fallback={<div className="flex-1 bg-black" />}>
@@ -697,59 +698,42 @@ export default function AgentTerminalSheet({ agent, initialPaneId, projects = []
           </pre>
           </>}
           <PathPreviewCard {...pathPreview} />
-          {/* alt-screen TUI: no scrollback exists — say so, and (where it works) page the TUI itself */}
-          {(altPane || tuiWheel) && (
-            <div className="pointer-events-none absolute right-2 top-2 flex flex-col items-end gap-1">
-              <div className="rounded-full border border-ink-line bg-ink-900/85 px-2 py-0.5 font-mono text-[9px] text-white/50 backdrop-blur">
-                {altTui
-                  ? (useSgrWheel ? "⇅ rueda = líneas · ⇧ = página" : "⇅ scroll = páginas (TUI sin ratón)")
-                  : "TUI sin scrollback"}
-              </div>
-              {paneSizeAttached && termWide && (
-                <div className="rounded-full border border-amber-400/30 bg-ink-900/85 px-2 py-0.5 font-mono text-[9px] text-amber-200/80 backdrop-blur">
-                  tamaño fijado por un cliente tmux
-                </div>
-              )}
-            </div>
-          )}
-          {altTui && (
-            <div className="absolute right-2 top-1/2 flex -translate-y-1/2 flex-col gap-1.5">
-              <button onClick={() => key("PageUp")} title="página arriba (la mueve el TUI)"
-                className="rounded-lg border border-ink-line bg-ink-900/85 px-2 py-1.5 font-mono text-xs text-white/70 backdrop-blur transition hover:border-accent/50 hover:text-accent active:bg-accent/20">▲</button>
-              <button onClick={() => key("PageDown")} title="página abajo (la mueve el TUI)"
-                className="rounded-lg border border-ink-line bg-ink-900/85 px-2 py-1.5 font-mono text-xs text-white/70 backdrop-blur transition hover:border-accent/50 hover:text-accent active:bg-accent/20">▼</button>
-            </div>
-          )}
-          {/* the live feed keeps growing while you read scrollback — one tap re-engages auto-scroll */}
-          {scrolledUp && (
-            <button onClick={jumpToBottom}
-              className="absolute bottom-2 left-1/2 -translate-x-1/2 rounded-full border border-ink-line bg-ink-900/90 px-3 py-1.5 font-mono text-[11px] text-white/70 shadow-lg backdrop-blur transition hover:border-accent/50 hover:text-accent">
-              ↓ al final
-            </button>
-          )}
         </div>
 
-        <div className="border-t border-ink-line bg-ink-900/95 p-3"
+        <div className="glass-pop glass-solid sheet-controls shrink-0 rounded-2xl p-2"
           style={{ paddingLeft: "calc(0.75rem + env(safe-area-inset-left))", paddingRight: "calc(0.75rem + env(safe-area-inset-right))" }}>
+          {(altPane || tuiWheel || scrolledUp || altTui) && (
+            <div className="mb-1 flex items-center gap-2 text-[11px] text-white/75">
+              {(altPane || tuiWheel) && <span className="min-w-0 flex-1 truncate">
+                {altTui ? (useSgrWheel ? "Rueda por líneas · ⇧ por página" : "Scroll por páginas") : "TUI sin historial"}
+                {paneSizeAttached && termWide && " · tamaño fijado por tmux"}
+              </span>}
+              {altTui && <>
+                <button className="glass-chip px-3 py-1" onClick={() => key("PageUp")} title="página arriba (la mueve el TUI)">pg↑</button>
+                <button className="glass-chip px-3 py-1" onClick={() => key("PageDown")} title="página abajo (la mueve el TUI)">pg↓</button>
+              </>}
+              {scrolledUp && <button onClick={jumpToBottom} className="glass-chip ml-auto shrink-0 px-3 py-1 text-sky-200">↓ al final</button>}
+            </div>
+          )}
           {/* key-pad: tap arrows/Enter/Esc for TUI menu navigation (Codex/Claude pickers) */}
-          <div className="mb-2 flex items-center gap-1.5">
+          <div className="agent-keys mb-1 flex items-center gap-1.5 overflow-x-auto">
             <button onClick={() => key("Up")} title="Arriba" className="flex-1 rounded-lg border border-ink-line bg-ink-850/60 py-2 font-mono text-sm text-white/80 transition active:bg-accent/20 active:text-accent">↑</button>
             <button onClick={() => key("Down")} title="Abajo" className="flex-1 rounded-lg border border-ink-line bg-ink-850/60 py-2 font-mono text-sm text-white/80 transition active:bg-accent/20 active:text-accent">↓</button>
             <button onClick={() => key("Left")} title="Izquierda" className="flex-1 rounded-lg border border-ink-line bg-ink-850/60 py-2 font-mono text-sm text-white/80 transition active:bg-accent/20 active:text-accent">←</button>
             <button onClick={() => key("Right")} title="Derecha" className="flex-1 rounded-lg border border-ink-line bg-ink-850/60 py-2 font-mono text-sm text-white/80 transition active:bg-accent/20 active:text-accent">→</button>
             <button onClick={() => key("Enter")} title="Enter" className="flex-1 rounded-lg border border-ink-line bg-ink-850/60 py-2 font-mono text-xs text-white/80 transition active:bg-accent/20 active:text-accent">↵</button>
-            <button onClick={() => key("Escape")} title="Escape" className="flex-1 rounded-lg border border-ink-line bg-ink-850/60 py-2 font-mono text-[10px] text-white/80 transition active:bg-accent/20 active:text-accent">esc</button>
-            <button onClick={() => key("Tab")} title="Tab" className="flex-1 rounded-lg border border-ink-line bg-ink-850/60 py-2 font-mono text-[10px] text-white/80 transition active:bg-accent/20 active:text-accent">tab</button>
-            <button onClick={() => key("ShiftTab")} title="Shift+Tab: cambia el modo de permisos (yolo / plan / edit…)" className="flex-1 rounded-lg border border-ink-line bg-ink-850/60 py-2 font-mono text-[10px] text-white/80 transition active:bg-accent/20 active:text-accent">⇧ modo</button>
-            {agent?.id === "claude" && <button onClick={() => key("SendNow")} title="Enviar lo encolado ahora (Claude: ctrl+x ctrl+s / ctrl+enter)" className="flex-1 rounded-lg border border-ink-line bg-ink-850/60 py-2 font-mono text-[10px] text-white/80 transition active:bg-accent/20 active:text-accent">⚡ ya</button>}
-            <button onClick={copyScreen} title="copiar el texto de la pantalla (salida de emergencia si la selección no coopera)" className="flex-1 rounded-lg border border-ink-line bg-ink-850/60 py-2 font-mono text-[10px] text-white/80 transition active:bg-accent/20 active:text-accent">📋</button>
+            <button onClick={() => key("Escape")} title="Escape" className="flex-1 rounded-lg border border-ink-line bg-ink-850/60 py-2 font-mono text-[11px] text-white/80 transition active:bg-accent/20 active:text-accent">esc</button>
+            <button onClick={() => key("Tab")} title="Tab" className="flex-1 rounded-lg border border-ink-line bg-ink-850/60 py-2 font-mono text-[11px] text-white/80 transition active:bg-accent/20 active:text-accent">tab</button>
+            <button onClick={() => key("ShiftTab")} title="Shift+Tab: cambia el modo de permisos (yolo / plan / edit…)" className="flex-1 rounded-lg border border-ink-line bg-ink-850/60 py-2 font-mono text-[11px] text-white/80 transition active:bg-accent/20 active:text-accent">⇧ modo</button>
+            {agent?.id === "claude" && <button onClick={() => key("SendNow")} title="Enviar lo encolado ahora (Claude: ctrl+x ctrl+s / ctrl+enter)" className="flex-1 rounded-lg border border-ink-line bg-ink-850/60 py-2 font-mono text-[11px] text-white/80 transition active:bg-accent/20 active:text-accent">⚡ ya</button>}
+            <button onClick={copyScreen} title="copiar el texto de la pantalla (salida de emergencia si la selección no coopera)" className="flex-1 rounded-lg border border-ink-line bg-ink-850/60 py-2 font-mono text-[11px] text-white/80 transition active:bg-accent/20 active:text-accent">📋</button>
           </div>
           {/* quick prompts: one tap = sent (data/macros.json or defaults) */}
           {macros.length > 0 && (
             <div className="mb-2 flex gap-1.5 overflow-x-auto pb-0.5">
               {macros.map((m) => (
                 <button key={m} onClick={() => sendMacro(m)} disabled={sending}
-                  className="shrink-0 rounded-full border border-ink-line bg-ink-850/60 px-2.5 py-1 font-mono text-[10px] text-white/60 transition hover:border-accent/50 hover:text-accent disabled:opacity-40">
+                  className="shrink-0 rounded-full border border-ink-line bg-ink-850/60 px-2.5 py-1 font-mono text-[11px] text-white/60 transition hover:border-accent/50 hover:text-accent disabled:opacity-40">
                   ⚡ {m}
                 </button>
               ))}
@@ -764,10 +748,9 @@ export default function AgentTerminalSheet({ agent, initialPaneId, projects = []
               else if (e.key === "Enter" && !e.shiftKey && !e.altKey && enterSends && !e.nativeEvent.isComposing) { e.preventDefault(); send(); }
             }}
             rows={2}
-            placeholder={enterSends
-              ? `escríbele a ${agent.name}…  (Enter para enviar · Shift+Enter salto · pega un screenshot)`
-              : `escríbele a ${agent.name}…  (⌘/Ctrl+Enter para enviar · pega un screenshot)`}
-            className="w-full resize-none rounded-lg border border-ink-line bg-ink-850/60 px-3 py-2 text-base text-white placeholder:text-white/30 focus:border-accent/50 focus:outline-none sm:text-sm" />
+            aria-label={`Mensaje a ${agent.name} en ${host ?? "local"}`}
+            placeholder={enterSends ? "Mensaje · Enter para enviar" : "Mensaje · ⌘/Ctrl+Enter para enviar"}
+            className="glass-field w-full resize-none px-3 py-2 text-base text-white placeholder:text-white/60 focus:border-accent/50 focus:outline-none sm:text-sm" />
           {/* hidden file input behind 📎 — image/* opens galería/cámara on the phone; pdf/audio add Archivos */}
           <input ref={fileRef} type="file" accept="image/*,application/pdf,.pdf,audio/*,.mp3,.m4a,.wav" className="hidden"
             onChange={(e) => { const f = e.target.files?.[0]; if (f) attachFile(f); e.target.value = ""; }} />
@@ -779,18 +762,18 @@ export default function AgentTerminalSheet({ agent, initialPaneId, projects = []
               </button>
               <label className="flex cursor-pointer items-center gap-2 font-mono text-[11px] text-white/55">
                 <input type="checkbox" checked={enterOnSend || isHerdrPane(activePane)} disabled={isHerdrPane(activePane)} title={isHerdrPane(activePane) ? "Herdr siempre pulsa Enter" : undefined} onChange={(e) => setEnterOnSend(e.target.checked)} className="accent-[oklch(62%_0.23_25)]" />
-                ↵ enviar (Enter en la terminal)
+                ↵ en terminal
               </label>
               <label className="flex cursor-pointer items-center gap-2 font-mono text-[11px] text-white/55">
                 <input type="checkbox" checked={enterSends} onChange={(e) => {
                   setEnterSends(e.target.checked);
                   try { localStorage.setItem("mt3k.enterSends", String(e.target.checked)); } catch { /* private mode */ }
                 }} className="accent-[oklch(62%_0.23_25)]" />
-                Enter envía (Shift+Enter = línea)
+                Enter envía<span className="hidden sm:inline"> · ⇧↵ nueva línea</span>
               </label>
             </div>
             <button onClick={send} disabled={!text.trim() || sending || uploading}
-              className="rounded-lg bg-accent/20 px-4 py-2 text-sm font-medium text-accent transition hover:bg-accent/30 disabled:opacity-40">
+              className="agent-send px-4 py-2 text-sm font-medium transition hover:bg-accent/30 disabled:opacity-40">
               {sending ? "enviando…" : uploading ? "subiendo…" : "enviar"}
             </button>
           </div>
@@ -802,8 +785,8 @@ export default function AgentTerminalSheet({ agent, initialPaneId, projects = []
   // Bottom sheet: only the "no session" message or the session picker. Picking a session opens fullscreen.
   return (
     <>
-      <div className="backdrop-enter fixed inset-0 z-40 bg-black/50 backdrop-blur-sm" onClick={onClose} />
-      <div className="sheet-enter fixed inset-x-0 bottom-0 z-50 mx-auto flex max-h-[92dvh] w-full max-w-lg flex-col overflow-y-auto overscroll-contain rounded-t-2xl border border-ink-line bg-ink-900/95 p-4 shadow-2xl"
+      <div className="fixed inset-0 z-40 bg-black/60" onClick={onClose} />
+      <div className="glass-pop glass-solid session-picker fixed inset-x-0 bottom-0 z-50 mx-auto flex max-h-[92dvh] w-full max-w-lg flex-col overflow-y-auto overscroll-contain rounded-t-[22px] p-4"
         style={{ paddingBottom: "calc(1rem + env(safe-area-inset-bottom))" }}>
         <div className="mx-auto mb-3 h-1 w-10 rounded-full bg-white/20" />
         <header className="mb-3 flex items-center justify-between">
@@ -815,8 +798,8 @@ export default function AgentTerminalSheet({ agent, initialPaneId, projects = []
                 {panes.length === 0
                   ? agent.adapter === "web-external" && agent.url
                     ? "agente web externo — el panel no ve su actividad"
-                    : agent.webPort ? `UI web activa · puerto ${agent.webPort}` : agent.running ? "corriendo fuera de tmux — ábrele una sesión nueva" : "sin sesión activa en tmux"
-                  : `${panes.length} ${panes.length === 1 ? "sesión" : "sesiones"} en tmux`}
+                    : agent.webPort ? `UI web activa · puerto ${agent.webPort}` : agent.running ? "En ejecución · abre una sesión nueva" : "Sin sesiones en este ámbito"
+                  : `${panes.length} ${panes.length === 1 ? "sesión" : "sesiones"}`}
               </div>
             </div>
           </div>
@@ -827,9 +810,9 @@ export default function AgentTerminalSheet({ agent, initialPaneId, projects = []
             // launch form: no live pane, or "＋ nueva sesión" was tapped with sessions running
             <div className="flex flex-col gap-2">
               <div className="mb-1 flex items-center justify-between">
-                <p className="font-mono text-[11px] text-white/45">Abrir una sesión nueva de {agent.name} en tmux — ¿dónde?</p>
+                <p className="font-mono text-[11px] text-white/45">Abrir una sesión nueva de {agent.name} · ¿dónde?</p>
                 {showLaunch && panes.length > 0 && (
-                  <button onClick={() => setShowLaunch(false)} className="shrink-0 font-mono text-[10px] text-white/45 transition hover:text-white">← sesiones</button>
+                  <button onClick={() => setShowLaunch(false)} className="shrink-0 font-mono text-[11px] text-white/45 transition hover:text-white">← sesiones</button>
                 )}
               </div>
 
@@ -842,12 +825,12 @@ export default function AgentTerminalSheet({ agent, initialPaneId, projects = []
                 <>
                   <input value={launchCwd} onChange={(e) => { setLaunchCwd(e.target.value); setMissingDir(false); }} placeholder="~" spellCheck={false} autoCapitalize="off"
                     onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); launch(); } }}
-                    className="rounded-lg border border-ink-line bg-ink-850/60 px-3 py-2 font-mono text-base text-white placeholder:text-white/30 focus:border-accent/50 focus:outline-none sm:text-sm" />
+                    className="rounded-lg border border-ink-line bg-ink-850/60 px-3 py-2 font-mono text-base text-white placeholder:text-white/60 focus:border-accent/50 focus:outline-none sm:text-sm" />
                   {/* quick-picks: one tap instead of typing a path on the phone */}
                   <div className="flex flex-wrap gap-1.5">
                     {["~", "~/Developer", "~/Desktop"].map((q) => (
                       <button key={q} onClick={() => { setLaunchCwd(q); setMissingDir(false); }}
-                        className={`rounded-full border px-2.5 py-1 font-mono text-[10px] transition ${launchCwd === q ? "border-accent/60 bg-accent/15 text-accent" : "border-ink-line bg-ink-850/50 text-white/50 hover:text-white"}`}>
+                        className={`rounded-full border px-2.5 py-1 font-mono text-[11px] transition ${launchCwd === q ? "border-accent/60 bg-accent/15 text-accent" : "border-ink-line bg-ink-850/50 text-white/50 hover:text-white"}`}>
                         {q}
                       </button>
                     ))}
@@ -863,7 +846,7 @@ export default function AgentTerminalSheet({ agent, initialPaneId, projects = []
 
               {!host && projects.length > 0 && (
                 <>
-                  <p className="mt-1 font-mono text-[10px] uppercase tracking-wider text-white/35">o un proyecto trackeado</p>
+                  <p className="mt-1 font-mono text-[11px] uppercase tracking-wider text-white/35">o un proyecto trackeado</p>
                   <div className="grid grid-cols-2 gap-1.5">
                     {projects.map((p) => (
                       <button key={p.id} onClick={() => { setLaunchProject(p.id); setMissingDir(false); }}
@@ -879,10 +862,10 @@ export default function AgentTerminalSheet({ agent, initialPaneId, projects = []
               {/* optional first message — pasted automatically once the CLI finishes booting */}
               <textarea value={firstPrompt} onChange={(e) => setFirstPrompt(e.target.value)} rows={2}
                 placeholder="mensaje inicial (opcional) — se envía solo cuando el agente arranque"
-                className="mt-1 w-full resize-none rounded-lg border border-ink-line bg-ink-850/60 px-3 py-2 font-mono text-base text-white placeholder:text-white/25 focus:border-accent/50 focus:outline-none sm:text-xs" />
+                className="mt-1 glass-field w-full resize-none px-3 py-2 font-mono text-base text-white placeholder:text-white/25 focus:border-accent/50 focus:outline-none sm:text-xs" />
 
               {/* sticky CTA that says WHERE it will open — always reachable without scrolling back */}
-              <div className="sticky bottom-0 -mx-1 mt-1 bg-ink-900/95 px-1 pb-1 pt-2 backdrop-blur">
+              <div className="sticky bottom-0 -mx-1 mt-1 bg-ink-900/95 px-1 pb-1 pt-2">
                 {resumable === true ? (
                   <div className="flex gap-2">
                     <button onClick={() => launch()} disabled={launching}
@@ -905,7 +888,7 @@ export default function AgentTerminalSheet({ agent, initialPaneId, projects = []
         ) : panes.length === 0 ? (
           agent.adapter === "web-external" && agent.url ? (
             <div className="flex flex-col items-center gap-3 py-6">
-              <p className="text-center font-mono text-xs text-white/40">
+              <p className="text-center font-mono text-xs text-white/65">
                 Este agente vive en su propia web; el panel no ve su actividad ni si iniciaste sesión allí.
               </p>
               <a href={agent.url} target="_blank" rel="noopener noreferrer"
@@ -918,7 +901,7 @@ export default function AgentTerminalSheet({ agent, initialPaneId, projects = []
             // location.hostname keeps the link valid however you reached the panel (LAN, WG, localhost)
             // — as long as that tool's server binds beyond 127.0.0.1.
             <div className="flex flex-col items-center gap-3 py-6">
-              <p className="text-center font-mono text-xs text-white/40">Este agente vive en su propia UI web (puerto {agent.webPort}).{agent.webTls ? " Cert self-signed: acepta el aviso del navegador la primera vez." : ""}</p>
+              <p className="text-center font-mono text-xs text-white/65">Este agente vive en su propia UI web (puerto {agent.webPort}).{agent.webTls ? " Cert self-signed: acepta el aviso del navegador la primera vez." : ""}</p>
               {/* webPort is the panel's authed proxy — ?t= mints the cookie that auths every follow-up request */}
               <div className="flex items-center gap-2">
                 <a href={webUrl} target="_blank" rel="noopener noreferrer"
@@ -939,14 +922,14 @@ export default function AgentTerminalSheet({ agent, initialPaneId, projects = []
           agent.webOff ? (
             // installed web-UI agent whose server is down → one tap turns it on, on ITS host
             <div className="flex flex-col items-center gap-3 py-6">
-              <p className="text-center font-mono text-xs text-white/40">La UI web de {agent.name} está apagada en {agent.host ?? "esta máquina"}.</p>
+              <p className="text-center font-mono text-xs text-white/65">La UI web de {agent.name} está apagada en {agent.host ?? "esta máquina"}.</p>
               <button onClick={startWeb} disabled={webStarting}
                 className="rounded-full border border-emerald-400/40 bg-gradient-to-b from-emerald-400/30 to-emerald-400/10 px-5 py-2 font-mono text-sm font-medium text-emerald-100 transition hover:from-emerald-400/40 active:scale-95 disabled:opacity-50">
                 {webStarting ? "prendiendo… (~10s)" : "▶ prender UI web"}
               </button>
             </div>
           ) : (
-          <p className="py-6 text-center font-mono text-xs text-white/40">
+          <p className="py-6 text-center font-mono text-xs text-white/65">
             {agent.online ? "Este agente es una app (GUI) y no se puede abrir en tmux." : "Agente offline."}
           </p>
           )
@@ -970,9 +953,9 @@ export default function AgentTerminalSheet({ agent, initialPaneId, projects = []
                       <span>{p.cwd}</span>
                     </div>
                     {/* same state pill as the mosaic tiles: trabajando / esperando input / terminó / idle */}
-                    <span title={p.statusRule} className={`shrink-0 rounded-full border px-2 py-0.5 font-mono text-[9px] ${PICKER_TONE_CLS[tone]}`}>{statusLabel(st)}</span>
+                    <span title={p.statusRule} className={`shrink-0 rounded-full border px-2 py-0.5 font-mono text-[11px] ${PICKER_TONE_CLS[tone]}`}>{statusLabel(st)}</span>
                   </div>
-                  <div className="font-mono text-[10px] text-white/40">{p.label} · {p.paneId}</div>
+                  <div className="font-mono text-[11px] text-white/65">{p.label} · {p.paneId}</div>
                 </button>
                 {/* rename from the picker too: on the phone this list is where sessions are chosen */}
                 <button onClick={() => renamePane(p)} disabled={isHerdrPane(p)} title={isHerdrPane(p) ? HERDR_UNAVAILABLE_TITLE : p.name ? "cambiar el nombre de la sesión" : "ponerle nombre a la sesión"}

@@ -1,3 +1,4 @@
+import { basenamePath } from "../lib/agents-spaces";
 import { lazy, Suspense, useEffect, useRef, useState } from "react";
 import { paneResize, sendKey, setPaneLabel, type PaneEvent } from "../lib/api";
 import { measuredLineHeightPx } from "../lib/alt-pane-wheel";
@@ -20,6 +21,7 @@ const XtermView = lazy(() => import("./XtermView"));
 const TUI_WHEEL_GAP_MS = 220;
 
 type Props = {
+  slotNumber?: number;
   session: Session;
   focused: boolean;
   tickMs: number;
@@ -47,7 +49,7 @@ const TONE_CLS = {
 
 const TILE_FONT_PX = 12;
 
-export default function PaneTile({ session, focused, tickMs, onFocus, onExpand, onRemove, onToast, onOpenPath, hideRemove, hideHeaderExpand, fillHeight, fontPx = TILE_FONT_PX }: Props) {
+export default function PaneTile({ slotNumber, session, focused, tickMs, onFocus, onExpand, onRemove, onToast, onOpenPath, hideRemove, hideHeaderExpand, fillHeight, fontPx = TILE_FONT_PX }: Props) {
   const { agent, pane } = session;
   const host = agent.host;
   const links = useTerminalLinks({ cwd: pane.cwd, host, onOpenPath });
@@ -188,32 +190,28 @@ export default function PaneTile({ session, focused, tickMs, onFocus, onExpand, 
   return (
     <div
       onClick={onFocus}
-      className={`mosaic-tile hud-frame hud-frame--${st} flex min-h-0 min-w-0 flex-col overflow-hidden rounded-xl border ${
+      className={`mosaic-tile glass-well hud-frame hud-frame--${st} flex min-h-0 min-w-0 flex-col overflow-hidden rounded-xl border ${
         fillHeight ? "h-full min-h-0 flex-1" : ""
-      } ${focused ? "ring-2 ring-accent/60" : ""}`}
+      } ${focused ? "hud-focused" : ""}`}
     >
       <header className="hud-bar flex shrink-0 items-center justify-between gap-2 border-b px-2.5 py-1.5">
         <div className="flex min-w-0 items-center gap-1.5">
+          {slotNumber && <b className="text-xs text-white/70">{slotNumber}</b>}
           <AgentLogo id={agent.id} logo={agent.logo} online={agent.online} className="h-4 w-4 shrink-0" />
-          <span className="shrink-0 font-mono text-xs font-semibold text-white">{agent.name}</span>
-          {host && (
-            <span className="shrink-0 rounded border border-sky-400/30 bg-sky-400/10 px-1 font-mono text-[9px] text-sky-300">
-              {host}
-            </span>
-          )}
+          <strong className="truncate text-xs" title={agent.name + " · " + pane.cwd}>
+            {displayName || basenamePath(pane.cwd) || agent.name}
+          </strong>
+          <small className="max-w-[34%] shrink-0 truncate font-mono text-[11px] text-sky-200">{host ?? "local"}</small>
           {isHerdrPane(pane) && <HerdrBadge />}
-          {displayName && (
-            <span className="shrink-0 font-mono text-[11px] font-semibold text-accent" title={displayName}>
-              {displayName}
-            </span>
-          )}
-          <span className="truncate font-mono text-[10px] text-white/45" title={pane.cwd}>
-            {pane.cwd}
-          </span>
+          <span className="hidden truncate text-[11px] text-white/65 xl:block">{agent.name} · {pane.cwd}</span>
         </div>
         <div className="flex shrink-0 items-center gap-1.5">
-          <span title={pane.statusRule} className={`rounded-full border px-2 py-0.5 font-mono text-[9px] ${TONE_CLS[tone]}`}>
-            {statusLabel(st)}
+          {scrolledUp && <button type="button" onClick={jumpToBottom} className="glass-chip px-2 text-xs text-sky-200" title="Ir al final">
+            ↓ <span className="sr-only">al final</span>
+          </button>}
+          <span title={pane.statusRule || statusLabel(st)} className={`rounded-full border px-2 py-0.5 font-mono text-[11px] ${TONE_CLS[tone]}`}>
+            <span className="pane-state">{statusLabel(st)}</span>
+            <span aria-hidden className="pane-symbol">{statusLabel(st).split(" ")[0]}</span>
           </span>
           <button
             type="button"
@@ -224,7 +222,7 @@ export default function PaneTile({ session, focused, tickMs, onFocus, onExpand, 
             disabled={isHerdrPane(pane)}
             title={isHerdrPane(pane) ? HERDR_UNAVAILABLE_TITLE : "renombrar sesión"}
             aria-label="renombrar sesión"
-            className="rounded border border-ink-line px-1.5 py-0.5 font-mono text-[10px] text-white/60 transition hover:border-accent/50 hover:text-accent disabled:cursor-not-allowed disabled:opacity-40 disabled:hover:border-ink-line disabled:hover:text-white/60"
+            className="rounded border border-ink-line px-1.5 py-0.5 font-mono text-xs text-white/60 transition hover:border-accent/50 hover:text-accent disabled:cursor-not-allowed disabled:opacity-40 disabled:hover:border-ink-line disabled:hover:text-white/60"
           >
             ✎
           </button>
@@ -237,7 +235,7 @@ export default function PaneTile({ session, focused, tickMs, onFocus, onExpand, 
               }}
               title="ampliar a pantalla completa"
               aria-label="ampliar a pantalla completa"
-              className="rounded border border-ink-line px-1.5 py-0.5 font-mono text-[10px] text-white/60 transition hover:border-accent/50 hover:text-accent"
+              className="rounded border border-ink-line px-1.5 py-0.5 font-mono text-xs text-white/60 transition hover:border-accent/50 hover:text-accent"
             >
               ⤢
             </button>
@@ -251,7 +249,7 @@ export default function PaneTile({ session, focused, tickMs, onFocus, onExpand, 
               }}
               title="quitar del mosaico"
               aria-label="quitar del mosaico"
-              className="rounded border border-ink-line px-1.5 py-0.5 font-mono text-[10px] text-white/60 transition hover:border-red-400/50 hover:text-red-300"
+              className="rounded border border-ink-line px-1.5 py-0.5 font-mono text-xs text-white/60 transition hover:border-red-400/50 hover:text-red-300"
             >
               ✕
             </button>
@@ -280,15 +278,6 @@ export default function PaneTile({ session, focused, tickMs, onFocus, onExpand, 
             : <span className="opacity-40">cargando terminal…</span>}
         </pre>}
         <PathPreviewCard {...pathPreview} />
-        {scrolledUp && (
-          <button
-            type="button"
-            onClick={jumpToBottom}
-            className="absolute bottom-2 left-1/2 -translate-x-1/2 rounded-full border border-ink-line bg-ink-900/90 px-2.5 py-1 font-mono text-[10px] text-white/70 shadow-lg backdrop-blur transition hover:border-accent/50 hover:text-accent"
-          >
-            ↓ al final
-          </button>
-        )}
       </div>
     </div>
   );

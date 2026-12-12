@@ -30,7 +30,7 @@
   .mosaic-tile > header > div:first-child > span:first-of-type { flex-shrink: 0; max-width: 55%; }
   .mosaic-tile > header > div:first-child > span[title]:not(:last-child) { max-width: 25%; }
   .mosaic-tile > header > div:last-child { margin-left: auto; gap: 4px; }
-  .mosaic-tile > header > div:last-child > span { max-width: 76px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; padding: 2px 4px; }
+  .mosaic-tile > header > div:last-child > span { max-width: 128px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; padding: 2px 4px; }
   .mosaic-tile > header button { width: var(--mosaic-target); height: var(--mosaic-target); padding: 0; }
   .mosaic-tile pre { min-width: 0; overflow-wrap: anywhere; }
   .mosaic-empty > div:last-child { grid-template-columns: minmax(0, 1fr); }
@@ -44,15 +44,14 @@
   .mosaic > footer textarea::placeholder { white-space: nowrap; text-overflow: ellipsis; }
   .mosaic > footer > div:last-child { min-width: 0; margin: 0; gap: 4px; }
   .mosaic > footer > div:last-child > div { min-width: 0; }
-  .mosaic > footer > div:last-child > div > span { display: none; }
-  .mosaic > footer label { gap: 4px; padding: 0 4px; }
+  .mosaic > footer label:not(.mosaic-message) { gap: 4px; padding: 0 4px; }
   .mosaic > footer label input { width: 13px; height: 13px; }
   .mosaic > footer label:has(input:checked) { color: white; background: #ffffff12; border-radius: 8px; }
   .mosaic > footer label:has(input:focus-visible) { outline: 2px solid currentColor; }
   .mosaic > footer > div:last-child > button { padding: 0 8px; }
   .mosaic button, .mosaic select { white-space: nowrap; }
   .mosaic :is(button, select, textarea):focus-visible { outline: 2px solid #e87979; outline-offset: -2px; }
-  .mosaic > footer label { flex-shrink: 0; }
+  .mosaic > footer label:not(.mosaic-message) { flex-shrink: 0; }
 }
 @media (min-width: 600px) and (hover: hover) and (pointer: fine) {
   .mosaic button:enabled:hover { border-color: #e8797980; background-color: #ffffff12; }
@@ -79,7 +78,6 @@
   .mosaic-full-label { display: inline; }
   .mosaic-compact-icon { display: none; }
   .mosaic > footer > div:last-child > div { display: flex; align-items: center; gap: 4px; }
-  .mosaic > footer > div:last-child > div > .mosaic-focus { display: block; max-width: 15vw; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .mosaic-band select { width: 124px; }
   .mosaic-band button { padding: 0 8px; }
 }
@@ -305,16 +303,9 @@ body {
 
 /* wall-mounted mission-control screen (Agents View HUD) */
 .wallscreen {
-  border: 2px solid oklch(34% 0.02 270);
-  border-radius: 10px;
-  background:
-    repeating-linear-gradient(oklch(100% 0 0 / 0.02) 0 1px, transparent 1px 3px),
-    linear-gradient(oklch(13% 0.02 270 / 0.92), oklch(10% 0.02 270 / 0.92));
-  box-shadow: 0 0 34px -10px oklch(62% 0.23 25 / 0.35), inset 0 0 40px -20px oklch(62% 0.23 25 / 0.25);
-}
-.wallscreen::after {
-  content: ""; position: absolute; inset: 0; border-radius: 8px; pointer-events: none;
-  background: linear-gradient(115deg, transparent 30%, oklch(100% 0 0 / 0.03) 45%, transparent 60%);
+  max-height: 48%;
+  overflow-y: auto;
+  overscroll-behavior: contain;
 }
 
 /* pixel-art room: back wall + synthwave perspective floor */

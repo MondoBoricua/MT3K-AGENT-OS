@@ -7,6 +7,7 @@ import {
   buildHostGroups,
   buildStatusGroups,
   compareSessions,
+  flattenSessions, sessionScope,
   folderAccentColor,
   folderHasBlocked,
   folderInitial,
@@ -145,4 +146,19 @@ test("formatAgo: elapsed time boundaries and clock skew", () => {
     [86_400_000, "1d"], [172_800_000, "2d"],
   ] as const) assert.equal(formatAgo(now - elapsed, now), expected);
   for (const active of [undefined, NaN, Infinity, 0, -1]) assert.equal(formatAgo(active, now), "");
+});
+
+test("waiting queue matches both host and exact folder and never widens an empty scope", () => {
+  const local = agent("a", undefined, [pane("a", "/work", { waiting: true })]);
+  const remote = agent("b", "fold", [
+    pane("b", "/work", { status: "blocked" }),
+    pane("c", "/work/sub", { waiting: true }),
+    pane("d", "/work", { waiting: true, status: "working" }),
+  ]);
+  const all = flattenSessions([local, remote]);
+  const scope = { hostKey: "fold", cwd: "/work" };
+  assert.equal(sessionScope(all, null).waiting.length, 3);
+  assert.deepEqual(sessionScope(all, scope).waiting.map(s => s.pane.paneId), ["b"]);
+  assert.equal(sessionScope(all, scope).listed.length, 2);
+  assert.equal(sessionScope(all, { ...scope, cwd: "/gone" }).listed.length, 0);
 });

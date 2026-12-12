@@ -186,3 +186,82 @@ html[data-glass="full"]:is([data-fleet="working"], [data-fleet="blocked"]) .bran
 /* meters */
 .glass-meter { height: 6px; border-radius: 99px; background: oklch(0% 0 0 / 0.35); box-shadow: inset 0 1px 2px oklch(0% 0 0 / 0.5); overflow: hidden; }
 .glass-meter > i { display: block; height: 100%; border-radius: inherit; box-shadow: 0 0 12px -2px currentColor; background: currentColor; transition: width 600ms var(--ease-out); }
+
+/* agents view */
+.space-panel { scrollbar-width: thin; }
+.space-panel h2 { padding-inline: 4px; }
+.space-selected {
+  background: linear-gradient(115deg, #ff59632b, #ffffff0d);
+  box-shadow: inset 3px 0 #ff626d, inset 0 1px #ffffff14;
+  border-color: #ff9ca347;
+}
+.space-compose { margin-bottom: max(8px, env(safe-area-inset-bottom)); }
+.space-drawer .space-panel, .terminal-sheet .glass-solid, .session-picker.glass-solid {
+  --_tint: oklch(19% 0.02 270);
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+}
+.agent-send {
+  color: white;
+  background: linear-gradient(#d33746, #ad182b);
+  box-shadow: inset 0 1px #ffffff50;
+  border-radius: 14px;
+}
+.agent-send:disabled { opacity: .5; }
+.agent-keys button { border-radius: 999px; min-width: 40px; white-space: nowrap; }
+.agent-keys button[title*="Shift"] { min-width: 64px; }
+.mosaic { background: radial-gradient(ellipse at top right, #331622, #0b0c13 60%); }
+.mosaic .mosaic-band, .mosaic > footer { margin: 3px; }
+.mosaic .mosaic-band button, .mosaic .mosaic-band select { border-radius: 12px; }
+.mosaic .mosaic-message { display: flex; flex-direction: column; gap: 2px; }
+.mosaic .mosaic-message textarea { min-height: 34px; padding-block: 5px; }
+.sheet-controls { max-height: 48dvh; overflow-y: auto; }
+.terminal-sheet { padding-inline: 4px; }
+.terminal-sheet > header > div:last-child { overflow-x: auto; max-width: 65%; scrollbar-width: thin; }
+.terminal-sheet > header button { flex-shrink: 0; white-space: nowrap; }
+@media (max-width: 639px) {
+  .terminal-sheet > header { flex-wrap: wrap; }
+  .terminal-sheet > header > div:last-child { max-width: 100%; width: 100%; justify-content: space-between; }
+  .sheet-controls textarea { height: 44px; }
+  .sheet-controls label { line-height: 1.2; }
+  .space-compose button { padding-inline: 6px; }
+  .spaces-view [aria-label="diseño de Agents View"] button { padding-inline: 6px; }
+}
+@media (pointer: coarse) {
+  :is(.spaces-view, .terminal-sheet, .session-picker, .wallscreen, .room > div:first-child) button {
+    min-width: 40px;
+    min-height: 40px;
+  }
+  .terminal-sheet label { min-height: 40px; }
+  .space-compose input, .mosaic .mosaic-message textarea { font-size: 16px; }
+}
+/* Fixed shell layers can cross a live terminal, including the mobile drawer and palette. */
+.app-root:has(.hud-frame, .terminal-sheet) > .fixed:not(aside),
+.app-root:has(.hud-frame, .terminal-sheet) > .fixed :is(.glass-pop, .glass-chrome, .surface) {
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+}
+.app-root:has(.hud-frame, .terminal-sheet) > .fixed :is(.glass-pop, .surface),
+.app-root:has(.hud-frame, .terminal-sheet) > .glass-pop { --_tint: oklch(19% 0.022 270); }
+@media (max-width: 1023px) {
+  .app-root:has(.hud-frame, .terminal-sheet) > aside.glass-chrome {
+    --_tint: oklch(18% 0.02 270);
+    transition: none;
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
+  }
+}
+
+.app-root:has(.hud-frame, .terminal-sheet) > :is(.backdrop-enter, .sheet-enter),
+.app-root:has(.hud-frame, .terminal-sheet) .toast-enter { transition: none; }
+@media (max-width: 380px) {
+  .spaces-view > div:first-child > div { gap: 2px; }
+  .space-compose button { padding-inline: 3px; }
+  .sheet-controls > div:last-child, .sheet-controls > div:last-child > div { gap: 4px; }
+}
+@media (max-width: 639px) {
+  .terminal-sheet > header > div:last-child { gap: 3px; }
+  .terminal-sheet > header button { padding-inline: 5px; }
+  .terminal-sheet > header button:last-child { order: -1; }
+  .room .room-crowd { align-self: flex-start; }
+}

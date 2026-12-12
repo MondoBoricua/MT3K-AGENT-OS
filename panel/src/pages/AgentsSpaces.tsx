@@ -5,7 +5,7 @@ import KeyStrip from "../components/KeyStrip";
 import { attachKind, attachUploadName } from "../lib/attach-kind";
 import {
   AGENTS_SPACES_SEL_KEY,
-  basenamePath,
+  sessionScope,
   buildHostGroups,
   buildStatusGroups,
   flattenSessions,
@@ -33,16 +33,9 @@ const FONT_DEFAULT = 13;
 const FONT_MIN = 11; // mismo rango que la hoja completa
 const FONT_MAX = 18;
 const clampFont = (px: number) => (Number.isFinite(px) ? Math.min(FONT_MAX, Math.max(FONT_MIN, px)) : FONT_DEFAULT);
-const TOOL_BTN = "shrink-0 rounded-lg border border-ink-line px-2.5 py-2 font-mono text-[11px] text-white/70 transition hover:border-accent/50 hover:text-accent disabled:opacity-40";
+const TOOL_BTN = "glass-chip shrink-0 px-2.5 py-2 font-mono text-[11px] text-white/70 transition hover:border-accent/50 hover:text-accent disabled:opacity-40";
 
 const DOT_CLS = { emerald: "bg-emerald-400", amber: "bg-amber-400 shadow-[0_0_6px] shadow-amber-400", sky: "bg-sky-400", muted: "border border-white/35" } as const;
-const TONE_CLS = {
-  emerald: "border-emerald-400/30 bg-emerald-400/10 text-emerald-200",
-  amber: "border-amber-400/40 bg-amber-400/10 text-amber-200",
-  sky: "border-sky-400/40 bg-sky-400/10 text-sky-200",
-  muted: "border-ink-line bg-ink-850/60 text-white/50",
-} as const;
-
 type Props = {
   agents: AgentRow[];
   onOpen: (a: AgentRow) => void;
@@ -56,21 +49,23 @@ export function AgentsLayoutToggle({ className = "" }: { className?: string }) {
   const [layout, setLayout] = useAgentsLayout();
   return (
     <div
-      className={`flex shrink-0 rounded-lg border border-ink-line bg-ink-850/50 p-0.5 font-mono text-[10px] ${className}`}
+      className={`glass-chip flex shrink-0 p-0.5 font-mono text-[11px] ${className}`}
       role="group"
       aria-label="diseño de Agents View"
     >
       <button
         type="button"
+        aria-pressed={layout === "classic"}
         onClick={() => setLayout("classic")}
-        className={`rounded-md px-2.5 py-1 transition ${layout === "classic" ? "bg-accent/20 text-accent" : "text-white/45 hover:text-white"}`}
+        className={`rounded-full px-2 py-1 transition ${layout === "classic" ? "bg-white/15 text-white" : "text-white/65 hover:text-white"}`}
       >
         Clásica
       </button>
       <button
         type="button"
+        aria-pressed={layout === "spaces"}
         onClick={() => setLayout("spaces")}
-        className={`rounded-md px-2.5 py-1 transition ${layout === "spaces" ? "bg-accent/20 text-accent" : "text-white/45 hover:text-white"}`}
+        className={`rounded-full px-2 py-1 transition ${layout === "spaces" ? "bg-white/15 text-white" : "text-white/65 hover:text-white"}`}
       >
         Espacios
       </button>
@@ -114,6 +109,7 @@ function pickOpenableAgent(agents: AgentRow[]): AgentRow | null {
 type FolderFilter = { hostKey: string; cwd: string; label: string };
 
 type SidebarProps = {
+  waitingOnly: boolean;
   hostGroups: ReturnType<typeof buildHostGroups>;
   statusGroups: ReturnType<typeof buildStatusGroups>;
   selected: SpaceSession | null;
@@ -124,16 +120,16 @@ type SidebarProps = {
   onPickSession: (s: SpaceSession) => void;
 };
 
-function SpacesSidebar({ hostGroups, statusGroups, selected, nowMs, folderFilter, onPickFolder, onClearFolder, onPickSession }: SidebarProps) {
+function SpacesSidebar({ waitingOnly, hostGroups, statusGroups, selected, nowMs, folderFilter, onPickFolder, onClearFolder, onPickSession }: SidebarProps) {
   const selKey = selected ? selectionToken(selected.agent, selected.pane.paneId) : "";
   return (
-    <div className="flex h-full min-h-0 flex-col divide-y divide-ink-line">
-      <section className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-3 py-3">
-        <h2 className="mb-2 font-mono text-[10px] font-semibold uppercase tracking-[0.16em] text-white/40">Spaces</h2>
+    <div className="flex h-full min-h-0 flex-col gap-2">
+      {!folderFilter && !waitingOnly && <section className="glass space-panel min-h-0 flex-1 overflow-y-auto overscroll-contain p-2.5">
+        <h2 className="mb-2 font-mono text-[11px] font-semibold uppercase tracking-[0.16em] text-white/65">Espacios</h2>
         <div className="flex flex-col gap-3">
           {hostGroups.map((hg) => (
             <div key={hg.hostKey}>
-              <div className="mb-1 font-mono text-[10px] text-sky-300/90">{hg.hostLabel}</div>
+              <div className="mb-1 font-mono text-[11px] text-sky-300/90">{hg.hostKey === "local" ? "Local" : hg.hostLabel}</div>
               <ul className="flex flex-col gap-0.5">
                 {hg.folders.map((folder) => {
                   const folderSelected = folder.sessions.some(
@@ -145,16 +141,16 @@ function SpacesSidebar({ hostGroups, statusGroups, selected, nowMs, folderFilter
                       <button
                         type="button"
                         title={folder.cwd}
-                        aria-pressed={folderFilter?.hostKey === hg.hostKey && folderFilter.cwd === folder.cwd}
+                        aria-current={folderSelected || undefined}
                         onClick={() => onPickFolder(hg.hostKey, folder)}
-                        className={`flex w-full min-w-0 items-center gap-2 rounded-md border px-2 py-1 text-left font-mono text-[11px] transition max-lg:min-h-11 max-lg:text-xs ${
+                        className={`flex w-full min-w-0 items-center gap-2 rounded-xl border px-2 py-1.5 text-left font-mono text-[11px] transition max-lg:min-h-11 max-lg:text-xs ${
                           folderSelected
-                            ? "border-accent/50 bg-accent/10 text-white"
+                            ? "space-selected text-white"
                             : "border-transparent text-white/70 hover:border-ink-line hover:bg-ink-850/60"
                         }`}
                       >
                         <span
-                          className="grid h-5 w-5 shrink-0 place-items-center rounded text-[10px] font-semibold text-white/95"
+                          className="grid h-5 w-5 shrink-0 place-items-center rounded text-[11px] font-semibold text-white/95"
                           style={{ backgroundColor: color }}
                         >
                           {folderInitial(folder.basename)}
@@ -162,7 +158,7 @@ function SpacesSidebar({ hostGroups, statusGroups, selected, nowMs, folderFilter
                         <span className="min-w-0 flex-1 truncate">{folder.basename}</span>
                         <AgentLogoStack agents={folder.sessions.map((s) => s.agent)} />
                         {folder.sessions.length > 1 && (
-                          <span className="shrink-0 font-mono text-[10px] tabular-nums text-white/35" title={`${folder.sessions.length} sesiones`}>{folder.sessions.length}</span>
+                          <span className="shrink-0 font-mono text-[11px] tabular-nums text-white/60" title={`${folder.sessions.length} sesiones`}>{folder.sessions.length}</span>
                         )}
                         {folder.hasBlocked && (
                           <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-amber-400 shadow-[0_0_6px] shadow-amber-400" title="sesión esperando input" />
@@ -175,24 +171,25 @@ function SpacesSidebar({ hostGroups, statusGroups, selected, nowMs, folderFilter
             </div>
           ))}
         </div>
-      </section>
+      </section>}
 
-      <section className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-3 py-3">
-        <div className="mb-2 flex min-w-0 items-center gap-2">
-          <h2 className="shrink-0 font-mono text-[10px] font-semibold uppercase tracking-[0.16em] text-white/40">Agents</h2>
+      <section className="glass space-panel min-h-0 flex-1 overflow-y-auto overscroll-contain p-2.5">
+        <div className="mb-2 flex min-w-0 flex-wrap items-center gap-2">
+          <h2 className="shrink-0 font-mono text-[11px] font-semibold uppercase tracking-[0.16em] text-white/65">{waitingOnly ? "En espera" : "Sesiones"}</h2>
           {folderFilter && (
             <button type="button" onClick={onClearFolder} title="ver las sesiones de todas las carpetas"
-              className="flex min-w-0 items-center gap-1 rounded-full border border-accent/40 bg-accent/10 px-2 py-0.5 font-mono text-[10px] text-accent hover:bg-accent/20">
-              <span className="truncate">{folderFilter.label}</span>
+              className="flex min-w-0 items-center gap-1 rounded-full border border-accent/40 bg-accent/10 px-2 py-0.5 font-mono text-[11px] text-accent hover:bg-accent/20">
+              <span className="truncate">{folderFilter.hostKey} · {folderFilter.label}</span>
               <span aria-hidden>✕</span>
               <span className="sr-only">quitar filtro de carpeta</span>
             </button>
           )}
         </div>
         <div className="flex flex-col gap-3">
+          {statusGroups.length === 0 && <p className="p-2 text-xs text-white/70">{waitingOnly ? "Sin esperas en este ámbito" : "Sin sesiones en este ámbito"}</p>}
           {statusGroups.map((group) => (
             <div key={group.status}>
-              <div className="mb-1 font-mono text-[10px] text-white/35">
+              <div className="mb-1 font-mono text-[11px] text-white/60">
                 {group.title} {group.sessions.length}
               </div>
               <ul className="flex flex-col gap-0.5">
@@ -209,10 +206,11 @@ function SpacesSidebar({ hostGroups, statusGroups, selected, nowMs, folderFilter
                     <li key={key}>
                       <button
                         type="button"
+                        aria-current={active || undefined}
                         onClick={() => onPickSession(s)}
-                        title={`${s.agent.name} · ${statusLabel(st)}`}
-                        className={`flex w-full min-w-0 items-center gap-2 rounded-lg border px-1.5 py-1 text-left transition max-lg:min-h-12 ${
-                          active ? "border-accent/50 bg-accent/10" : "border-transparent hover:border-ink-line hover:bg-ink-850/60"
+                        title={`${hostKeyOf(s.agent)} · ${s.agent.name} · ${statusLabel(st)}`}
+                        className={`flex w-full min-w-0 items-center gap-2 rounded-xl border px-1.5 py-1.5 text-left transition max-lg:min-h-12 ${
+                          active ? "space-selected" : "border-transparent hover:border-ink-line hover:bg-ink-850/60"
                         }`}
                       >
                         <AgentAvatar
@@ -226,10 +224,10 @@ function SpacesSidebar({ hostGroups, statusGroups, selected, nowMs, folderFilter
                         <span className="flex min-w-0 flex-1 flex-col">
                           <span className="flex min-w-0 items-baseline gap-1.5">
                             <span className="min-w-0 flex-1 truncate font-mono text-[11px] font-medium text-white">{name}</span>
-                            {s.agent.host && <span className="shrink-0 rounded border border-sky-400/25 px-1 font-mono text-[9px] text-sky-300/80">{s.agent.host}</span>}
-                            {ago && <span className="shrink-0 font-mono text-[10px] tabular-nums text-white/35">{ago}</span>}
+                            <span className="max-w-[35%] truncate rounded border border-sky-400/25 px-1 font-mono text-[11px] text-sky-300/80">{hostKeyOf(s.agent)}</span>
+                            {ago && <span className="shrink-0 font-mono text-[11px] tabular-nums text-white/60">{ago}</span>}
                           </span>
-                          <span title={summary || undefined} className="truncate font-mono text-[10px] text-white/45">{summary || s.agent.name}</span>
+                          <span title={summary || undefined} className="truncate font-mono text-[11px] text-white/65">{summary || s.agent.name}</span>
                           <span className="sr-only">{statusLabel(st)}</span>
                         </span>
                       </button>
@@ -260,17 +258,24 @@ export default function AgentsSpaces({ agents, onOpen, onOpenPane, onToast, onOp
   const sessions = useMemo(() => flattenSessions(agents), [agents]);
   const hostGroups = useMemo(() => buildHostGroups(agents), [agents]);
   const [folderFilter, setFolderFilter] = useState<FolderFilter | null>(null);
-  const listedSessions = useMemo(() => {
-    if (!folderFilter) return sessions;
-    const inFolder = sessions.filter((s) => hostKeyOf(s.agent) === folderFilter.hostKey && s.pane.cwd === folderFilter.cwd);
-    return inFolder.length > 0 ? inFolder : sessions; // la carpeta se quedó sin sesiones: no se deja la lista vacía
-  }, [sessions, folderFilter]);
-  const statusGroups = useMemo(() => buildStatusGroups(listedSessions), [listedSessions]);
+  const [waitingOnly, setWaitingOnly] = useState(false);
+  const { listed, waiting } = useMemo(() => sessionScope(sessions, folderFilter), [sessions, folderFilter]);
+  const statusGroups = useMemo(() => buildStatusGroups(waitingOnly ? waiting : listed), [waitingOnly, waiting, listed]);
 
   // Solo se guarda el token; la sesión se deriva de la lista viva (sin copia obsoleta entre renders)
   const [selToken, setSelToken] = useState<string | null>(() => readStoredSelection());
-  const selected = useMemo(() => resolveSelectedSession(selToken, sessions), [selToken, sessions]);
+  const [pinned, setPinned] = useState(false);
+  const candidate = useMemo(() => resolveSelectedSession(selToken, sessions), [selToken, sessions]);
+  const selected = pinned && candidate && selectionToken(candidate.agent, candidate.pane.paneId) !== selToken
+    ? null : candidate;
   const selectedKey = selected ? selectionToken(selected.agent, selected.pane.paneId) : "";
+  // Pin the initial fallback so status reordering cannot redirect the composer.
+  useEffect(() => {
+    if (selectedKey && !pinned) {
+      setPinned(true);
+      setSelToken(selectedKey);
+    }
+  }, [selectedKey, pinned]);
   // phone strip: keep the selected session's chip in view when the selection changes elsewhere (drawer, palette)
   const stripRef = useRef<HTMLElement>(null);
   useEffect(() => {
@@ -279,6 +284,7 @@ export default function AgentsSpaces({ agents, onOpen, onOpenPane, onToast, onOp
 
   const pickSession = (s: SpaceSession) => {
     const token = selectionToken(s.agent, s.pane.paneId);
+    setWaitingOnly(false);
     setSelToken(token);
     writeStoredSelection(token);
     if (!isDesktop) setDrawerOpen(false);
@@ -287,7 +293,7 @@ export default function AgentsSpaces({ agents, onOpen, onOpenPane, onToast, onOp
   // phone: a horizontal swipe steps through the strip's order, without wrapping at the ends
   const stripSessions = useMemo(() => statusGroups.flatMap((group) => group.sessions), [statusGroups]);
   const swipeRef = useSwipeNav<HTMLDivElement>({
-    enabled: !isDesktop && !drawerOpen && stripSessions.length > 1,
+    enabled: !isDesktop && !drawerOpen && !waitingOnly && stripSessions.length > 1,
     zoneSelector: SWIPE_ZONE_SELECTOR,
     onSwipe: (direction) => {
       const current = stripSessions.findIndex((s) => selectionToken(s.agent, s.pane.paneId) === selectedKey);
@@ -297,12 +303,9 @@ export default function AgentsSpaces({ agents, onOpen, onOpenPane, onToast, onOp
     },
   });
 
-  // Pulsar una carpeta filtra la lista Agents a sus sesiones y abre la primera; pulsarla otra vez quita el filtro
+  // Filtering is a preview. Only a session row commits the destination.
   const pickFolder = (hostKey: string, folder: SpaceFolder) => {
-    const same = folderFilter?.hostKey === hostKey && folderFilter.cwd === folder.cwd;
-    setFolderFilter(same ? null : { hostKey, cwd: folder.cwd, label: folder.basename });
-    const first = folder.sessions[0];
-    if (!same && first) pickSession(first);
+    setFolderFilter({ hostKey, cwd: folder.cwd, label: folder.basename });
   };
 
   const [launchMenu, setLaunchMenu] = useState(false);
@@ -328,11 +331,11 @@ export default function AgentsSpaces({ agents, onOpen, onOpenPane, onToast, onOp
   }, [sessions]);
 
   useEffect(() => {
-    if (!drawerOpen && !launchMenu) return;
-    const onKey = (e: KeyboardEvent) => { if (e.key === "Escape") { setDrawerOpen(false); setLaunchMenu(false); } };
+    if (!drawerOpen && !launchMenu && !waitingOnly) return;
+    const onKey = (e: KeyboardEvent) => { if (e.key === "Escape") { setDrawerOpen(false); setWaitingOnly(false); setLaunchMenu(false); } };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [drawerOpen, launchMenu]);
+  }, [drawerOpen, launchMenu, waitingOnly]);
 
   const sendLine = async () => {
     if (!selected || sendingRef.current) return;
@@ -402,6 +405,7 @@ export default function AgentsSpaces({ agents, onOpen, onOpenPane, onToast, onOp
 
   const sidebar = (
     <SpacesSidebar
+      waitingOnly={waitingOnly}
       hostGroups={hostGroups}
       statusGroups={statusGroups}
       selected={selected}
@@ -414,38 +418,42 @@ export default function AgentsSpaces({ agents, onOpen, onOpenPane, onToast, onOp
   );
 
   return (
-    <div className="flex min-h-0 flex-1 flex-col overflow-x-hidden">
-      <div className="flex shrink-0 items-center justify-between gap-3 border-b border-ink-line px-3 py-1.5 sm:px-4">
+    <div className="spaces-view flex min-h-0 flex-1 flex-col overflow-hidden">
+      <div className="flex shrink-0 items-center justify-between gap-1 px-2 py-1.5 sm:px-3">
         <div className="flex min-w-0 items-center gap-2">
           {!isDesktop && (
-            <button type="button" onClick={() => setDrawerOpen(true)} className="shrink-0 text-white/55 hover:text-white lg:hidden" aria-label="abrir lista de espacios">
+            <button type="button" onClick={() => setDrawerOpen(true)} className="glass-chip grid shrink-0 place-items-center text-white/80 lg:hidden" aria-label="abrir lista de espacios">
               <MenuIcon className="h-5 w-5" />
             </button>
           )}
-          <img src={`${import.meta.env.BASE_URL}logo.png`} alt="" className="h-5 w-5 shrink-0 object-contain" />
-          <h1 className="truncate text-sm font-semibold tracking-tight">Agents View</h1>
-          <span className="hidden shrink-0 font-mono text-[10px] text-white/40 sm:inline">
-            {sessions.length} {sessions.length === 1 ? "sesión" : "sesiones"}
-          </span>
+          <h1 className="hidden text-sm font-semibold sm:block">Sesiones <span className="ml-1 text-white/60">{listed.length}</span></h1>
+          <button type="button" aria-pressed={waitingOnly} title="Siguiente espera · elige una sesión"
+            onClick={() => {
+              setWaitingOnly(!waitingOnly);
+              if (!isDesktop) setDrawerOpen(true);
+            }}
+            className={`glass-chip whitespace-nowrap px-2 py-1 text-xs font-medium ${waitingOnly || waiting.length ? "text-amber-200 !border-amber-300/40 !bg-amber-300/10" : "text-white/65"}`}>
+            {waitingOnly ? "✕ " : ""}{waiting.length} {waiting.length === 1 ? "espera" : "esperas"}
+          </button>
         </div>
-        <div className="flex shrink-0 items-center gap-2">
+        <div className="flex shrink-0 items-center gap-1.5">
           <div className="relative">
             <button type="button" onClick={() => setLaunchMenu((open) => !open)} aria-expanded={launchMenu} title="abrir una sesión nueva"
-              className="rounded-lg border border-ink-line px-2.5 py-1 font-mono text-[10px] text-white/70 transition hover:border-accent/50 hover:text-accent">
-              + nueva
+              className="glass-chip px-2 py-1 text-xs text-white/80" aria-label="Nueva sesión">
+              +<span className="hidden sm:inline"> nueva</span>
             </button>
             {launchMenu && (
               <>
                 <div className="fixed inset-0 z-40" onClick={() => setLaunchMenu(false)} aria-hidden />
-                <ul className="absolute right-0 top-full z-50 mt-1 max-h-[60vh] w-56 overflow-y-auto rounded-lg border border-ink-line bg-ink-850 p-1 shadow-xl">
-                  {launchable.length === 0 && <li className="px-2 py-1.5 font-mono text-[10px] text-white/40">ningún agente disponible</li>}
+                <ul className="absolute -right-16 sm:right-0 top-full z-50 mt-1 max-h-[60vh] w-56 overflow-y-auto rounded-lg border border-ink-line bg-ink-850 p-1 shadow-xl">
+                  {launchable.length === 0 && <li className="px-2 py-1.5 font-mono text-[11px] text-white/65">ningún agente disponible</li>}
                   {launchable.map((a) => (
                     <li key={agentKey(a)}>
                       <button type="button" onClick={() => { setLaunchMenu(false); onOpen(a); }}
                         className="flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left font-mono text-[11px] text-white/80 hover:bg-accent/10 hover:text-white">
                         <AgentLogo id={a.id} logo={a.logo} online={a.online} className="h-4 w-4 shrink-0" />
                         <span className="min-w-0 flex-1 truncate">{a.name}</span>
-                        <span className="shrink-0 text-[10px] text-white/35">{a.host ?? "local"}</span>
+                        <span className="shrink-0 text-[11px] text-white/60">{a.host ?? "local"}</span>
                       </button>
                     </li>
                   ))}
@@ -457,8 +465,8 @@ export default function AgentsSpaces({ agents, onOpen, onOpenPane, onToast, onOp
         </div>
       </div>
 
-      {!isDesktop && sessions.length > 1 && (
-        <nav ref={stripRef} aria-label="cambiar de sesión" className="flex shrink-0 snap-x gap-1.5 overflow-x-auto overscroll-x-contain border-b border-ink-line bg-ink-900/70 px-2 py-1.5 backdrop-blur motion-safe:scroll-smooth [scrollbar-width:none]">
+      {!isDesktop && stripSessions.length > 0 && sessions.length > 1 && (
+        <nav ref={stripRef} aria-label="cambiar de sesión" className="flex shrink-0 snap-x gap-1.5 overflow-x-auto overscroll-x-contain px-2 pb-1 motion-safe:scroll-smooth [scrollbar-width:none]">
           {stripSessions.map((s) => {
             const key = selectionToken(s.agent, s.pane.paneId);
             const st = paneStatus(s.pane);
@@ -469,7 +477,7 @@ export default function AgentsSpaces({ agents, onOpen, onOpenPane, onToast, onOp
                 type="button"
                 onClick={() => pickSession(s)}
                 aria-current={active ? "true" : undefined}
-                title={`${s.agent.name} · ${statusLabel(st)}`}
+                title={`${hostKeyOf(s.agent)} · ${s.agent.name} · ${statusLabel(st)}`}
                 className={`flex min-h-11 shrink-0 snap-start items-center gap-1.5 rounded-xl border py-1 pl-1.5 pr-2.5 transition ${
                   active ? "border-accent/60 bg-accent/10 shadow-[0_0_14px_-4px] shadow-accent/70" : "border-ink-line bg-ink-850/50 active:bg-ink-850"
                 }`}
@@ -482,6 +490,7 @@ export default function AgentsSpaces({ agents, onOpen, onOpenPane, onToast, onOp
                   dotClassName={`${DOT_CLS[statusTone(st)]} ${st === "working" ? "motion-safe:animate-pulse" : ""}`}
                 />
                 <span className={`max-w-[112px] truncate font-mono text-[11px] ${active ? "text-white" : "text-white/70"}`}>{sessionDisplayName(s)}</span>
+                {s.agent.host && <span className="max-w-24 truncate text-[11px] text-sky-200">{s.agent.host}</span>}
                 <span className="sr-only">{statusLabel(st)}</span>
               </button>
             );
@@ -491,18 +500,18 @@ export default function AgentsSpaces({ agents, onOpen, onOpenPane, onToast, onOp
 
       <div className="relative flex min-h-0 flex-1">
         {isDesktop && (
-          <aside className="flex w-[260px] shrink-0 flex-col border-r border-ink-line bg-ink-850/30">
+          <aside className="flex w-[clamp(232px,19vw,300px)] shrink-0 flex-col py-2 pl-2.5">
             {sidebar}
           </aside>
         )}
 
         {!isDesktop && drawerOpen && (
           <>
-            <div className="fixed inset-0 z-30 bg-black/55 lg:hidden" onClick={() => setDrawerOpen(false)} aria-hidden />
-            <aside className="fixed inset-y-0 left-0 z-40 flex w-[min(340px,92vw)] flex-col border-r border-ink-line bg-ink-850/98 pb-[env(safe-area-inset-bottom)] pl-[env(safe-area-inset-left)] pt-[env(safe-area-inset-top)] backdrop-blur lg:hidden">
+            <div className="fixed inset-0 z-30 bg-black/55 lg:hidden" onClick={() => { setDrawerOpen(false); setWaitingOnly(false); }} aria-hidden />
+            <aside className="fixed inset-y-0 left-0 z-40 flex w-[min(340px,92vw)] flex-col border-r border-ink-line space-drawer bg-ink-900 p-2 pb-[env(safe-area-inset-bottom)] pl-[env(safe-area-inset-left)] pt-[env(safe-area-inset-top)] lg:hidden">
               <div className="flex shrink-0 items-center justify-between border-b border-ink-line px-3 py-2">
-                <span className="font-mono text-[10px] uppercase tracking-wider text-white/40">Sesiones</span>
-                <button type="button" aria-label="cerrar lista de espacios" onClick={() => setDrawerOpen(false)} className="text-white/45 hover:text-white">
+                <span className="font-mono text-[11px] uppercase tracking-wider text-white/65">Sesiones</span>
+                <button type="button" aria-label="cerrar lista de espacios" onClick={() => { setDrawerOpen(false); setWaitingOnly(false); }} className="text-white/65 hover:text-white">
                   <CloseIcon className="h-5 w-5" />
                 </button>
               </div>
@@ -532,9 +541,15 @@ export default function AgentsSpaces({ agents, onOpen, onOpenPane, onToast, onOp
                   onOpenPath={onOpenPath}
                 />
               </div>
-              <div data-swipe-zone className="shrink-0 border-t border-ink-line px-3 py-2 pb-[max(0.5rem,env(safe-area-inset-bottom))] sm:px-4">
-                <KeyStrip className="mb-2" onKey={(k) => void pressKey(k)} />
-                <div className="flex gap-2">
+              <div data-swipe-zone className="space-compose glass-chrome mx-2 mb-2 shrink-0 rounded-2xl px-2 py-1.5 sm:mx-3">
+                <div className="mb-1 flex min-w-0 items-center gap-2 px-1 text-xs">
+                  <span className="shrink-0 text-white/65">Para</span>
+                  <span className="max-w-[32%] truncate font-mono text-sky-200">{hostKeyOf(sessionForTile.agent)}</span>
+                  <strong className="truncate">{sessionDisplayName(sessionForTile)}</strong>
+                  <span className="ml-auto max-w-[26%] truncate font-mono text-[11px] text-white/60">{sessionForTile.pane.paneId}</span>
+                </div>
+                <KeyStrip className="mb-1" onKey={(k) => void pressKey(k)} />
+                <div className="flex gap-1 sm:gap-2">
                   <input ref={fileRef} type="file" accept="image/*,application/pdf,.pdf,audio/*,.mp3,.m4a,.wav" className="hidden"
                     onChange={(e) => { const f = e.target.files?.[0]; if (f) void attachFile(f); e.target.value = ""; }} />
                   <button type="button" onClick={() => fileRef.current?.click()} disabled={uploading} className={TOOL_BTN}
@@ -546,7 +561,7 @@ export default function AgentsSpaces({ agents, onOpen, onOpenPane, onToast, onOp
                     value={lineText}
                     onChange={(e) => setLineText(e.target.value)}
                     spellCheck={false}
-                    placeholder={`Escribe y Enter para enviar a ${sessionDisplayName(sessionForTile)}…`}
+                    aria-label="Mensaje a la sesión" placeholder="Mensaje…"
                     disabled={sending}
                     onKeyDown={(e) => {
                       if (e.key === "Enter") {
@@ -555,8 +570,10 @@ export default function AgentsSpaces({ agents, onOpen, onOpenPane, onToast, onOp
                         void sendLine();
                       }
                     }}
-                    className="min-w-0 flex-1 rounded-lg border border-ink-line bg-ink-850/60 px-2.5 py-2 font-mono text-[11px] text-white placeholder:text-white/25 focus:border-accent/50 focus:outline-none"
+                    className="glass-field min-w-0 flex-1 px-3 py-2 text-base text-white placeholder:text-white/60 sm:text-sm"
                   />
+                  <button type="button" aria-label="Enviar mensaje" disabled={!lineText.trim() || sending || uploading}
+                    onClick={() => void sendLine()} className="agent-send px-3">↑<span className="ml-1 hidden text-xs sm:inline">Enviar</span></button>
                   <button type="button" onClick={() => bumpFont(-1)} disabled={fontPx <= FONT_MIN} className={TOOL_BTN} aria-label="letra más pequeña" title={`letra más pequeña (${fontPx}px)`}>A−</button>
                   <button type="button" onClick={() => bumpFont(1)} disabled={fontPx >= FONT_MAX} className={TOOL_BTN} aria-label="letra más grande" title={`letra más grande (${fontPx}px)`}>A+</button>
                   <button
@@ -568,13 +585,10 @@ export default function AgentsSpaces({ agents, onOpen, onOpenPane, onToast, onOp
                   </button>
                 </div>
               </div>
-              <footer data-swipe-zone className="shrink-0 border-t border-ink-line px-4 py-1.5 font-mono text-[10px] text-white/40">
-                {sessionForTile.agent.host ?? "This computer"} · {sessions.length} sesiones
-              </footer>
             </>
           ) : (
             <div className="flex flex-1 flex-col items-center justify-center gap-3 px-6 text-center">
-              <p className="font-mono text-[11px] text-white/40">Sin sesiones en tmux — abre un agente para empezar.</p>
+              <p className="font-mono text-[11px] text-white/65">{sessions.length ? "Elige una sesión para continuar" : "Sin sesiones en este ámbito"}</p>
               {openable && (
                 <button
                   type="button"

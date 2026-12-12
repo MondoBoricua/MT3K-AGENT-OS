@@ -19,7 +19,7 @@ export function PathPreviewCard({ preview, cardRef }: { preview: PathPreview | n
   const { path, host, data, x, y } = preview;
   const name = path.split(/[\\/]/).filter(Boolean).pop() || path;
   return createPortal(<div ref={cardRef} role="tooltip" style={previewPlacement(x, y, 560, height, window.innerWidth, window.innerHeight)}
-    className="path-preview fixed z-[100] overflow-hidden rounded-xl border border-ink-line bg-ink-900 p-3 text-xs text-white/90 shadow-2xl">
+    className="fixed z-[100] overflow-hidden rounded-xl border border-ink-line bg-ink-900 p-3 text-xs text-white/90 shadow-2xl">
     <div className="mb-2 truncate font-mono font-semibold">{name}</div>
     {data.kind === "missing" ? <p>no existe o no es accesible</p> : data.kind === "directory" ? <>
       {data.entries.map((entry) => <div key={entry.name} className="truncate font-mono leading-5">{entry.dir ? "▸ " : "  "}{entry.name}</div>)}
