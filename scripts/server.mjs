@@ -1356,7 +1356,7 @@ async function composeLaunchCommand({ def, agentId, bin, isShell, cwd, fresh }) 
 const HERDR_FALLBACK_NO_CORE = "herdr no está corriendo; se abrió en tmux";
 const HERDR_FALLBACK_NOT_INSTALLED = "herdr no está instalado; se abrió en tmux";
 const HERDR_FALLBACK_WIN_ENV = "herdr no admite variables de entorno en Windows; se abrió en tmux";
-async function launchInHerdr({ agentId, session, cwd, cmd, launchEnvPairs, resumed, reason, firstPrompt }) {
+async function launchInHerdr({ agentId, session, cwd, cmd, launchEnvPairs, resumed, reason, firstPrompt, mayDeliver = () => true }) {
   if (IS_WIN && launchEnvPairs.length) return { fallback: HERDR_FALLBACK_WIN_ENV };
   const argv = herdrLaunchArgv({ cmd, path: await agentPath(), platform: process.platform });
   const made = await herdrLauncher.launch({ agentId, cwd, argv });
@@ -1383,7 +1383,7 @@ async function launchInHerdr({ agentId, session, cwd, cmd, launchEnvPairs, resum
       const sent = await herdrPanes.send(paneId, firstPrompt.trim());
       if (sent.ok) markPaneTurnStarted(paneId);
       logEvent(`first-prompt · ${agentId} · herdr · "${firstPrompt.slice(0, 60).replace(/\s+/g, " ").trim()}"`);
-    })().catch(() => {});
+    })().catch((error) => logEvent(`first-prompt · ${agentId} · herdr · failed: ${error?.name ?? "error"}`));
   }
   markPaneLaunched(paneId);
   logEvent(`launch · ${agentId} · ${session} · ${cleanCwd} · resumed=${resumed} · herdr(${made.via})`);
@@ -1430,7 +1430,7 @@ async function launchLocalSession(
   let fallback = "";
   const launchChoice = allowHerdr ? await readLaunchBackend() : null;
   if (launchChoice?.backend === "herdr") {
-    const viaHerdr = await launchInHerdr({ agentId, session, cwd, cmd, launchEnvPairs, resumed, reason, firstPrompt });
+    const viaHerdr = await launchInHerdr({ agentId, session, cwd, cmd, launchEnvPairs, resumed, reason, firstPrompt, mayDeliver });
     if (viaHerdr.result) {
       if (ownsResumeReservation) setTimeout(() => resumeLaunchReservations.delete(resumeReservation), RESUME_HOLD_MS);
       return viaHerdr.result;
@@ -3185,8 +3185,9 @@ async function deviceApi(req, res, path) {
       if (!auth.local) return sendJSON(res, 403, { ok: false, err: "solo se puede cambiar desde el propio equipo" });
       if (typeof input.required !== "boolean") return sendJSON(res, 400, { ok: false, err: "required debe ser true o false" });
       writeFileSync(DEVICE_GATE_FILE, JSON.stringify({ required: input.required }), { mode: 0o600 });
+      const turningOn = input.required && !deviceGateRequired;
       deviceGateRequired = input.required;
-      if (input.required) {
+      if (turningOn) {
         for (const stream of [...anonymousStreams]) stream.destroy();
         // web tools are separate servers; whoever was inside them comes back through the gate
         for (const socket of [...webToolSockets]) socket.destroy();
