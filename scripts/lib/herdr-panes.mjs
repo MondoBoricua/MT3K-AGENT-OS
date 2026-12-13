@@ -101,6 +101,10 @@ export function toPane(row, tildify = (p) => p) {
     ...(row.title ? { title: row.title } : {}),
     ...(row.statusMs !== undefined ? { activeMs: row.statusMs } : {}),
     ...(Number.isInteger(row.turn) && row.turn >= 0 ? { turn: row.turn } : {}), // contador de turnos de hc: el panel detecta turnos cortos entre dos polls
+  // delegación: mismo criterio que parseHcLs (ADDRESS_RE); si no cuadra, no se expone al panel
+    ...(typeof row.parent === "string" && /^t[0-9]{1,6}[a-z]?$/.test(row.parent)
+      ? { parentPaneId: `hc:${row.parent}` }
+      : {}),
     ...(row.killable ? { killable: true } : {}), // solo los terminales que abrió el panel (etiqueta mt3k.panel=1)
     status,
     waiting: status === "blocked",

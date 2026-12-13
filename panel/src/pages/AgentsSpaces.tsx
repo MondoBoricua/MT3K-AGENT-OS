@@ -124,10 +124,22 @@ type SidebarProps = {
 function SpacesSidebar({ waitingOnly, hostGroups, statusGroups, selected, nowMs, folderFilter, onPickFolder, onClearFolder, onPickSession }: SidebarProps) {
   const [query, setQuery] = useState("");
   const searching = Boolean(query.trim());
-  const results = useMemo(() => searching
-    ? statusGroups.map(group => ({ ...group, sessions: searchSessions(group.sessions, query) }))
-      .filter(group => group.sessions.length > 0)
-    : statusGroups, [query, searching, statusGroups]);
+  // Al buscar, se rearma el árbol: un hijo cuyo padre no coincide queda al nivel raíz
+  const results = useMemo(() => {
+    if (!searching) return statusGroups;
+    const flat = statusGroups.flatMap((group) => group.sessions);
+    return buildStatusGroups(searchSessions(flat, query));
+  }, [query, searching, statusGroups]);
+  // Índice rápido para resolver el nombre del padre en filas anidadas (lectores de pantalla)
+  const sessionByHostPane = useMemo(() => {
+    const m = new Map<string, SpaceSession>();
+    for (const g of results) {
+      for (const row of g.sessions) {
+        m.set(`${hostKeyOf(row.agent)}|${row.pane.paneId}`, row);
+      }
+    }
+    return m;
+  }, [results]);
   const selKey = selected ? selectionToken(selected.agent, selected.pane.paneId) : "";
   return (
     <div className="flex h-full min-h-0 flex-col gap-2">
@@ -220,6 +232,12 @@ function SpacesSidebar({ waitingOnly, hostGroups, statusGroups, selected, nowMs,
                   const active = key === selKey;
                   const ago = formatAgo(s.pane.activeMs, nowMs);
                   const name = sessionDisplayName(s);
+                  const depth = s.nestDepth ?? 0;
+                  const parentId = s.pane.parentPaneId?.trim();
+                  const parentRow =
+                    depth > 0 && parentId
+                      ? sessionByHostPane.get(`${hostKeyOf(s.agent)}|${parentId}`)
+                      : undefined;
                   // un shell suele titularse con su carpeta: no se repite
                   const summary = s.pane.title && s.pane.title.toLowerCase() !== name.toLowerCase() ? s.pane.title : "";
                   return (
@@ -229,9 +247,13 @@ function SpacesSidebar({ waitingOnly, hostGroups, statusGroups, selected, nowMs,
                         aria-current={active || undefined}
                         onClick={() => onPickSession(s)}
                         title={`${hostKeyOf(s.agent)} · ${s.agent.name} · ${statusLabel(st)}`}
-                        className={`flex w-full min-w-0 items-center gap-2 rounded-xl border px-1.5 py-1.5 text-left transition max-lg:min-h-12 ${
+                        className={`flex w-full min-w-0 items-center gap-2 rounded-xl border py-1.5 text-left transition max-lg:min-h-12 ${
+                          depth > 0 ? "space-session-nested pl-1.5 pr-1.5" : "px-1.5"
+                        } ${
                           active ? "space-selected" : "border-transparent hover:border-ink-line hover:bg-ink-850/60"
                         }`}
+                        style={depth > 0 ? { paddingInlineStart: `${10 + depth * 14}px` } : undefined}
+                        data-nest-depth={depth || undefined}
                       >
                         <AgentAvatar
                           id={s.agent.id}
@@ -249,6 +271,9 @@ function SpacesSidebar({ waitingOnly, hostGroups, statusGroups, selected, nowMs,
                           </span>
                           <span title={summary || undefined} className="truncate font-mono text-[11px] text-white/65">{summary || s.agent.name}</span>
                           <span className="sr-only">{statusLabel(st)}</span>
+                          {parentRow ? (
+                            <span className="sr-only">delegada por {sessionDisplayName(parentRow)}</span>
+                          ) : null}
                         </span>
                       </button>
                     </li>

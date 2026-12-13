@@ -13,6 +13,7 @@ export interface PaneRef {
   waiting?: boolean;
   status?: "working" | "blocked" | "idle" | "done";
   turn?: number; // contador de turnos (solo terminales de Herdr)
+  parentPaneId?: string; // terminal padre en Herdr (`hc:…`); mismo espacio de ids que paneId
   statusRule?: string;
   statusSource?: "manifest" | "heuristic" | "herdr";
   backend?: "herdr"; // ausente = tmux

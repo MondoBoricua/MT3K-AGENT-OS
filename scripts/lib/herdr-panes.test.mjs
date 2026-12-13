@@ -24,6 +24,12 @@ const AGENTS = [
   { id: "shell", name: "Terminal", online: true, running: false, panes: [] },
 ];
 
+test("toPane: parentPaneId solo si la fila trae parent validado", () => {
+  assert.equal(toPane(ROWS[1], tildify).parentPaneId, undefined);
+  assert.equal(toPane({ ...ROWS[1], parent: "t4" }, tildify).parentPaneId, "hc:t4");
+  assert.equal(toPane({ ...ROWS[1], parent: "bogus!" }, tildify).parentPaneId, undefined);
+});
+
 test("toPane: forma del pane, label where||name||address y cwd tildificado", () => {
   assert.deepEqual(toPane(ROWS[1], tildify), {
     paneId: "hc:t9", label: "PROJ / 1", window: "t9", cwd: "~/proj", backend: "herdr", turn: 3,

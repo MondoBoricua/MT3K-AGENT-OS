@@ -6,6 +6,8 @@ import {
   basenamePath,
   buildHostGroups,
   buildStatusGroups,
+  orderSessionsWithNesting,
+  resolveParentKeys,
   compareSessions,
   flattenSessions, sessionScope,
   folderAccentColor,
@@ -92,6 +94,80 @@ test("buildHostGroups groups by host then folder", () => {
   assert.equal(folderHasBlocked(groups[0].folders[0].sessions), true);
   assert.equal(groups[1].hostKey, "o2");
   assert.equal(groups[1].folders[0].basename, "a");
+});
+
+test("resolveParentKeys: padre presente, ausente, nieto, ciclo y otro host", () => {
+  const parent = { agent: agent("a", undefined, []), pane: pane("hc:t1", "/w", { status: "working" }) };
+  const child = {
+    agent: agent("b", undefined, []),
+    pane: pane("hc:t2", "/w/x", { status: "idle", parentPaneId: "hc:t1" }),
+  };
+  const grand = {
+    agent: agent("c", undefined, []),
+    pane: pane("hc:t3", "/w", { status: "blocked", parentPaneId: "hc:t2" }),
+  };
+  const orphan = {
+    agent: agent("d", undefined, []),
+    pane: pane("hc:t9", "/z", { parentPaneId: "hc:gone" }),
+  };
+  const localParent = { agent: agent("loc", undefined, []), pane: pane("hc:t1", "/local") };
+  const remoteMisParent = {
+    agent: agent("e", "fold", []),
+    pane: pane("hc:t2", "/other", { parentPaneId: "hc:t1" }),
+  };
+  const a = { agent: agent("x", undefined, []), pane: pane("hc:ta", "/a", { parentPaneId: "hc:tb" }) };
+  const b = { agent: agent("y", undefined, []), pane: pane("hc:tb", "/b", { parentPaneId: "hc:ta" }) };
+  const all = [parent, child, grand, orphan, localParent, remoteMisParent, a, b];
+  const keys = resolveParentKeys(all);
+  assert.equal(keys.get("local|hc:t2"), "local|hc:t1");
+  assert.equal(keys.get("local|hc:t3"), "local|hc:t2");
+  assert.equal(keys.get("local|hc:t9"), null);
+  assert.equal(keys.get("fold|hc:t2"), null);
+  assert.equal(keys.get("local|hc:ta"), null);
+  assert.equal(keys.get("local|hc:tb"), null);
+});
+
+test("buildStatusGroups nests child under parent status group and order", () => {
+  const parent = { agent: agent("claude", undefined, []), pane: pane("hc:t1", "/os", { status: "working", name: "MT3K" }) };
+  const child = {
+    agent: agent("codex", undefined, []),
+    pane: pane("hc:t2", "/other", { status: "idle", name: "pairing", parentPaneId: "hc:t1" }),
+  };
+  const groups = buildStatusGroups([parent, child]);
+  assert.equal(groups.length, 1);
+  assert.equal(groups[0].title, "Trabajando");
+  assert.deepEqual(
+    groups.map((g) => g.sessions.map((s) => [s.pane.paneId, s.nestDepth])),
+    [[["hc:t1", 0], ["hc:t2", 1]]],
+  );
+});
+
+test("buildStatusGroups: tres niveles con estados distintos van al grupo del raíz", () => {
+  const p = { agent: agent("a", undefined, []), pane: pane("hc:t1", "/w", { status: "working" }) };
+  const c = {
+    agent: agent("b", undefined, []),
+    pane: pane("hc:t2", "/w", { status: "idle", parentPaneId: "hc:t1" }),
+  };
+  const g = {
+    agent: agent("c", undefined, []),
+    pane: pane("hc:t3", "/w", { status: "blocked", parentPaneId: "hc:t2" }),
+  };
+  const groups = buildStatusGroups([p, c, g]);
+  assert.equal(groups.length, 1);
+  assert.equal(groups[0].status, "working");
+  assert.deepEqual(
+    groups[0].sessions.map((s) => [s.pane.paneId, s.nestDepth]),
+    [["hc:t1", 0], ["hc:t2", 1], ["hc:t3", 2]],
+  );
+});
+
+test("orderSessionsWithNesting caps indent at two levels", () => {
+  const p = { agent: agent("a", undefined, []), pane: pane("hc:p", "/a", { status: "working" }) };
+  const c = { agent: agent("b", undefined, []), pane: pane("hc:c", "/b", { parentPaneId: "hc:p" }) };
+  const g = { agent: agent("c", undefined, []), pane: pane("hc:g", "/c", { parentPaneId: "hc:c" }) };
+  const keys = resolveParentKeys([p, c, g]);
+  const ordered = orderSessionsWithNesting([p, c, g], keys);
+  assert.deepEqual(ordered.map((s) => [s.pane.paneId, s.nestDepth]), [["hc:p", 0], ["hc:c", 1], ["hc:g", 2]]);
 });
 
 test("buildStatusGroups emits ordered sections with counts", () => {

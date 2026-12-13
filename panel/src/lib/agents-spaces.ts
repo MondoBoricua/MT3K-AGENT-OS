@@ -16,6 +16,18 @@ export function formatAgo(activeMs: number | undefined, nowMs: number): string {
 
 export type SpaceSession = { agent: AgentRow; pane: PaneRef };
 
+/** Sesión en la lista con sangría de árbol (0 = raíz, máx. 2) */
+export type NestedSpaceSession = SpaceSession & { nestDepth: number };
+
+/** Clave única por host + pane (evita emparejar `t1` local con `t1` remoto) */
+export function sessionHostPaneKey(agent: Pick<AgentRow, "host">, paneId: string): string {
+  return `${hostKeyOf(agent)}|${paneId}`;
+}
+
+export function sessionKey(s: SpaceSession): string {
+  return sessionHostPaneKey(s.agent, s.pane.paneId);
+}
+
 export type SpaceFolder = {
   cwd: string;
   basename: string;
@@ -155,7 +167,7 @@ export function buildHostGroups(agents: readonly AgentRow[]): SpaceHostGroup[] {
 export type StatusGroup = {
   status: PaneStatus;
   title: string;
-  sessions: readonly SpaceSession[];
+  sessions: readonly NestedSpaceSession[];
 };
 
 const GROUP_TITLE: Record<PaneStatus, string> = {
@@ -168,12 +180,105 @@ const GROUP_TITLE: Record<PaneStatus, string> = {
 
 const GROUP_ORDER: PaneStatus[] = ["blocked", "working", "done", "idle", "unknown"];
 
-/** Lista Agents: encabezados por estado con conteo */
+/** Mapa hijo → padre inmediato; ciclos y auto-padre → sin padre */
+export function resolveParentKeys(sessions: readonly SpaceSession[]): Map<string, string | null> {
+  const byPaneIdOnHost = new Map<string, SpaceSession>();
+  for (const s of sessions) {
+    byPaneIdOnHost.set(`${hostKeyOf(s.agent)}|${s.pane.paneId}`, s);
+  }
+  const parentOf = new Map<string, string | null>();
+  for (const s of sessions) {
+    const key = sessionKey(s);
+    const raw = s.pane.parentPaneId?.trim();
+    if (!raw || raw === s.pane.paneId) {
+      parentOf.set(key, null);
+      continue;
+    }
+    const parentKey = `${hostKeyOf(s.agent)}|${raw}`;
+    const hit = byPaneIdOnHost.get(parentKey);
+    parentOf.set(key, hit ? sessionKey(hit) : null);
+  }
+  const stable = new Map<string, string | null>();
+  for (const s of sessions) {
+    const key = sessionKey(s);
+    const immediate = parentOf.get(key) ?? null;
+    if (!immediate) {
+      stable.set(key, null);
+      continue;
+    }
+    const seen = new Set<string>([key]);
+    let cur: string | null = immediate;
+    let cycle = false;
+    while (cur) {
+      if (seen.has(cur)) {
+        cycle = true;
+        break;
+      }
+      seen.add(cur);
+      cur = parentOf.get(cur) ?? null;
+    }
+    stable.set(key, cycle ? null : immediate);
+  }
+  return stable;
+}
+
+/** Estado del grupo de la lista: el del ancestro raíz si está anidado; si no, el propio */
+export function statusForSessionList(
+  s: SpaceSession,
+  parentKeys: Map<string, string | null>,
+  byKey: ReadonlyMap<string, SpaceSession>,
+): PaneStatus {
+  let key = sessionKey(s);
+  let root: SpaceSession = s;
+  const seen = new Set<string>([key]);
+  for (;;) {
+    const pk = parentKeys.get(key) ?? null;
+    if (!pk || !byKey.has(pk) || seen.has(pk)) break;
+    seen.add(pk);
+    root = byKey.get(pk)!;
+    key = pk;
+  }
+  return paneStatus(root.pane);
+}
+
+/** Orden en árbol dentro de un bucket de estado (padre antes que hijos, sangría ≤ 2) */
+export function orderSessionsWithNesting(
+  bucket: readonly SpaceSession[],
+  parentKeys: Map<string, string | null>,
+): NestedSpaceSession[] {
+  const keysIn = new Set(bucket.map(sessionKey));
+  // Agrupamos hijos por padre una sola vez (evita escanear el bucket entero en cada visita)
+  const childrenByParent = new Map<string, SpaceSession[]>();
+  for (const c of bucket) {
+    const pk = parentKeys.get(sessionKey(c)) ?? null;
+    if (!pk) continue;
+    const list = childrenByParent.get(pk) ?? [];
+    list.push(c);
+    childrenByParent.set(pk, list);
+  }
+  const roots = bucket.filter((s) => {
+    const pk = parentKeys.get(sessionKey(s)) ?? null;
+    return !pk || !keysIn.has(pk);
+  });
+  const out: NestedSpaceSession[] = [];
+  const visit = (s: SpaceSession, depth: number) => {
+    const d = Math.min(depth, 2);
+    out.push({ ...s, nestDepth: d });
+    const kids = sortSessions(childrenByParent.get(sessionKey(s)) ?? []);
+    for (const child of kids) visit(child, depth + 1);
+  };
+  for (const root of sortSessions(roots)) visit(root, 0);
+  return out;
+}
+
+/** Lista Agents: encabezados por estado; hijos bajo el grupo de estado del padre */
 export function buildStatusGroups(sessions: readonly SpaceSession[]): StatusGroup[] {
-  const sorted = sortSessions(sessions);
+  if (sessions.length === 0) return [];
+  const parentKeys = resolveParentKeys(sessions);
+  const byKey = new Map(sessions.map((s) => [sessionKey(s), s]));
   const buckets = new Map<PaneStatus, SpaceSession[]>();
-  for (const s of sorted) {
-    const st = paneStatus(s.pane);
+  for (const s of sessions) {
+    const st = statusForSessionList(s, parentKeys, byKey);
     const list = buckets.get(st) ?? [];
     list.push(s);
     buckets.set(st, list);
@@ -181,7 +286,7 @@ export function buildStatusGroups(sessions: readonly SpaceSession[]): StatusGrou
   return GROUP_ORDER.filter((st) => (buckets.get(st)?.length ?? 0) > 0).map((st) => ({
     status: st,
     title: GROUP_TITLE[st],
-    sessions: buckets.get(st)!,
+    sessions: orderSessionsWithNesting(buckets.get(st)!, parentKeys),
   }));
 }
 
@@ -226,7 +331,7 @@ export function sessionScope(sessions: SpaceSession[], folder: { hostKey: string
 const searchable = (value: string) => value.normalize("NFD").replace(/\p{M}/gu, "").toLowerCase();
 
 /** Filter only the supplied scope, without indexing terminal output or draft text. */
-export function searchSessions(sessions: readonly SpaceSession[], query: string): readonly SpaceSession[] {
+export function searchSessions<T extends SpaceSession>(sessions: readonly T[], query: string): readonly T[] {
   const terms = searchable(query).trim().split(/\s+/);
   if (!terms[0]) return sessions;
   return sessions.filter(({ agent, pane }) => {

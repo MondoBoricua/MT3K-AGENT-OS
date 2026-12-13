@@ -201,6 +201,35 @@ html[data-glass="full"]:is([data-fleet="working"], [data-fleet="blocked"]) .bran
 /* agents view */
 .space-panel { scrollbar-width: thin; }
 .space-panel h2 { padding-inline: 4px; }
+/* Línea de árbol en Sesiones (delegaciones bajo el terminal padre, como en Herdr) */
+.space-session-nested {
+  position: relative;
+}
+.space-session-nested[data-nest-depth="1"]::before,
+.space-session-nested[data-nest-depth="2"]::before {
+  content: "";
+  position: absolute;
+  top: 50%;
+  width: 10px;
+  height: 1px;
+  background: rgb(255 255 255 / 0.22);
+  translate: 0 -50%;
+  pointer-events: none;
+}
+.space-session-nested[data-nest-depth="1"]::after,
+.space-session-nested[data-nest-depth="2"]::after {
+  content: "";
+  position: absolute;
+  top: 0;
+  bottom: 50%;
+  width: 1px;
+  background: rgb(255 255 255 / 0.18);
+  pointer-events: none;
+}
+.space-session-nested[data-nest-depth="1"]::before,
+.space-session-nested[data-nest-depth="1"]::after { left: 10px; }
+.space-session-nested[data-nest-depth="2"]::before,
+.space-session-nested[data-nest-depth="2"]::after { left: 24px; }
 .space-selected {
   background: linear-gradient(115deg, #ff59632b, #ffffff0d);
   box-shadow: inset 3px 0 #ff626d, inset 0 1px #ffffff14;
