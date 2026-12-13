@@ -40,8 +40,8 @@ const NAV = [
   { name: "Home", Icon: HomeIcon },
   { name: "Skills", Icon: SkillsIcon },
   { name: "Memory", Icon: MemoryIcon },
-  { name: "Knowledge Graph", Icon: GraphIcon },
-  { name: "Agents View", Icon: AgentsViewIcon },
+  { name: "Knowledge Graph", short: "Graph", Icon: GraphIcon },
+  { name: "Agents View", short: "Agents", Icon: AgentsViewIcon },
   { name: "Files", Icon: FilesIcon },
   { name: "Activity", Icon: ActivityIcon },
 ] as const;
@@ -331,7 +331,7 @@ export default function App() {
       {/* sidebar — static on lg, slide-in drawer on mobile */}
       <aside style={{ paddingTop: "calc(1rem + env(safe-area-inset-top))", paddingLeft: "calc(1rem + env(safe-area-inset-left))" }}
         className={`glass-chrome fixed inset-y-0 left-0 z-40 flex w-[228px] shrink-0 flex-col rounded-r-[22px] p-4 transition-transform ${navOpen ? "duration-[var(--dur-sheet)]" : "duration-200"} ease-[var(--ease-drawer)] motion-reduce:transition-none lg:my-2.5 lg:ml-2.5 lg:translate-x-0 lg:rounded-[22px] ${navHidden ? "lg:hidden" : "lg:static"} ${navOpen ? "translate-x-0" : "-translate-x-full"}`}>
-        <div className="mb-7 flex items-center justify-between">
+        <div className="mb-4 flex shrink-0 items-center justify-between">
           <div className="flex items-center gap-2.5">
             <div className="brand-live shrink-0">
               <div className="grid h-9 w-9 place-items-center overflow-hidden rounded-xl border border-white/15 bg-ink-900 shadow-[0_0_18px_-6px] shadow-accent">
@@ -346,20 +346,22 @@ export default function App() {
           <button onClick={() => setNavOpen(false)} className="text-white/40 hover:text-white lg:hidden"><CloseIcon className="h-5 w-5" /></button>
         </div>
 
-        <nav className="flex flex-col gap-1">
-          {NAV.map(({ name, Icon }) => (
+        <nav className="side-nav shrink-0">
+          {NAV.map(({ name, Icon, ...rest }) => (
             <button key={name} onClick={() => { setPage(name); setNavOpen(false); }} aria-current={page === name ? "page" : undefined}
-              className={`nav-item flex items-center gap-3 px-3 py-2 text-left text-sm ${page === name ? "" : "text-white/60 hover:bg-white/[0.06] hover:text-white"}`}>
-              <Icon className="h-[18px] w-[18px] shrink-0" /> {name}
+              title={name} className={`nav-item flex min-w-0 items-center gap-3 px-3 py-1.5 text-left text-sm ${page === name ? "" : "text-white/60 hover:bg-white/[0.06] hover:text-white"}`}>
+              <Icon className="h-[18px] w-[18px] shrink-0" />
+              <span className="nav-long truncate">{name}</span>
+              <span className="nav-short truncate">{"short" in rest ? rest.short : name}</span>
             </button>
           ))}
         </nav>
 
-        <div className="mt-7 mb-2 flex items-center justify-between">
+        <div className="mt-4 mb-2 flex shrink-0 items-center justify-between">
           <span className="font-mono text-[10px] uppercase tracking-wider text-white/35">Agents</span>
           <span className="font-mono text-[10px] text-emerald-300/70">{runningCount} live</span>
         </div>
-        <div className="flex flex-col gap-1.5 overflow-y-auto overscroll-contain">
+        <div className="flex min-h-0 flex-1 flex-col gap-1 overflow-y-auto overscroll-contain">
           {viewAgents.map((a) => {
             const sendable = (a.panes?.length ?? 0) > 0;
             const caps = a.capabilities;
@@ -371,7 +373,7 @@ export default function App() {
                 || !!a.webOff
                 || (caps.view?.supported && !!a.url && !sendable)
               : sendable || !!a.launchable || !!a.webPort || !!a.webOff;
-            const cls = `flex items-center gap-2.5 rounded-xl border px-3 py-1.5 text-left font-mono text-xs transition ${
+            const cls = `flex items-center gap-2.5 shrink-0 rounded-xl border px-3 py-1 text-left font-mono text-xs transition ${
               a.running ? "border-emerald-300/30 bg-emerald-400/[0.12] font-semibold text-white/90 shadow-[inset_0_1px_0_rgb(255_255_255/0.08)]" : a.online ? "border-white/[0.07] bg-white/[0.03] text-white/60" : "border-white/[0.05] text-white/30"
             } ${openable ? "cursor-pointer hover:border-accent/50 hover:bg-accent/10" : ""}`;
             // brand logo + a status dot at its corner (amber = waiting for input, green = working)
@@ -405,8 +407,8 @@ export default function App() {
             );
           })}
         </div>
-        <div className="mt-auto">
-          <div className="mb-3 flex gap-1.5 border-t border-white/[0.08] pt-3">
+        <div className="mt-2 shrink-0">
+          <div className="mb-2 flex gap-1.5 border-t border-white/[0.08] pt-2">
             {SOCIALS.map(({ name, href, Icon }) => (
               <a key={name} href={href} target="_blank" rel="noopener noreferrer" title={name}
                 className="grid h-8 flex-1 place-items-center rounded-lg border border-white/[0.08] bg-white/[0.03] text-white/50 transition hover:-translate-y-0.5 motion-reduce:hover:translate-y-0 hover:border-accent/50 hover:text-accent hover:shadow-[0_0_18px_-8px] hover:shadow-accent">
@@ -415,7 +417,7 @@ export default function App() {
             ))}
           </div>
           <button onClick={() => { setPage("Settings"); setNavOpen(false); }} aria-current={page === "Settings" ? "page" : undefined}
-            className={`nav-item flex w-full items-center gap-3 px-3 py-2 text-left text-sm ${page === "Settings" ? "" : "text-white/55 hover:bg-white/[0.06] hover:text-white"}`}>
+            className={`nav-item flex w-full items-center gap-3 px-3 py-1.5 text-left text-sm ${page === "Settings" ? "" : "text-white/55 hover:bg-white/[0.06] hover:text-white"}`}>
             <SettingsIcon className="h-[18px] w-[18px]" /> Settings
           </button>
         </div>
