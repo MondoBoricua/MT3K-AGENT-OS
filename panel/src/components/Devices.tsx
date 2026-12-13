@@ -104,7 +104,7 @@ export function Devices({ lanUrls }: Props) {
           ))}
         </div>
         <div className="flex flex-wrap gap-2">
-          <input value={label} onChange={(e) => setLabel(e.target.value)} maxLength={100} placeholder="nombre (opcional), p. ej. Fold de Mondo" aria-label="Nombre del dispositivo"
+          <input value={label} onChange={(e) => setLabel(e.target.value)} maxLength={100} placeholder="nombre (opcional), p. ej. mi teléfono" aria-label="Nombre del dispositivo"
             className="glass-field min-w-0 flex-1 px-3 py-2 font-mono text-base text-white placeholder:text-white/30 focus:border-accent/50 focus:outline-none sm:text-xs" />
           <button onClick={() => void create()} disabled={busy || scopes.length === 0}
             className="rounded-lg bg-accent/20 px-4 py-2 text-sm font-medium text-accent transition hover:bg-accent/30 disabled:opacity-40">crear código</button>
