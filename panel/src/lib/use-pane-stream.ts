@@ -1,5 +1,5 @@
 import { useEffect, useRef } from "react";
-import { getPane, getToken, type PaneEvent } from "./api";
+import { getPane, getToken, isDeviceToken, streamTicket, type PaneEvent } from "./api";
 
 export function usePaneStream(opts: {
   paneId: string | null;
@@ -46,12 +46,13 @@ export function usePaneStream(opts: {
       iv = setInterval(pull, 900);
     };
 
-    try {
-      const t = getToken(); // EventSource can't send headers → token rides the query string
-      const hq = host ? `&host=${encodeURIComponent(host)}` : "";
-      const tq = t ? `&t=${encodeURIComponent(t)}` : "";
-      const tickQ = tickMs !== undefined ? `&tick=${encodeURIComponent(String(tickMs))}` : "";
-      es = new EventSource(`/api/pane-stream?id=${encodeURIComponent(paneId)}${hq}${tq}&fmt=lines${tickQ}`);
+    // EventSource can't send headers. The master token rides the query string (legacy); a paired
+    // device never puts its token in a URL: it trades it for a single-use ticket per connection.
+    const hq = host ? `&host=${encodeURIComponent(host)}` : "";
+    const tickQ = tickMs !== undefined ? `&tick=${encodeURIComponent(String(tickMs))}` : "";
+    const streamUrl = `/api/pane-stream?id=${encodeURIComponent(paneId)}${hq}&fmt=lines${tickQ}`;
+    const open = (authQ: string) => {
+      es = new EventSource(streamUrl + authQ);
       es.onmessage = (e) => {
         if (!alive) return;
         const ev = JSON.parse(e.data) as PaneEvent;
@@ -75,9 +76,19 @@ export function usePaneStream(opts: {
         es = null;
         if (alive && !iv) poll();
       };
-    } catch {
-      poll();
-    }
+    };
+    const start = async () => {
+      try {
+        const t = getToken();
+        if (!isDeviceToken(t)) return open(t ? `&t=${encodeURIComponent(t)}` : "");
+        const ticket = await streamTicket(streamUrl);
+        if (!alive) return;
+        if (ticket) open(`&k=${encodeURIComponent(ticket)}`); else poll();
+      } catch {
+        if (alive && !iv) poll();
+      }
+    };
+    void start();
 
     return () => {
       alive = false;

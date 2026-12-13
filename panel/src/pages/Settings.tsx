@@ -6,6 +6,7 @@ import { fmt } from "../lib/ui";
 import { loadSoundSettings, saveSoundSettings, type SoundSettings } from "../lib/alert-sounds";
 import { playAlertSequence, unlockAudio } from "../lib/alert-audio";
 import { GLASS_MODES, getGlassMode, setGlassMode, type GlassMode } from "../lib/glass";
+import { Devices } from "../components/Devices";
 
 const REFRESH_KEY = "mt3k.refreshMs";
 const INTERVALS = [
@@ -424,6 +425,8 @@ export default function Settings({ manifest, onChanged }: { manifest: Manifest |
             {networkMsg && <p className="mt-2 font-mono text-[11px] text-white/55">{networkMsg}</p>}
           </div>
         </div>
+
+        <Devices lanUrls={network?.scope === "lan" ? network.urls : []} />
 
         <div className="surface p-5">
           <div className="mb-3 flex items-center gap-1.5 font-mono text-[11px] uppercase tracking-wider text-white/50"><span className="text-accent">✦</span> Alertas sonoras</div>

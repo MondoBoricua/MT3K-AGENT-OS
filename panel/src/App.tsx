@@ -1,6 +1,7 @@
 import { lazy, Suspense, useCallback, useEffect, useRef, useState } from "react";
 import type { Manifest, ProjectData } from "./types";
-import { refreshProject, getStatus, getToken, setToken, agentKey, type AgentRow, type SearchHit, type FocusProject } from "./lib/api";
+import { refreshProject, getStatus, getToken, setToken, agentKey, redeemPairing, type AgentRow, type SearchHit, type FocusProject } from "./lib/api";
+import { defaultDeviceLabel, formatPairCode, looksLikePairCode, normalizePairCode, takePairCode } from "./lib/pairing";
 import CommandPalette from "./components/CommandPalette";
 import { HomeIcon, SkillsIcon, MemoryIcon, GraphIcon, ActivityIcon, SettingsIcon, MenuIcon, CloseIcon, GitHubIcon, XIcon, LinkedInIcon, TikTokIcon, YouTubeIcon, MailIcon, AgentsViewIcon, FilesIcon } from "./components/icons";
 import AgentsView from "./pages/AgentsView";
@@ -81,6 +82,11 @@ export default function App() {
   const [pendingSel, setPendingSel] = useState<{ project: string; id: string } | null>(null);
   const [authNeeded, setAuthNeeded] = useState(false);
   const [tokenDraft, setTokenDraft] = useState("");
+  // a pairing link (#pair=CODE) or a code typed at the gate: this device asks for its own token
+  const [pairCode, setPairCode] = useState(takePairCode);
+  const [pairLabel, setPairLabel] = useState(() => defaultDeviceLabel(navigator.userAgent));
+  const [pairMsg, setPairMsg] = useState("");
+  const [pairing, setPairing] = useState(false);
   const prevAgents = useRef<Record<string, boolean>>({});
   const firstPoll = useRef(true);
   const alertState = useRef<AlertState | null>(null); // avisos sonoros: estado entre polls (null = aún sin primer snapshot)
@@ -112,8 +118,19 @@ export default function App() {
   useEffect(() => {
     if (!canMosaic && mosaicOpen) setMosaicOpen(false);
   }, [canMosaic, mosaicOpen]);
+  const confirmPairing = async () => {
+    if (pairing) return;
+    setPairing(true); setPairMsg("");
+    const reply = await redeemPairing(pairCode, pairLabel.trim());
+    setPairing(false);
+    if (!reply.ok || !reply.token) { setPairMsg(reply.err ?? "no se pudo emparejar"); return; }
+    setToken(reply.token);
+    setPairCode(""); setAuthNeeded(false);
+    window.dispatchEvent(new Event("mt3k:refresh-change"));
+  };
   const saveToken = () => {
     if (!tokenDraft.trim()) return;
+    if (looksLikePairCode(tokenDraft)) { setPairCode(normalizePairCode(tokenDraft)); setTokenDraft(""); setPairMsg(""); return; }
     setToken(tokenDraft.trim());
     setAuthNeeded(false); setTokenDraft("");
     window.dispatchEvent(new Event("mt3k:refresh-change")); // re-kick the status poll with the new token
@@ -527,19 +544,40 @@ export default function App() {
       )}
 
       {/* token gate — shows when the server requires MT3K_TOKEN and ours is missing/wrong */}
-      {authNeeded && (
+      {pairCode && (
+        <div className="fixed inset-0 z-[81] grid place-items-center bg-black/70 backdrop-blur-sm" role="dialog" aria-modal="true" aria-labelledby="pair-title">
+          <div className="glass-pop w-[min(380px,92%)] rounded-[22px] p-5">
+            <div id="pair-title" className="mb-1 font-mono text-sm font-semibold">Emparejar este dispositivo</div>
+            <p className="mb-3 font-mono text-[11px] text-white/55">Código <span className="text-white/85">{formatPairCode(pairCode)}</span>. Este navegador recibe su propio acceso, con los permisos que eligió el dueño del panel, y se puede revocar desde Settings.</p>
+            {getToken() && <p className="mb-3 font-mono text-[11px] text-amber-300/80">Este navegador ya tiene un acceso guardado; al emparejar se reemplaza.</p>}
+            <label className="mb-1 block font-mono text-[10px] uppercase tracking-wider text-white/45" htmlFor="pair-label">Nombre del dispositivo</label>
+            <input id="pair-label" value={pairLabel} onChange={(e) => setPairLabel(e.target.value)} maxLength={100} autoFocus
+              onKeyDown={(e) => { if (e.key === "Enter") void confirmPairing(); }}
+              className="mb-3 w-full rounded-lg border border-ink-line bg-ink-850/60 px-3 py-2 font-mono text-sm text-white placeholder:text-white/30 focus:border-accent/50 focus:outline-none" />
+            <div className="flex gap-2">
+              <button onClick={() => { setPairCode(""); setPairMsg(""); }} className="flex-1 rounded-lg border border-white/10 px-4 py-2 text-sm text-white/70 transition hover:border-white/25">cancelar</button>
+              <button onClick={() => void confirmPairing()} disabled={pairing}
+                className="flex-1 rounded-lg bg-accent/20 px-4 py-2 text-sm font-medium text-accent transition hover:bg-accent/30 disabled:opacity-40">
+                {pairing ? "emparejando…" : "emparejar"}
+              </button>
+            </div>
+            {pairMsg && <p className="mt-2 text-center font-mono text-[11px] text-amber-300/80" role="alert">{pairMsg}</p>}
+          </div>
+        </div>
+      )}
+      {authNeeded && !pairCode && (
         <div className="fixed inset-0 z-[80] grid place-items-center bg-black/70 backdrop-blur-sm">
           <div className="glass-pop w-[min(360px,90%)] rounded-[22px] p-5">
-            <div className="mb-1 font-mono text-sm font-semibold">🔐 Token requerido</div>
-            <p className="mb-3 font-mono text-[11px] text-white/45">Este servidor corre con MT3K_TOKEN. Pégalo una vez y queda guardado en este navegador.</p>
-            <input value={tokenDraft} onChange={(e) => setTokenDraft(e.target.value)} type="password" placeholder="token…" autoFocus
+            <div className="mb-1 font-mono text-sm font-semibold">🔐 Acceso requerido</div>
+            <p className="mb-3 font-mono text-[11px] text-white/45">Este panel pide acceso. Escribe el código de emparejamiento que te dio el dueño, o pega el token del servidor. Queda guardado en este navegador.</p>
+            <input value={tokenDraft} onChange={(e) => setTokenDraft(e.target.value)} type="password" placeholder="código o token…" autoFocus
               onKeyDown={(e) => { if (e.key === "Enter") saveToken(); }}
               className="mb-3 w-full rounded-lg border border-ink-line bg-ink-850/60 px-3 py-2 font-mono text-sm text-white placeholder:text-white/30 focus:border-accent/50 focus:outline-none" />
             <button onClick={saveToken} disabled={!tokenDraft.trim()}
               className="w-full rounded-lg bg-accent/20 px-4 py-2 text-sm font-medium text-accent transition hover:bg-accent/30 disabled:opacity-40">
               guardar y conectar
             </button>
-            {getToken() && <p className="mt-2 text-center font-mono text-[10px] text-amber-300/70">el token guardado fue rechazado — verifica y vuelve a pegarlo</p>}
+            {getToken() && <p className="mt-2 text-center font-mono text-[10px] text-amber-300/70">el acceso guardado fue rechazado o revocado: vuelve a emparejar o pega el token</p>}
           </div>
         </div>
       )}

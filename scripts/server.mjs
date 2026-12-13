@@ -48,6 +48,9 @@ import { fileURLToPath } from "node:url";
 import { homedir, userInfo, networkInterfaces, loadavg, cpus, totalmem, freemem } from "node:os";
 import { spawn, spawnSync, execFile } from "node:child_process";
 import { sessionCookie } from "./lib/web-session.mjs";
+import { createDevices } from "./lib/devices.mjs";
+import { createFileStore } from "./lib/device-store.mjs";
+import { requiredScope } from "./lib/device-policy.mjs";
 import { createStaticCompressor } from "./lib/static-compress.mjs";
 import { resolveInside } from "./lib/static-path.mjs";
 import { keyArgs } from "./lib/keys.mjs";
@@ -1558,7 +1561,9 @@ async function api(req, res, path) {
   if (path === "/api/agents") {
     // flat=1 → this host only (what federating peers request; also stops any federation loop)
     const flat = new URL(req.url, "http://x").searchParams.get("flat");
-    return sendJSON(res, 200, { agents: flat ? await herdrPanes.applyTo(await detectAgents()) : await federatedAgents() });
+    // a paired device sees this host only: its token is never spent on federated panels
+    const localOnly = flat || req.auth?.kind === "device";
+    return sendJSON(res, 200, { agents: localOnly ? await herdrPanes.applyTo(await detectAgents()) : await federatedAgents() });
   }
   if (path === "/api/discover") return sendJSON(res, 200, { repos: discover() });
 
@@ -1585,7 +1590,7 @@ async function api(req, res, path) {
   if (path === "/api/status") {
     const mf = join(ROOT, "panel", "public", "data", "manifest.json");
     return sendJSON(res, 200, {
-      agents: await federatedAgents(),
+      agents: req.auth?.kind === "device" ? await herdrPanes.applyTo(await detectAgents()) : await federatedAgents(),
       uptimeMs: Date.now() - START,
       graphify: await graphifyVersion(),
       skills: readSkills().length,
@@ -2988,12 +2993,158 @@ const fromTrustedNet = (req) => {
   return LOOPBACK_RE.test(ip) || TRUST_CIDRS.some((c) => ipInCidr(ip, c));
 };
 
-const authorized = (req) => {
-  if (!TOKEN) return true;
-  if (fromTrustedNet(req)) return true;
-  if (req.headers.authorization === `Bearer ${TOKEN}`) return true;
-  return new URL(req.url, "http://x").searchParams.get("t") === TOKEN;
+// ── paired devices ──────────────────────────────────────────────────────────────────────────
+// A phone or tablet gets its own revocable token with a narrow set of scopes (read | run |
+// terminal) instead of the master token. Devices only ever act on THIS host: nothing of theirs
+// is forwarded to federated panels. Tokens and codes are stored hashed in data/devices.json.
+const devices = createDevices({
+  store: createFileStore(join(ROOT, "data", "devices.json")),
+  log: (event, info) => logEvent(`${event} · ${info?.id ?? ""}`),
+});
+// "require a paired device": an owner-set switch that closes the panel to anonymous clients
+// outside loopback / trusted subnets even without MT3K_TOKEN. Missing file = off (today's
+// behavior); an unreadable one = on, so a damaged file never opens the panel.
+const DEVICE_GATE_FILE = join(ROOT, "data", "device-gate.json");
+let deviceGateRequired = (() => {
+  if (!existsSync(DEVICE_GATE_FILE)) return false;
+  try { return JSON.parse(readFileSync(DEVICE_GATE_FILE, "utf8")).required !== false; } catch { return true; }
+})();
+const gateEffective = () => Boolean(TOKEN) || deviceGateRequired;
+const gateState = () => ({ required: deviceGateRequired, tokenSet: Boolean(TOKEN), effective: gateEffective() });
+
+const DEVICE_TOKEN_RE = /^mt3k_dev_[a-f0-9]{64}$/;
+const DEVICE_STREAM_PATH = "/api/pane-stream";
+const bearerOf = (req) => /^Bearer (.+)$/.exec(req.headers.authorization || "")?.[1] ?? null;
+// the machine's own browser: loopback socket AND a literal Host (see the DNS-rebinding note above)
+const isLocalRequest = (req) => LOOPBACK_RE.test(req.socket?.remoteAddress || "") && fromTrustedNet(req);
+// a stream ticket is bound to the exact request it was minted for (path + every parameter but k)
+const ticketResource = (url) => {
+  const params = new URLSearchParams(url.searchParams);
+  params.delete("k");
+  params.sort();
+  return `GET ${url.pathname}?${params}`;
 };
+// browsers send Origin on cross-site requests; tools and federating panels send none
+const sameOrigin = (req) => {
+  const origin = req.headers.origin;
+  if (!origin) return true;
+  try { return new URL(origin).host === req.headers.host; } catch { return false; }
+};
+
+// Who is asking. null = not allowed in. Throws DeviceError("store_unavailable") when the device
+// store cannot be read. An explicit credential is judged first: a device token never widens into
+// "open" or "trusted" because of where it comes from, and it never rides a URL (only the master
+// token keeps the legacy ?t=).
+function authContext(req) {
+  const url = new URL(req.url, "http://x");
+  const local = isLocalRequest(req);
+  const bearer = bearerOf(req);
+  if (bearer && TOKEN && bearer === TOKEN) return { kind: "owner", local };
+  if (bearer && DEVICE_TOKEN_RE.test(bearer)) {
+    const device = devices.authenticate(bearer);
+    return device ? { kind: "device", device, local: false } : null;
+  }
+  if (url.pathname === DEVICE_STREAM_PATH && url.searchParams.has("k")) {
+    const device = devices.consumeTicket(url.searchParams.get("k"), ticketResource(url));
+    return device ? { kind: "device", device, local: false } : null;
+  }
+  if (!gateEffective()) return { kind: "open", local };
+  if (fromTrustedNet(req)) return { kind: "trusted", local };
+  if (TOKEN && url.searchParams.get("t") === TOKEN) return { kind: "owner", local };
+  return null;
+}
+// full (non-device) access — what the web proxies and their WebSocket upgrades ask for
+const authorized = (req) => {
+  try { const ctx = authContext(req); return ctx !== null && ctx.kind !== "device"; } catch { return false; }
+};
+// offers, scopes and revocation: the master token, or the machine itself. Never "open" or a trusted subnet.
+const canManageDevices = (ctx) => ctx.kind === "owner" || (ctx.kind !== "device" && ctx.local);
+
+const DEVICE_ERRORS = {
+  pairing_invalid: [400, "código de emparejamiento no válido"],
+  pairing_expired: [400, "el código caducó; crea uno nuevo"],
+  rate_limited: [429, "demasiados intentos; espera un minuto"],
+  scope_not_grantable: [400, "ese permiso no se puede conceder"],
+  not_found: [404, "no existe"],
+  store_unavailable: [503, "el almacén de dispositivos no está disponible"],
+};
+function sendDeviceError(res, error) {
+  const [status, err] = DEVICE_ERRORS[error?.code] ?? [500, "error de dispositivos"];
+  return sendJSON(res, status, { ok: false, err, code: error?.code ?? "error" });
+}
+const DEVICE_API = (path) => path === "/api/pair" || path === "/api/ticket" || path === "/api/whoami" || path === "/api/devices" || path.startsWith("/api/devices/");
+
+// live streams per device, so revoking (or narrowing) a device cuts what it is watching at once
+const deviceStreams = new Map();
+function trackDeviceStream(deviceId, res) {
+  const open = deviceStreams.get(deviceId) ?? new Set();
+  open.add(res);
+  deviceStreams.set(deviceId, open);
+  res.once("close", () => { open.delete(res); if (!open.size) deviceStreams.delete(deviceId); });
+}
+devices.onRevoked((deviceId) => { for (const res of deviceStreams.get(deviceId) ?? []) res.destroy(); });
+
+async function redeemPairing(req, res) {
+  const { code, label } = await body(req);
+  try {
+    // codes are typed by hand: case, dashes and spaces do not matter
+    const typed = String(code ?? "").toUpperCase().replace(/[^A-Z0-9]/g, "");
+    const { token, deviceId } = devices.redeem(typed, label, req.socket?.remoteAddress);
+    const scopes = devices.list().devices.find((d) => d.id === deviceId)?.scopes ?? [];
+    res.writeHead(200, { "content-type": "application/json", "cache-control": "no-store" });
+    return res.end(JSON.stringify({ ok: true, token, deviceId, scopes }));
+  } catch (error) {
+    return sendDeviceError(res, error);
+  }
+}
+
+// /api/whoami, /api/ticket and /api/devices/*. Returns false when the path is not one of them.
+async function deviceApi(req, res, path) {
+  const auth = req.auth;
+  if (path === "/api/whoami" && req.method === "GET") {
+    return sendJSON(res, 200, {
+      ok: true, kind: auth.kind, local: auth.local, canManage: canManageDevices(auth),
+      scopes: auth.kind === "device" ? auth.device.scopes : null, deviceId: auth.device?.id ?? null, gate: gateState(),
+    });
+  }
+  if (path === "/api/ticket" && req.method === "POST") {
+    if (auth.kind !== "device") return sendJSON(res, 400, { ok: false, err: "solo para dispositivos emparejados" });
+    const { resource } = await body(req);
+    let target;
+    try { target = new URL(String(resource), "http://x"); } catch { return sendJSON(res, 400, { ok: false, err: "recurso inválido" }); }
+    if (target.pathname !== DEVICE_STREAM_PATH || target.searchParams.has("host")) return sendJSON(res, 403, { ok: false, err: "sin permiso para ese recurso", code: "scope_required" });
+    try { return sendJSON(res, 200, { ok: true, ticket: devices.issueTicket(auth.device.id, ticketResource(target)) }); }
+    catch (error) { return sendDeviceError(res, error); }
+  }
+  if (path !== "/api/devices" && !path.startsWith("/api/devices/")) return false;
+  if (!canManageDevices(auth)) return sendJSON(res, 403, { ok: false, err: "solo desde este equipo o con el token maestro", code: "owner_required" });
+  try {
+    if (path === "/api/devices" && req.method === "GET") return sendJSON(res, 200, { ok: true, ...devices.list(), gate: gateState(), canChangeGate: auth.local });
+    if (req.method !== "POST") return sendJSON(res, 405, { ok: false, err: "método no permitido" });
+    const input = await body(req);
+    if (path === "/api/devices/pairing") {
+      const pairing = devices.createPairing({ scopes: input.scopes, label: input.label });
+      res.writeHead(200, { "content-type": "application/json", "cache-control": "no-store" });
+      return res.end(JSON.stringify({ ok: true, pairing }));
+    }
+    if (path === "/api/devices/cancel") { devices.cancelPairing(String(input.id)); return sendJSON(res, 200, { ok: true }); }
+    if (path === "/api/devices/scopes") return sendJSON(res, 200, { ok: true, device: devices.setScopes(String(input.id), input.scopes) });
+    if (path === "/api/devices/revoke") { devices.revoke(String(input.id)); return sendJSON(res, 200, { ok: true }); }
+    if (path === "/api/devices/gate") {
+      // like the bind scope: only the machine itself flips who may come in
+      if (!auth.local) return sendJSON(res, 403, { ok: false, err: "solo se puede cambiar desde el propio equipo" });
+      if (typeof input.required !== "boolean") return sendJSON(res, 400, { ok: false, err: "required debe ser true o false" });
+      writeFileSync(DEVICE_GATE_FILE, JSON.stringify({ required: input.required }), { mode: 0o600 });
+      deviceGateRequired = input.required;
+      logEvent(`devices · gate ${input.required ? "on" : "off"}`);
+      return sendJSON(res, 200, { ok: true, gate: gateState() });
+    }
+    return sendJSON(res, 404, { ok: false, err: "no existe" });
+  } catch (error) {
+    if (error?.code in DEVICE_ERRORS) return sendDeviceError(res, error);
+    throw error;
+  }
+}
 
 const mainServer = createServer(async (req, res) => {
   // a malformed escape ("%E0%A4%A") or an unparsable URL throws here; unhandled, that took the whole server down
@@ -3003,9 +3154,27 @@ const mainServer = createServer(async (req, res) => {
   if (req.method === "OPTIONS") { res.writeHead(204, { "access-control-allow-origin": "*", "access-control-allow-headers": "content-type,authorization", "access-control-allow-methods": "GET,POST,OPTIONS" }); return res.end(); }
   try {
     if (path.startsWith("/api/")) {
-      if (!authorized(req)) return sendJSON(res, 401, { ok: false, err: "token requerido" });
+      const url = new URL(req.url, "http://x");
       // federation: ?host=<id> forwards the request verbatim to that host's panel with ITS token
-      const targetHost = new URL(req.url, "http://x").searchParams.get("host");
+      const targetHost = url.searchParams.get("host");
+      // pairing, tickets and device management belong to this host alone: a forwarded call would reach
+      // the target from this server's own address and inherit its trust
+      if (DEVICE_API(path) && targetHost) return sendJSON(res, 400, { ok: false, err: "los dispositivos no se reenvían a otro host" });
+      if (DEVICE_API(path) && req.method !== "GET" && !sameOrigin(req)) return sendJSON(res, 403, { ok: false, err: "origen no permitido" });
+      // redeeming a code is the one call a not-yet-paired device can make; the code is the credential
+      if (path === "/api/pair" && req.method === "POST") return await redeemPairing(req, res);
+      let auth;
+      try { auth = authContext(req); } catch (error) { return sendDeviceError(res, error); }
+      if (!auth) return sendJSON(res, 401, { ok: false, err: "token requerido", code: "auth_required" });
+      if ((auth.kind === "device" || deviceGateRequired) && req.method !== "GET" && !sameOrigin(req)) return sendJSON(res, 403, { ok: false, err: "origen no permitido" });
+      if (auth.kind === "device") {
+        // a device holds only what its row says; anything the policy does not list is owner-only
+        const need = path === "/api/whoami" ? null : path === "/api/ticket" ? "read" : requiredScope(req.method, path, url.searchParams);
+        if (need && !auth.device.scopes.includes(need)) return sendJSON(res, 403, { ok: false, err: "este dispositivo no tiene permiso para eso", code: "scope_required", need });
+        if (path === DEVICE_STREAM_PATH) trackDeviceStream(auth.device.id, res);
+      }
+      req.auth = auth;
+      if (DEVICE_API(path)) { if ((await deviceApi(req, res, path)) !== false) return; return sendJSON(res, 404, { ok: false, err: "no existe" }); }
       // the bind scope is changed only on the machine itself: a forwarded POST would reach the target from this
       // server's address (loopback when a host lists itself), so it is never forwarded
       if (targetHost && path === "/api/network" && req.method !== "GET") {

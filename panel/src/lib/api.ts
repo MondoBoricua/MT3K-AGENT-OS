@@ -38,6 +38,8 @@ const hostAmp = (host?: string) => (host ? `&host=${encodeURIComponent(host)}` :
 // optional bearer token (only needed when the server runs with MT3K_TOKEN set)
 export const getToken = () => localStorage.getItem("mt3k.token") ?? "";
 export const setToken = (t: string) => localStorage.setItem("mt3k.token", t);
+// a paired device's own token (see lib/pairing.ts): never placed in a URL, and limited to this host
+export const isDeviceToken = (t: string = getToken()) => t.startsWith("mt3k_dev_");
 const authHeaders = (): Record<string, string> => (getToken() ? { authorization: `Bearer ${getToken()}` } : {});
 const notifyUnauthorized = (r: Response) => { if (r.status === 401) window.dispatchEvent(new Event("mt3k:unauthorized")); };
 
@@ -163,6 +165,36 @@ export interface NetworkState {
   err?: string;
 }
 export const getNetwork = () => jget<NetworkState>("/api/network");
+
+// ── paired devices ──
+export type DeviceScope = "read" | "run" | "terminal";
+export interface DeviceGate { required: boolean; tokenSet: boolean; effective: boolean }
+export interface PairedDevice { id: string; label: string; scopes: DeviceScope[]; createdAt: number; lastSeenAt: number }
+export interface PairingOffer { id: string; label: string; scopes: DeviceScope[]; createdAt: number; expiresAt: number; code?: string }
+export interface DevicesState { ok: boolean; devices?: PairedDevice[]; pairings?: PairingOffer[]; gate?: DeviceGate; canChangeGate?: boolean; err?: string; code?: string }
+export interface WhoAmI { ok: boolean; kind: "open" | "trusted" | "owner" | "device"; local: boolean; canManage: boolean; scopes: DeviceScope[] | null; gate: DeviceGate }
+type DeviceReply = { ok: boolean; err?: string; code?: string };
+export const whoAmI = () => jget<WhoAmI>("/api/whoami");
+export const getDevices = async (): Promise<DevicesState | null> => {
+  try { return (await (await fetch("/api/devices", { headers: authHeaders() })).json()) as DevicesState; } catch { return null; }
+};
+export const createPairing = (scopes: DeviceScope[], label: string) => jpost<DeviceReply & { pairing?: PairingOffer }>("/api/devices/pairing", { scopes, label });
+export const cancelPairing = (id: string) => jpost<DeviceReply>("/api/devices/cancel", { id });
+export const setDeviceScopes = (id: string, scopes: DeviceScope[]) => jpost<DeviceReply>("/api/devices/scopes", { id, scopes });
+export const revokeDevice = (id: string) => jpost<DeviceReply>("/api/devices/revoke", { id });
+export const setDeviceGate = (required: boolean) => jpost<DeviceReply & { gate?: DeviceGate }>("/api/devices/gate", { required });
+// the code is the credential here, so no stored token goes along
+export const redeemPairing = async (code: string, label: string): Promise<DeviceReply & { token?: string; scopes?: DeviceScope[] }> => {
+  try {
+    const r = await fetch("/api/pair", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ code, label }) });
+    return (await r.json()) as DeviceReply & { token?: string; scopes?: DeviceScope[] };
+  } catch {
+    return { ok: false, err: "no se pudo contactar con el panel" };
+  }
+};
+// single-use, 30-second ticket for one EventSource (which cannot send headers)
+export const streamTicket = async (resource: string): Promise<string | null> =>
+  (await jpost<{ ok: boolean; ticket?: string }>("/api/ticket", { resource }))?.ticket ?? null;
 export const setNetwork = (scope: NetworkScope) => jpost<{ ok: boolean; scope?: NetworkScope; err?: string }>("/api/network", { scope });
 export const getMacros = () => jget<{ macros: string[] }>("/api/macros");
 // start a web-UI agent's server on its host (federation-aware via ?host=)
@@ -229,7 +261,7 @@ export const fsWrite = (path: string, content: string, expectMtime?: number, hos
   jpost<{ ok: boolean; mtime?: number; conflict?: boolean; err?: string }>(`/api/fs/write${hostQ(host)}`, { path, content, expectMtime });
 // <img>/<iframe>/<audio> can't send headers → the token rides the query string (same as SSE)
 export const fsRawUrl = (path: string, host?: string) =>
-  `/api/fs/raw?path=${encodeURIComponent(path)}${hostAmp(host)}${getToken() ? `&t=${encodeURIComponent(getToken())}` : ""}`;
+  `/api/fs/raw?path=${encodeURIComponent(path)}${hostAmp(host)}${getToken() && !isDeviceToken() ? `&t=${encodeURIComponent(getToken())}` : ""}`;
 export const fsUpload = (dir: string, name: string, file: Blob, overwrite = false, host?: string) =>
   rawUpload<{ ok: boolean; path?: string; exists?: boolean; err?: string }>(
     `/api/fs/upload?dir=${encodeURIComponent(dir)}&name=${encodeURIComponent(name)}${overwrite ? "&overwrite=1" : ""}${hostAmp(host)}`, file);

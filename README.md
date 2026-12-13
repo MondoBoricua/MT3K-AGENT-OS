@@ -395,6 +395,27 @@ sudo systemctl daemon-reload && sudo systemctl restart mt3k-agent-os
   that browser's `localStorage` (`mt3k.token`) — you paste it once per device. To change the
   token: update the override, restart the service, and the panel will prompt again.
 
+## Paired devices
+
+A phone or tablet can get its own access instead of the server token. On the machine that runs the
+panel (or with the master token) open **Settings → Dispositivos emparejados**, tick the permissions
+and create a code. The device opens the link (`…/#pair=CODE`) or types the code at the access
+screen and receives a token of its own.
+
+- **Permissions:** `read` (status and session output), `run` (send text and keys: equal to a shell
+  on that machine), `terminal` (launch and resume sessions). Files, uploads, web tools, hosts,
+  network and updates stay owner-only. A permission can be removed later, never added: pair again.
+- **Scope:** a paired device acts on that host only; none of its requests are forwarded to
+  federated hosts.
+- **Codes:** 10 characters, single use, 10 minutes, 5 wrong tries per minute per address.
+- **Storage:** `data/devices.json` (mode 0600) keeps SHA-256 hashes only. The device token is never
+  put in a URL: live streams use a 30-second, single-use ticket.
+- **"Exigir acceso fuera de este equipo":** off by default. While it is off and `MT3K_TOKEN` is
+  unset the panel stays open to the network, so revoking a device locks nothing. It can only be
+  switched from the machine itself; loopback and `MT3K_TRUST_CIDR` keep full access.
+- **Not covered yet:** QR code, HTTPS (pair on a network you trust), `/data/*.json` graph files
+  (served without credentials, as before), federated hosts and web-tool proxies for devices.
+
 ## Appearance (glass)
 
 The panel is drawn as dark frosted glass over a slow ambient backdrop. The stylesheet is `panel/src/styles/glass.css`
