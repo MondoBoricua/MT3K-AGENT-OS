@@ -43,7 +43,7 @@ import { createServer, request as httpRequest } from "node:http";
 import { createServer as createHttpsServer } from "node:https";
 import { connect as netConnect } from "node:net";
 import { readFileSync, writeFileSync, existsSync, readdirSync, statSync, appendFileSync, mkdirSync, unlinkSync, renameSync, rmdirSync, statfsSync, createWriteStream, realpathSync, openSync, closeSync } from "node:fs";
-import { join, dirname, extname, basename, resolve, isAbsolute, delimiter } from "node:path";
+import { join, dirname, extname, basename, resolve, isAbsolute, delimiter, posix } from "node:path";
 import { fileURLToPath } from "node:url";
 import { homedir, userInfo, networkInterfaces, loadavg, cpus, totalmem, freemem } from "node:os";
 import { spawn, spawnSync, execFile } from "node:child_process";
@@ -1379,6 +1379,7 @@ async function launchInHerdr({ agentId, session, cwd, cmd, launchEnvPairs, resum
         if (cap.text.trim() && cap.text === prev) break;
         prev = cap.text;
       }
+      if (!mayDeliver()) return; // the caller lost the right to write while the agent was starting
       const sent = await herdrPanes.send(paneId, firstPrompt.trim());
       if (sent.ok) markPaneTurnStarted(paneId);
       logEvent(`first-prompt · ${agentId} · herdr · "${firstPrompt.slice(0, 60).replace(/\s+/g, " ").trim()}"`);
@@ -1405,7 +1406,7 @@ async function launchInHerdr({ agentId, session, cwd, cmd, launchEnvPairs, resum
 
 async function launchLocalSession(
   { agentId, projectId, cwd: cwdIn, create, firstPrompt, fresh } = {},
-  { internalLabelName = "", replacesSessionName = "", allowHerdr = false } = {}
+  { internalLabelName = "", replacesSessionName = "", allowHerdr = false, mayDeliver = () => true } = {}
 ) {
   if (!HAS_TMUX) return { ok: false, status: 400, err: "tmux no está instalado en este host" };
   const def = AGENT_DEFS.find((a) => a.id === agentId);
@@ -1490,6 +1491,7 @@ async function launchLocalSession(
         if (cap.out.trim() && cap.out === prev) break;
         prev = cap.out;
       }
+      if (!mayDeliver()) return; // the caller lost the right to write while the agent was starting
       const pasted = await pasteToPane(paneId, firstPrompt.trim(), true);
       if (pasted.ok) markPaneTurnStarted(paneId);
       logEvent(`first-prompt · ${agentId} · "${firstPrompt.slice(0, 60).replace(/\s+/g, " ").trim()}"`);
@@ -2464,8 +2466,13 @@ async function api(req, res, path) {
     const fromDevice = req.auth?.kind === "device";
     if (fromDevice && input.create) return sendJSON(res, 403, { ok: false, err: "este dispositivo no puede crear carpetas", code: "scope_required", need: "owner" });
     if (fromDevice && input.firstPrompt && !req.auth.device.scopes.includes("run")) return sendJSON(res, 403, { ok: false, err: "este dispositivo no tiene permiso para escribir", code: "scope_required", need: "run" });
-    const payload = input;
-    const launched = await launchLocalSession(payload, { allowHerdr: true });
+    // the first message is typed seconds later, once the agent is up: by then the device must still hold "run"
+    const deviceId = fromDevice ? req.auth.device.id : null;
+    const mayDeliver = () => {
+      if (!deviceId) return true;
+      try { return devices.list().devices.some((d) => d.id === deviceId && d.scopes.includes("run")); } catch { return false; }
+    };
+    const launched = await launchLocalSession(input, { allowHerdr: true, mayDeliver });
     const { status, ...rest } = launched;
     return sendJSON(res, status || (launched.ok ? 200 : 400), rest);
   }
@@ -3096,6 +3103,7 @@ function sendDeviceError(res, error) {
   const [status, err] = DEVICE_ERRORS[error?.code] ?? [500, "error de dispositivos"];
   return sendJSON(res, status, { ok: false, err, code: error?.code ?? "error" });
 }
+const FORWARDABLE_PATH_RE = /^\/api(\/[a-z0-9-]+)+$/;
 const DEVICE_API = (path) => path === "/api/pair" || path === "/api/ticket" || path === "/api/whoami" || path === "/api/devices" || path.startsWith("/api/devices/");
 
 // live streams per device, so revoking (or narrowing) a device cuts what it is watching at once
@@ -3112,6 +3120,8 @@ function trackDeviceStream(deviceId, res) {
 }
 devices.onRevoked((deviceId) => { for (const res of deviceStreams.get(deviceId) ?? []) res.destroy(); });
 // streams opened while the panel was open to everyone end when the owner starts requiring access
+const webToolSockets = new Set(); // every connection to a web-tool proxy, upgraded WebSockets included
+const trackWebToolSocket = (socket) => { webToolSockets.add(socket); socket.once("close", () => webToolSockets.delete(socket)); };
 const anonymousStreams = new Set();
 function trackAnonymousStream(res) {
   anonymousStreams.add(res);
@@ -3176,7 +3186,11 @@ async function deviceApi(req, res, path) {
       if (typeof input.required !== "boolean") return sendJSON(res, 400, { ok: false, err: "required debe ser true o false" });
       writeFileSync(DEVICE_GATE_FILE, JSON.stringify({ required: input.required }), { mode: 0o600 });
       deviceGateRequired = input.required;
-      if (input.required) for (const stream of [...anonymousStreams]) stream.destroy();
+      if (input.required) {
+        for (const stream of [...anonymousStreams]) stream.destroy();
+        // web tools are separate servers; whoever was inside them comes back through the gate
+        for (const socket of [...webToolSockets]) socket.destroy();
+      }
       logEvent(`devices · gate ${input.required ? "on" : "off"}`);
       return sendJSON(res, 200, { ok: true, gate: gateState() });
     }
@@ -3201,9 +3215,9 @@ const mainServer = createServer(async (req, res) => {
       // pairing, tickets and device management belong to this host alone: a forwarded call would reach
       // the target from this server's own address and inherit its trust
       if (DEVICE_API(path) && url.searchParams.has("host")) return sendJSON(res, 403, { ok: false, err: "los dispositivos no se reenvían a otro host", code: "not_federated" });
-      // a forwarded path is re-read by the target: an escape left after decoding (%2564 → %64 → d) would
-      // name a different route there than the one checked here
-      if (targetHost && path.includes("%")) return sendJSON(res, 400, { ok: false, err: "ruta ambigua" });
+      // a forwarded path is re-read by the target, so it must be one that reads the same there as here:
+      // plain segments only (an escape left after decoding, %2564 → %64 → d, or a dot segment would not)
+      if (targetHost && !FORWARDABLE_PATH_RE.test(path)) return sendJSON(res, 400, { ok: false, err: "ruta ambigua" });
       // another site's page must not drive this panel through the owner's browser: loopback and trusted
       // subnets authenticate the socket, not the page. Tools and federating panels send no Origin.
       if (!sameOrigin(req) && (req.method !== "GET" || gateEffective())) return sendJSON(res, 403, { ok: false, err: "origen no permitido", code: "origin_denied" });
@@ -3218,7 +3232,7 @@ const mainServer = createServer(async (req, res) => {
         if (url.searchParams.has("host")) return sendJSON(res, 403, { ok: false, err: "los dispositivos no se reenvían a otro host", code: "not_federated" });
         if (need && !auth.device.scopes.includes(need)) return sendJSON(res, 403, { ok: false, err: "este dispositivo no tiene permiso para eso", code: "scope_required", need });
         if (path === DEVICE_STREAM_PATH && !trackDeviceStream(auth.device.id, res)) return sendJSON(res, 429, { ok: false, err: "demasiados streams abiertos en este dispositivo", code: "rate_limited" });
-      } else if (path === DEVICE_STREAM_PATH && auth.kind === "open" && !targetHost) {
+      } else if (path === DEVICE_STREAM_PATH && auth.kind === "open") {
         trackAnonymousStream(res);
       }
       req.auth = auth;
@@ -3232,10 +3246,14 @@ const mainServer = createServer(async (req, res) => {
       return await api(req, res, path);
     }
     // the graph files are project data: once access is required they need a credential too (any scope)
-    if (path.startsWith("/data/") && gateEffective()) {
+    // Judged on the path as the file lookup will read it ("/x/../data/…" is the same file), and under
+    // either name it is served by: public/data live, or the copy a build leaves in dist/data.
+    // Case is folded because macOS file systems do: "/DATA/x" opens dist/data/x there.
+    if (gateEffective() && `${posix.normalize(path.replace(/\\/g, "/"))}/`.toLowerCase().startsWith("/data/")) {
       let reader = null;
       try { reader = authContext(req); } catch { /* store unreadable: nobody in */ }
       if (!reader) return sendJSON(res, 401, { ok: false, err: "token requerido", code: "auth_required" });
+      if (reader.kind === "device" && !reader.device.scopes.includes("read")) return sendJSON(res, 403, { ok: false, err: "este dispositivo no tiene permiso para eso", code: "scope_required", need: "read" });
     }
     return serveStatic(req, res, path);
   } catch (e) {
@@ -3435,6 +3453,8 @@ const PROXY_JS_PATCHES = [{
   find: /isLoopback: [^,\n]*isLoopbackHostname\(pageLocation\.hostname\)/,
   replace: "isLoopback: true",
 }];
+// web tools are owner-only: a request that presents a device token is refused even if a cookie rides along
+const proxyAllowed = (req) => !DEVICE_TOKEN_RE.test(bearerOf(req) ?? "") && (authorized(req) || proxyCookieOk(req));
 const proxyCookieOk = (req) => {
   if (!TOKEN) return false;
   const m = (req.headers.cookie || "").match(/(?:^|;\s*)mt3k_t=([^;]+)/);
@@ -3463,6 +3483,8 @@ async function proxyTlsOptions() {
       if (h.origin) h.origin = `http://127.0.0.1:${def.web}`;
       if (h.referer) h.referer = `http://127.0.0.1:${def.web}/`;
       delete h.cookie; // our auth cookie is not the tool's business
+      const panelBearer = bearerOf({ headers });
+      if (panelBearer && (panelBearer === TOKEN || DEVICE_TOKEN_RE.test(panelBearer))) delete h.authorization; // nor are the panel's tokens
       if (def.webLog && session) {
         const cookies = (headers.cookie || "").split(";").map((c) => c.trim()).filter((c) => c && !/^mt3k_t\s*=/.test(c));
         h.cookie = [session, ...cookies].join("; ");
@@ -3480,7 +3502,7 @@ async function proxyTlsOptions() {
       return { path: pathname + (kept.length ? `?${kept.join("&")}` : ""), pathname, hadToken };
     };
     const handler = async (req, res) => {
-      if (!(authorized(req) || proxyCookieOk(req))) { res.writeHead(401, { "content-type": "text/plain; charset=utf-8" }); return res.end("token requerido — abre desde el panel"); }
+      if (!proxyAllowed(req)) { res.writeHead(401, { "content-type": "text/plain; charset=utf-8" }); return res.end("token requerido — abre desde el panel"); }
       const { path: fwdPath, pathname, hadToken } = cleanPath(req.url);
       let session = await webSession(def);
       if (res.destroyed) return;
@@ -3536,7 +3558,7 @@ async function proxyTlsOptions() {
     const srv = tls ? createHttpsServer(tls, handler) : createServer(handler);
     // WebSocket passthrough: replay the upgrade against the target, then pipe both ways
     srv.on("upgrade", async (req, socket, head) => {
-      if (!(authorized(req) || proxyCookieOk(req))) return socket.destroy();
+      if (!proxyAllowed(req)) return socket.destroy();
       socket.on("error", () => socket.destroy()); // the browser may drop the socket while we await the session
       let session = await webSession(def);
       if (session) {
@@ -3592,6 +3614,8 @@ async function proxyTlsOptions() {
     const logProxy = () => console.log(`  ${def.name} web UI proxied → ${tls ? "https" : "http"}://:${def.webProxy} → 127.0.0.1:${def.web} (${readNetworkScope().scope})`);
     networkServers.push({ server: srv, port: def.webProxy, label: `${def.name} webProxy`, onListening: logProxy });
     trackSockets(srv);
+    srv.on("connection", trackWebToolSocket);
+    srv.on("secureConnection", trackWebToolSocket);
     srv.listen(listenOptionsForScope(def.webProxy, proxyScope), logProxy);
   }
 })();

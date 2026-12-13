@@ -132,8 +132,7 @@ export default function App() {
     if (!tokenDraft.trim()) return;
     if (looksLikeTypedPairCode(tokenDraft)) { setPairCode(normalizePairCode(tokenDraft)); setTokenDraft(""); setPairMsg(""); return; }
     setToken(tokenDraft.trim());
-    setAuthNeeded(false); setTokenDraft("");
-    window.dispatchEvent(new Event("mt3k:refresh-change")); // re-kick the status poll with the new token
+    window.location.reload(); // start over with the new access: graph data, status and streams all reload under it
   };
 
   const pushToast = (text: string, live: boolean, ms = 4500) => {
@@ -247,7 +246,11 @@ export default function App() {
   }, [manifest]);
 
   const loadManifest = useCallback((bust = "") => {
-    fetch(`${BASE}data/manifest.json${bust}`, { headers: authHeaders() }).then((r) => r.json()).then((m: Manifest) => {
+    fetch(`${BASE}data/manifest.json${bust}`, { headers: authHeaders() }).then((r) => {
+      if (r.status === 401) window.dispatchEvent(new Event("mt3k:unauthorized"));
+      if (!r.ok) throw new Error(`manifest ${r.status}`);
+      return r.json();
+    }).then((m: Manifest) => {
       setManifest(m);
       setSelected((cur) => cur || m.projects[0]?.id || "");
     }).catch(() => setManifest({ projects: [], builtAt: null }));
