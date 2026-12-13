@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { defaultDeviceLabel, formatPairCode, looksLikePairCode, normalizePairCode, pairCodeFromHash, pairingLink, reachableOrigin } from "../src/lib/pairing.ts";
+import { defaultDeviceLabel, formatPairCode, looksLikePairCode, looksLikeTypedPairCode, normalizePairCode, pairCodeFromHash, pairingLink, reachableOrigin } from "../src/lib/pairing.ts";
 
 test("a typed code ignores case, dashes and spaces", () => {
   assert.equal(normalizePairCode("abcde-fgh23"), "ABCDEFGH23");
@@ -11,6 +11,13 @@ test("a master token or a short string is not taken for a pairing code", () => {
   assert.equal(looksLikePairCode("s3cret-token-of-any-length"), false);
   assert.equal(looksLikePairCode("ABCDE"), false);
   assert.equal(looksLikePairCode("ABCDE-FGH10"), false); // 1 and 0 are not in the alphabet
+});
+
+test("at the access screen only a code typed in two groups counts; a ten-character token stays a token", () => {
+  assert.equal(looksLikeTypedPairCode("abcde-fgh23"), true);
+  assert.equal(looksLikeTypedPairCode(" ABCDE FGH23 "), true);
+  assert.equal(looksLikeTypedPairCode("abcdefgh23"), false);
+  assert.equal(looksLikeTypedPairCode("s3cret-token"), false);
 });
 
 test("the pairing link carries the code in the fragment and reads back", () => {

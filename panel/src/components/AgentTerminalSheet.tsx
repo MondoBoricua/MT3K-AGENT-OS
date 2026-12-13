@@ -1,6 +1,6 @@
 import { lazy, Suspense, useEffect, useMemo, useRef, useState } from "react";
 import type { AgentRow, PaneRef, PaneEvent } from "../lib/api";
-import { sendToPane, sendKey, launchAgent, resumableFor, killPane, getToken, getMacros, getHosts, uploadFile, UPLOAD_MAX_MB, paneResize, setPaneLabel, webStart, webRestart, webStop, agentKey, type FedHost } from "../lib/api";
+import { sendToPane, sendKey, launchAgent, resumableFor, killPane, getToken, isDeviceToken, getMacros, getHosts, uploadFile, UPLOAD_MAX_MB, paneResize, setPaneLabel, webStart, webRestart, webStop, agentKey, type FedHost } from "../lib/api";
 import { applyPaneEvent } from "../lib/pane-stream";
 import { HERDR_UNAVAILABLE_TITLE, KILL_CONFIRM_HERDR_FOREIGN, isHerdrPane, isHerdrPaneId, killPlan, needsForceRetry } from "../lib/herdr-pane";
 import { HerdrBadge } from "./HerdrBadge";
@@ -614,7 +614,7 @@ export default function AgentTerminalSheet({ agent, initialPaneId, projects = []
   const webHostname = agent.host
     ? (() => { try { return fed ? new URL(fed.url).hostname : undefined; } catch { return undefined; } })()
     : window.location.hostname;
-  const webUrl = `${agent.webTls ? "https" : "http"}://${webHostname}:${agent.webPort}/${!agent.host && getToken() ? `?t=${encodeURIComponent(getToken())}` : ""}`;
+  const webUrl = `${agent.webTls ? "https" : "http"}://${webHostname}:${agent.webPort}/${!agent.host && getToken() && !isDeviceToken() ? `?t=${encodeURIComponent(getToken())}` : ""}`;
 
   // Fullscreen terminal: big live view + docked compose bar so you can watch and type comfortably (mobile-first).
   if (fullscreen && activePane) {

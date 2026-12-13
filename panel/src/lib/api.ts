@@ -40,7 +40,7 @@ export const getToken = () => localStorage.getItem("mt3k.token") ?? "";
 export const setToken = (t: string) => localStorage.setItem("mt3k.token", t);
 // a paired device's own token (see lib/pairing.ts): never placed in a URL, and limited to this host
 export const isDeviceToken = (t: string = getToken()) => t.startsWith("mt3k_dev_");
-const authHeaders = (): Record<string, string> => (getToken() ? { authorization: `Bearer ${getToken()}` } : {});
+export const authHeaders = (): Record<string, string> => (getToken() ? { authorization: `Bearer ${getToken()}` } : {});
 const notifyUnauthorized = (r: Response) => { if (r.status === 401) window.dispatchEvent(new Event("mt3k:unauthorized")); };
 
 async function jget<T>(url: string): Promise<T | null> {

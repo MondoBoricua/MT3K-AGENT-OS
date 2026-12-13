@@ -413,8 +413,11 @@ screen and receives a token of its own.
 - **"Exigir acceso fuera de este equipo":** off by default. While it is off and `MT3K_TOKEN` is
   unset the panel stays open to the network, so revoking a device locks nothing. It can only be
   switched from the machine itself; loopback and `MT3K_TRUST_CIDR` keep full access.
-- **Not covered yet:** QR code, HTTPS (pair on a network you trust), `/data/*.json` graph files
-  (served without credentials, as before), federated hosts and web-tool proxies for devices.
+- **Other sites:** a request whose `Origin` is another site is refused for every write, and for
+  reads too once access is required. Tools and federated panels send no `Origin` and are unaffected.
+- **Not covered yet:** QR code, HTTPS (pair on a network you trust), federated hosts and web-tool
+  proxies for devices. A device that may open sessions cannot create folders, and needs `run` to
+  send a first message.
 
 ## Appearance (glass)
 

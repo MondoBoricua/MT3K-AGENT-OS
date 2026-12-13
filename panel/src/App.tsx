@@ -1,7 +1,7 @@
 import { lazy, Suspense, useCallback, useEffect, useRef, useState } from "react";
 import type { Manifest, ProjectData } from "./types";
-import { refreshProject, getStatus, getToken, setToken, agentKey, redeemPairing, type AgentRow, type SearchHit, type FocusProject } from "./lib/api";
-import { defaultDeviceLabel, formatPairCode, looksLikePairCode, normalizePairCode, takePairCode } from "./lib/pairing";
+import { refreshProject, getStatus, getToken, setToken, agentKey, redeemPairing, authHeaders, type AgentRow, type SearchHit, type FocusProject } from "./lib/api";
+import { defaultDeviceLabel, formatPairCode, looksLikeTypedPairCode, normalizePairCode, takePairCode } from "./lib/pairing";
 import CommandPalette from "./components/CommandPalette";
 import { HomeIcon, SkillsIcon, MemoryIcon, GraphIcon, ActivityIcon, SettingsIcon, MenuIcon, CloseIcon, GitHubIcon, XIcon, LinkedInIcon, TikTokIcon, YouTubeIcon, MailIcon, AgentsViewIcon, FilesIcon } from "./components/icons";
 import AgentsView from "./pages/AgentsView";
@@ -125,12 +125,12 @@ export default function App() {
     setPairing(false);
     if (!reply.ok || !reply.token) { setPairMsg(reply.err ?? "no se pudo emparejar"); return; }
     setToken(reply.token);
-    setPairCode(""); setAuthNeeded(false);
-    window.dispatchEvent(new Event("mt3k:refresh-change"));
+    // start over as the new identity: nothing opened under the previous access stays on screen
+    window.location.reload();
   };
   const saveToken = () => {
     if (!tokenDraft.trim()) return;
-    if (looksLikePairCode(tokenDraft)) { setPairCode(normalizePairCode(tokenDraft)); setTokenDraft(""); setPairMsg(""); return; }
+    if (looksLikeTypedPairCode(tokenDraft)) { setPairCode(normalizePairCode(tokenDraft)); setTokenDraft(""); setPairMsg(""); return; }
     setToken(tokenDraft.trim());
     setAuthNeeded(false); setTokenDraft("");
     window.dispatchEvent(new Event("mt3k:refresh-change")); // re-kick the status poll with the new token
@@ -247,7 +247,7 @@ export default function App() {
   }, [manifest]);
 
   const loadManifest = useCallback((bust = "") => {
-    fetch(`${BASE}data/manifest.json${bust}`).then((r) => r.json()).then((m: Manifest) => {
+    fetch(`${BASE}data/manifest.json${bust}`, { headers: authHeaders() }).then((r) => r.json()).then((m: Manifest) => {
       setManifest(m);
       setSelected((cur) => cur || m.projects[0]?.id || "");
     }).catch(() => setManifest({ projects: [], builtAt: null }));
@@ -265,7 +265,7 @@ export default function App() {
   useEffect(() => {
     if (!selected) return;
     setData(null);
-    fetch(`${BASE}data/${selected}.json?t=${Date.now()}`).then((r) => r.json()).then(setData).catch(() => {});
+    fetch(`${BASE}data/${selected}.json?t=${Date.now()}`, { headers: authHeaders() }).then((r) => r.json()).then(setData).catch(() => {});
   }, [selected]);
 
   const onRefresh = async () => {
@@ -273,7 +273,7 @@ export default function App() {
     setRefreshing(true);
     await refreshProject(selected);
     loadManifest(`?t=${Date.now()}`);
-    const r = await fetch(`${BASE}data/${selected}.json?t=${Date.now()}`).then((x) => x.json()).catch(() => null);
+    const r = await fetch(`${BASE}data/${selected}.json?t=${Date.now()}`, { headers: authHeaders() }).then((x) => x.json()).catch(() => null);
     if (r) setData(r);
     setRefreshing(false);
   };
@@ -555,7 +555,7 @@ export default function App() {
               onKeyDown={(e) => { if (e.key === "Enter") void confirmPairing(); }}
               className="mb-3 w-full rounded-lg border border-ink-line bg-ink-850/60 px-3 py-2 font-mono text-sm text-white placeholder:text-white/30 focus:border-accent/50 focus:outline-none" />
             <div className="flex gap-2">
-              <button onClick={() => { setPairCode(""); setPairMsg(""); }} className="flex-1 rounded-lg border border-white/10 px-4 py-2 text-sm text-white/70 transition hover:border-white/25">cancelar</button>
+              <button disabled={pairing} onClick={() => { setPairCode(""); setPairMsg(""); }} className="flex-1 rounded-lg border border-white/10 px-4 py-2 text-sm text-white/70 transition hover:border-white/25">cancelar</button>
               <button onClick={() => void confirmPairing()} disabled={pairing}
                 className="flex-1 rounded-lg bg-accent/20 px-4 py-2 text-sm font-medium text-accent transition hover:bg-accent/30 disabled:opacity-40">
                 {pairing ? "emparejando…" : "emparejar"}
@@ -570,7 +570,7 @@ export default function App() {
           <div className="glass-pop w-[min(360px,90%)] rounded-[22px] p-5">
             <div className="mb-1 font-mono text-sm font-semibold">🔐 Acceso requerido</div>
             <p className="mb-3 font-mono text-[11px] text-white/45">Este panel pide acceso. Escribe el código de emparejamiento que te dio el dueño, o pega el token del servidor. Queda guardado en este navegador.</p>
-            <input value={tokenDraft} onChange={(e) => setTokenDraft(e.target.value)} type="password" placeholder="código o token…" autoFocus
+            <input value={tokenDraft} onChange={(e) => setTokenDraft(e.target.value)} type="password" placeholder="XXXXX-XXXXX o token…" autoFocus
               onKeyDown={(e) => { if (e.key === "Enter") saveToken(); }}
               className="mb-3 w-full rounded-lg border border-ink-line bg-ink-850/60 px-3 py-2 font-mono text-sm text-white placeholder:text-white/30 focus:border-accent/50 focus:outline-none" />
             <button onClick={saveToken} disabled={!tokenDraft.trim()}

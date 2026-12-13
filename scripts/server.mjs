@@ -163,6 +163,25 @@ function sendJSON(res, code, obj) {
 function body(req) {
   return new Promise((resolve) => { let d = ""; req.on("data", (c) => (d += c)); req.on("end", () => { try { const v = JSON.parse(d || "{}"); resolve(v !== null && typeof v === "object" ? v : {}); } catch { resolve({}); } }); });
 }
+// small JSON bodies for calls anyone can reach (pairing): stops reading past the cap. null = too large or cut short.
+const SMALL_BODY_MAX = 16 * 1024;
+function smallBody(req, max = SMALL_BODY_MAX) {
+  return new Promise((resolve) => {
+    const chunks = [];
+    let size = 0, done = false;
+    const finish = (value) => { if (!done) { done = true; resolve(value); } };
+    req.on("data", (chunk) => {
+      size += chunk.length;
+      if (size > max) { finish(null); req.resume(); return; }
+      if (!done) chunks.push(chunk);
+    });
+    req.on("error", () => finish(null));
+    req.on("aborted", () => finish(null));
+    req.on("end", () => {
+      try { const v = JSON.parse(Buffer.concat(chunks).toString("utf8") || "{}"); finish(v !== null && typeof v === "object" ? v : {}); } catch { finish({}); }
+    });
+  });
+}
 // big uploads travel as raw octet-stream bodies, never base64-in-JSON: at 500MB the base64
 // string would blow past phone-browser memory and flirt with V8's max string length
 const UPLOAD_MAX = 500 * 1024 * 1024;
@@ -2440,7 +2459,12 @@ async function api(req, res, path) {
   // launch an agent CLI in a fresh detached tmux session (LAN-only). The binary comes from
   // AGENT_DEFS (allowlist) — never from the client; cwd is a tracked project or a real dir.
   if (path === "/api/launch" && req.method === "POST") {
-    const payload = await body(req);
+    const input = await body(req);
+    // a paired device opens sessions in folders that already exist; a first message is writing, so it also needs "run"
+    const fromDevice = req.auth?.kind === "device";
+    if (fromDevice && input.create) return sendJSON(res, 403, { ok: false, err: "este dispositivo no puede crear carpetas", code: "scope_required", need: "owner" });
+    if (fromDevice && input.firstPrompt && !req.auth.device.scopes.includes("run")) return sendJSON(res, 403, { ok: false, err: "este dispositivo no tiene permiso para escribir", code: "scope_required", need: "run" });
+    const payload = input;
     const launched = await launchLocalSession(payload, { allowHerdr: true });
     const { status, ...rest } = launched;
     return sendJSON(res, status || (launched.ok ? 200 : 400), rest);
@@ -3076,16 +3100,29 @@ const DEVICE_API = (path) => path === "/api/pair" || path === "/api/ticket" || p
 
 // live streams per device, so revoking (or narrowing) a device cuts what it is watching at once
 const deviceStreams = new Map();
+const DEVICE_STREAMS_MAX = 12; // a mosaic shows 8 panes at most
+// false = this device already holds its share of live streams
 function trackDeviceStream(deviceId, res) {
   const open = deviceStreams.get(deviceId) ?? new Set();
+  if (open.size >= DEVICE_STREAMS_MAX) return false;
   open.add(res);
   deviceStreams.set(deviceId, open);
   res.once("close", () => { open.delete(res); if (!open.size) deviceStreams.delete(deviceId); });
+  return true;
 }
 devices.onRevoked((deviceId) => { for (const res of deviceStreams.get(deviceId) ?? []) res.destroy(); });
+// streams opened while the panel was open to everyone end when the owner starts requiring access
+const anonymousStreams = new Set();
+function trackAnonymousStream(res) {
+  anonymousStreams.add(res);
+  res.once("close", () => anonymousStreams.delete(res));
+}
 
 async function redeemPairing(req, res) {
-  const { code, label } = await body(req);
+  const input = await smallBody(req);
+  if (!input) return sendJSON(res, 413, { ok: false, err: "petición demasiado grande" });
+  const { code, label } = input;
+  if (typeof code !== "string" || code.length > 64) return sendDeviceError(res, { code: "pairing_invalid" });
   try {
     // codes are typed by hand: case, dashes and spaces do not matter
     const typed = String(code ?? "").toUpperCase().replace(/[^A-Z0-9]/g, "");
@@ -3109,7 +3146,9 @@ async function deviceApi(req, res, path) {
   }
   if (path === "/api/ticket" && req.method === "POST") {
     if (auth.kind !== "device") return sendJSON(res, 400, { ok: false, err: "solo para dispositivos emparejados" });
-    const { resource } = await body(req);
+    const ticketInput = await smallBody(req);
+    if (!ticketInput) return sendJSON(res, 413, { ok: false, err: "petición demasiado grande" });
+    const { resource } = ticketInput;
     let target;
     try { target = new URL(String(resource), "http://x"); } catch { return sendJSON(res, 400, { ok: false, err: "recurso inválido" }); }
     if (target.pathname !== DEVICE_STREAM_PATH || target.searchParams.has("host")) return sendJSON(res, 403, { ok: false, err: "sin permiso para ese recurso", code: "scope_required" });
@@ -3121,7 +3160,8 @@ async function deviceApi(req, res, path) {
   try {
     if (path === "/api/devices" && req.method === "GET") return sendJSON(res, 200, { ok: true, ...devices.list(), gate: gateState(), canChangeGate: auth.local });
     if (req.method !== "POST") return sendJSON(res, 405, { ok: false, err: "método no permitido" });
-    const input = await body(req);
+    const input = await smallBody(req);
+    if (!input) return sendJSON(res, 413, { ok: false, err: "petición demasiado grande" });
     if (path === "/api/devices/pairing") {
       const pairing = devices.createPairing({ scopes: input.scopes, label: input.label });
       res.writeHead(200, { "content-type": "application/json", "cache-control": "no-store" });
@@ -3136,6 +3176,7 @@ async function deviceApi(req, res, path) {
       if (typeof input.required !== "boolean") return sendJSON(res, 400, { ok: false, err: "required debe ser true o false" });
       writeFileSync(DEVICE_GATE_FILE, JSON.stringify({ required: input.required }), { mode: 0o600 });
       deviceGateRequired = input.required;
+      if (input.required) for (const stream of [...anonymousStreams]) stream.destroy();
       logEvent(`devices · gate ${input.required ? "on" : "off"}`);
       return sendJSON(res, 200, { ok: true, gate: gateState() });
     }
@@ -3159,19 +3200,26 @@ const mainServer = createServer(async (req, res) => {
       const targetHost = url.searchParams.get("host");
       // pairing, tickets and device management belong to this host alone: a forwarded call would reach
       // the target from this server's own address and inherit its trust
-      if (DEVICE_API(path) && targetHost) return sendJSON(res, 400, { ok: false, err: "los dispositivos no se reenvían a otro host" });
-      if (DEVICE_API(path) && req.method !== "GET" && !sameOrigin(req)) return sendJSON(res, 403, { ok: false, err: "origen no permitido" });
+      if (DEVICE_API(path) && url.searchParams.has("host")) return sendJSON(res, 403, { ok: false, err: "los dispositivos no se reenvían a otro host", code: "not_federated" });
+      // a forwarded path is re-read by the target: an escape left after decoding (%2564 → %64 → d) would
+      // name a different route there than the one checked here
+      if (targetHost && path.includes("%")) return sendJSON(res, 400, { ok: false, err: "ruta ambigua" });
+      // another site's page must not drive this panel through the owner's browser: loopback and trusted
+      // subnets authenticate the socket, not the page. Tools and federating panels send no Origin.
+      if (!sameOrigin(req) && (req.method !== "GET" || gateEffective())) return sendJSON(res, 403, { ok: false, err: "origen no permitido", code: "origin_denied" });
       // redeeming a code is the one call a not-yet-paired device can make; the code is the credential
       if (path === "/api/pair" && req.method === "POST") return await redeemPairing(req, res);
       let auth;
       try { auth = authContext(req); } catch (error) { return sendDeviceError(res, error); }
       if (!auth) return sendJSON(res, 401, { ok: false, err: "token requerido", code: "auth_required" });
-      if ((auth.kind === "device" || deviceGateRequired) && req.method !== "GET" && !sameOrigin(req)) return sendJSON(res, 403, { ok: false, err: "origen no permitido" });
       if (auth.kind === "device") {
         // a device holds only what its row says; anything the policy does not list is owner-only
         const need = path === "/api/whoami" ? null : path === "/api/ticket" ? "read" : requiredScope(req.method, path, url.searchParams);
+        if (url.searchParams.has("host")) return sendJSON(res, 403, { ok: false, err: "los dispositivos no se reenvían a otro host", code: "not_federated" });
         if (need && !auth.device.scopes.includes(need)) return sendJSON(res, 403, { ok: false, err: "este dispositivo no tiene permiso para eso", code: "scope_required", need });
-        if (path === DEVICE_STREAM_PATH) trackDeviceStream(auth.device.id, res);
+        if (path === DEVICE_STREAM_PATH && !trackDeviceStream(auth.device.id, res)) return sendJSON(res, 429, { ok: false, err: "demasiados streams abiertos en este dispositivo", code: "rate_limited" });
+      } else if (path === DEVICE_STREAM_PATH && auth.kind === "open" && !targetHost) {
+        trackAnonymousStream(res);
       }
       req.auth = auth;
       if (DEVICE_API(path)) { if ((await deviceApi(req, res, path)) !== false) return; return sendJSON(res, 404, { ok: false, err: "no existe" }); }
@@ -3182,6 +3230,12 @@ const mainServer = createServer(async (req, res) => {
       }
       if (targetHost) return await proxyToHost(req, res, path, targetHost);
       return await api(req, res, path);
+    }
+    // the graph files are project data: once access is required they need a credential too (any scope)
+    if (path.startsWith("/data/") && gateEffective()) {
+      let reader = null;
+      try { reader = authContext(req); } catch { /* store unreadable: nobody in */ }
+      if (!reader) return sendJSON(res, 401, { ok: false, err: "token requerido", code: "auth_required" });
     }
     return serveStatic(req, res, path);
   } catch (e) {
@@ -3450,7 +3504,7 @@ async function proxyTlsOptions() {
             }
           }
           const extra = {};
-          if (TOKEN && hadToken) extra["set-cookie"] = `mt3k_t=${encodeURIComponent(TOKEN)}; Path=/; HttpOnly; SameSite=Lax${tls ? "; Secure" : ""}`;
+          if (TOKEN && hadToken && new URL(req.url, "http://x").searchParams.get("t") === TOKEN) extra["set-cookie"] = `mt3k_t=${encodeURIComponent(TOKEN)}; Path=/; HttpOnly; SameSite=Lax${tls ? "; Secure" : ""}`;
           const isHtml = (pr.headers["content-type"] || "").includes("text/html");
           const editHtml = isHtml && !tls; // http fallback: inject the randomUUID polyfill (https doesn't need it)
           if ((editHtml || jsPatch) && !pr.headers["content-encoding"]) {
