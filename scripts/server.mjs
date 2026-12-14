@@ -100,6 +100,16 @@ import { tmuxServerAbsent } from "./lib/tmux-absent.mjs";
 import { gitRefs } from "./lib/git-refs.mjs";
 import { createKillTombstones } from "./lib/kill-tombstones.mjs";
 import { createLedgerStore } from "./lib/ledger-store.mjs";
+import { findHc, isHerdrId as isHcId } from "./lib/herdr.mjs";
+import { isHerdr9Id } from "./lib/herdr9.mjs";
+import {
+  LIVE_INPUT_MAX_BYTES,
+  LIVE_MAX_SSE_BACKLOG_BYTES,
+  createHerdrAttachManager,
+  decodeBase64Strict,
+  formatSseEvent,
+  isValidMouseInputBytes,
+} from "./lib/herdr-attach.mjs";
 import { createHerdrPanes, herdrOccupies, herdrKeyArgs, herdrUnavailableBody } from "./lib/herdr-panes.mjs";
 import { createHerdrLauncher, herdrLaunchArgv } from "./lib/herdr-launch.mjs";
 import { createHerdr9Panes } from "./lib/herdr9-panes.mjs";
@@ -411,6 +421,21 @@ const herdr9Panes = createHerdr9Panes({ enabled: process.env.MT3K_HERDR !== "0" 
 const herdrPanes = createHerdrMulti({ hcPanes, h9Panes: herdr9Panes });
 // el único `hc connect` (vistas en color) no sobrevive al servidor
 process.on("exit", () => herdrPanes.close());
+// Visores en vivo de Herdr Core (terminal.attach): UNA conexión enmarcada compartida, se cierra al salir.
+let cachedLiveHcRef = null;
+let cachedLiveHcPath = null;
+const liveHcPath = () => {
+  const h = hcPanes.hc();
+  if (!h) { cachedLiveHcRef = null; cachedLiveHcPath = null; return null; }
+  if (h !== cachedLiveHcRef) { cachedLiveHcRef = h; cachedLiveHcPath = findHc(); }
+  return cachedLiveHcPath;
+};
+const herdrAttach = createHerdrAttachManager({
+  enabled: process.env.MT3K_HERDR !== "0",
+  getHcPath: liveHcPath,
+  log: (line) => logEvent(line),
+});
+process.on("exit", () => herdrAttach.closeAll());
 // Sesiones de chat ACP (solo OpenCode). Los hijos mueren al salir el servidor; data/acp-chats.json guarda solo metadatos mínimos.
 const acpChats = createAcpChatManager({
   findBin: () => absBin("opencode"),
@@ -1621,7 +1646,7 @@ async function api(req, res, path) {
     const flat = new URL(req.url, "http://x").searchParams.get("flat");
     // a paired device sees this host only: its token is never spent on federated panels
     const localOnly = flat || req.auth?.kind === "device";
-    return sendJSON(res, 200, { agents: localOnly ? await localAgents() : await federatedAgents() });
+    return sendJSON(res, 200, { agents: localOnly ? await localAgents() : await federatedAgents(), herdrLive: herdrAttach.isAvailable() });
   }
   if (path === "/api/discover") return sendJSON(res, 200, { repos: discover() });
 
@@ -1658,6 +1683,7 @@ async function api(req, res, path) {
       lastIngest: existsSync(mf) ? statSync(mf).mtime.toISOString() : null,
       port: PORT,
       lan: `${lanIP()}:${PORT}`,
+      herdrLive: herdrAttach.isAvailable(),
     });
   }
 
@@ -2692,6 +2718,108 @@ async function api(req, res, path) {
     return; // keep the connection open
   }
 
+  // --- live Herdr Core terminal stream (local-only hc:<addr>, no wildcard CORS) ---
+  if (LIVE_PANE_API(path)) {
+    if (!checkChatOrigin(req, res, sendChatJSON)) return;
+
+    if (path === "/api/pane-live") {
+      if (req.method !== "GET") return sendChatJSON(res, 405, { ok: false, err: "método no permitido" });
+      const params = new URL(req.url, "http://x").searchParams;
+      const paneId = params.get("id") || "";
+      const mode = params.get("mode") || "observe";
+      if (isAcpPaneId(paneId)) return sendChatJSON(res, 400, { ok: false, err: "sesión de chat ACP: usa /api/chat-events" });
+      if (isHerdr9Id(paneId)) return sendChatJSON(res, 400, { ok: false, err: "terminal en vivo solo disponible para Herdr Core (hc:)" });
+      if (!isHcId(paneId)) return sendChatJSON(res, 400, { ok: false, err: "terminal en vivo solo disponible para terminales locales hc:" });
+      if (mode !== "observe" && mode !== "interactive") return sendChatJSON(res, 400, { ok: false, err: "mode inválido (observe | interactive)" });
+
+      const viewCap = requireCapability(SHELL_DEF, adapterEnv(), "view");
+      if (!viewCap.ok) return sendChatJSON(res, viewCap.status, { ok: false, err: viewCap.err });
+      if (mode === "interactive") {
+        const keysCap = requireCapability(SHELL_DEF, adapterEnv(), "keys");
+        if (!keysCap.ok) return sendChatJSON(res, keysCap.status, { ok: false, err: keysCap.err });
+        const sendCap = requireCapability(SHELL_DEF, adapterEnv(), "send");
+        if (!sendCap.ok) return sendChatJSON(res, sendCap.status, { ok: false, err: sendCap.err });
+        if (req.auth?.kind === "device" && !req.auth.device.scopes.includes("run")) {
+          return sendChatJSON(res, 403, { ok: false, err: "este dispositivo no tiene permiso para interactuar", code: "scope_required", need: "run" });
+        }
+      }
+      if (!herdrAttach.isAvailable()) {
+        return sendChatJSON(res, 503, { ok: false, err: "Herdr Core no disponible en este host" });
+      }
+
+      let clientGone = false;
+      let detachViewer = null;
+      const onDisconnect = () => {
+        clientGone = true;
+        detachViewer?.();
+      };
+      req.once("close", onDisconnect);
+      res.once("close", onDisconnect);
+
+      const ownerKey = req.auth?.kind === "device" ? `device:${req.auth.device.id}` : "owner";
+      const opened = await herdrAttach.openViewer({
+        id: paneId,
+        mode,
+        ownerKey,
+        isAborted: () => clientGone || req.destroyed || res.writableEnded || res.destroyed,
+        isSlow: () =>
+          res.destroyed ||
+          res.writableLength > LIVE_MAX_SSE_BACKLOG_BYTES ||
+          (res.socket?.writableLength ?? 0) > LIVE_MAX_SSE_BACKLOG_BYTES,
+        write: (chunk) => (res.writableEnded || res.destroyed ? false : res.write(chunk)),
+        end: () => { try { res.end(); } catch { /* gone */ } },
+        destroy: () => { try { res.destroy(); } catch { /* gone */ } },
+        onOpen: ({ sid, cols, rows, mode: m }) => {
+          res.writeHead(200, {
+            "content-type": "text/event-stream",
+            "cache-control": "no-cache",
+            connection: "keep-alive",
+            "x-content-type-options": "nosniff",
+          });
+          res.write(formatSseEvent("open", { sid, cols, rows, mode: m }));
+        },
+      });
+      if (!opened.ok) {
+        req.removeListener("close", onDisconnect);
+        res.removeListener("close", onDisconnect);
+        if (!res.headersSent && !res.writableEnded) {
+          return sendChatJSON(res, opened.status || 503, { ok: false, err: opened.err || "no se pudo abrir la terminal en vivo" });
+        }
+        try { res.end(); } catch { /* gone */ }
+        return;
+      }
+      detachViewer = opened.detach;
+      if (clientGone || req.destroyed || res.writableEnded || res.destroyed) {
+        opened.detach();
+      }
+      return;
+    }
+
+    if (path === "/api/pane-live-input") {
+      if (req.method !== "POST") return sendChatJSON(res, 405, { ok: false, err: "método no permitido" });
+      const keysCap = requireCapability(SHELL_DEF, adapterEnv(), "keys");
+      if (!keysCap.ok) return sendChatJSON(res, keysCap.status, { ok: false, err: keysCap.err });
+      const sendCap = requireCapability(SHELL_DEF, adapterEnv(), "send");
+      if (!sendCap.ok) return sendChatJSON(res, sendCap.status, { ok: false, err: sendCap.err });
+      if (req.auth?.kind === "device" && !req.auth.device.scopes.includes("run")) {
+        return sendChatJSON(res, 403, { ok: false, err: "este dispositivo no tiene permiso para interactuar", code: "scope_required", need: "run" });
+      }
+      const input = await readStrictJsonBody(req, res, { maxBytes: LIVE_INPUT_MAX_BYTES, send: sendChatJSON });
+      if (!input) return;
+      const sid = typeof input.sid === "string" ? input.sid : "";
+      if (!sid) return sendChatJSON(res, 400, { ok: false, err: "sid requerido" });
+      const bytes = decodeBase64Strict(input.dataB64, LIVE_INPUT_MAX_BYTES);
+      if (!bytes) return sendChatJSON(res, 400, { ok: false, err: "dataB64 inválido" });
+      if (!isValidMouseInputBytes(bytes)) return sendChatJSON(res, 400, { ok: false, err: "solo se permiten reportes de ratón" });
+      const ownerKey = req.auth?.kind === "device" ? `device:${req.auth.device.id}` : "owner";
+      const r = herdrAttach.sendInput(sid, bytes, { ownerKey });
+      if (!r.ok) return sendChatJSON(res, r.status || 400, { ok: false, err: r.err });
+      return sendChatJSON(res, 200, { ok: true, bytes: r.bytes });
+    }
+
+    return sendChatJSON(res, 404, { ok: false, err: "ruta no encontrada" });
+  }
+
   // --- ACP chat sessions (OpenCode only, local-only, no wildcard CORS) ---
   if (CHAT_API(path)) {
     if (!checkChatOrigin(req, res, sendChatJSON)) return;
@@ -3232,8 +3360,9 @@ const gateState = () => ({ required: deviceGateRequired, tokenSet: Boolean(TOKEN
 
 const DEVICE_TOKEN_RE = /^mt3k_dev_[a-f0-9]{64}$/;
 const DEVICE_STREAM_PATH = "/api/pane-stream";
-const TRACKED_STREAM_PATHS = new Set([DEVICE_STREAM_PATH, "/api/chat-events"]);
+const TRACKED_STREAM_PATHS = new Set([DEVICE_STREAM_PATH, "/api/chat-events", "/api/pane-live"]);
 const CHAT_API = (p) => p === "/api/chats" || p.startsWith("/api/chat-");
+const LIVE_PANE_API = (p) => p === "/api/pane-live" || p === "/api/pane-live-input";
 const bearerOf = (req) => /^Bearer (.+)$/.exec(req.headers.authorization || "")?.[1] ?? null;
 // the machine's own browser: loopback socket AND a literal Host (see the DNS-rebinding note above)
 const isLocalRequest = (req) => LOOPBACK_RE.test(req.socket?.remoteAddress || "") && fromTrustedNet(req);
@@ -3397,15 +3526,21 @@ const mainServer = createServer(async (req, res) => {
   try { path = decodeURIComponent(new URL(req.url, "http://x").pathname); }
   catch { res.writeHead(400, { "content-type": "text/plain" }); return res.end("bad request"); }
   const isChat = CHAT_API(path);
-  const replyJSON = isChat ? sendChatJSON : sendJSON;
-  if (isChat) {
+  const isLivePane = LIVE_PANE_API(path);
+  const isStrictLocal = isChat || isLivePane;
+  const replyJSON = isStrictLocal ? sendChatJSON : sendJSON;
+  if (isStrictLocal) {
     if (new URL(req.url, "http://x").searchParams.has("host")) {
-      return sendChatJSON(res, 400, { ok: false, err: "los chats ACP solo están disponibles en este host", code: "local_only" });
+      return sendChatJSON(res, 400, {
+        ok: false,
+        err: isChat ? "los chats ACP solo están disponibles en este host" : "la terminal en vivo solo está disponible en este host",
+        code: "local_only",
+      });
     }
     if (!checkChatOrigin(req, res, sendChatJSON)) return;
   }
   if (req.method === "OPTIONS") {
-    if (isChat) { res.writeHead(204, { "cache-control": "no-store", "x-content-type-options": "nosniff" }); return res.end(); }
+    if (isStrictLocal) { res.writeHead(204, { "cache-control": "no-store", "x-content-type-options": "nosniff" }); return res.end(); }
     res.writeHead(204, { "access-control-allow-origin": "*", "access-control-allow-headers": "content-type,authorization", "access-control-allow-methods": "GET,POST,OPTIONS" });
     return res.end();
   }

@@ -23,7 +23,32 @@ function subscribe(notify: () => void) {
   return () => { window.removeEventListener(CHANGE, notify); window.removeEventListener("storage", storage); };
 }
 export function useTermRenderer() {
-  return [useSyncExternalStore(subscribe, read, () => "xterm"), setTermRenderer] as const;
+  return [useSyncExternalStore(subscribe, read, (): TermRenderer => "xterm"), setTermRenderer] as const;
+}
+
+export const HERDR_LIVE_PREF = "mt3k.herdrLive";
+const LIVE_CHANGE = "mt3k:herdr-live";
+export const parseHerdrLive = (value: string | null): boolean => value !== "0" && value !== "false";
+let liveMemory: boolean | undefined;
+function readHerdrLive(): boolean {
+  try { return liveMemory ?? parseHerdrLive(localStorage.getItem(HERDR_LIVE_PREF)); }
+  catch { return liveMemory ?? true; }
+}
+export function setHerdrLive(enabled: boolean) {
+  try { localStorage.setItem(HERDR_LIVE_PREF, enabled ? "1" : "0"); liveMemory = undefined; }
+  catch { liveMemory = enabled; }
+  window.dispatchEvent(new Event(LIVE_CHANGE));
+}
+function subscribeHerdrLive(notify: () => void) {
+  const storage = (event: StorageEvent) => {
+    if (event.key === HERDR_LIVE_PREF || event.key === null) { liveMemory = undefined; notify(); }
+  };
+  window.addEventListener(LIVE_CHANGE, notify);
+  window.addEventListener("storage", storage);
+  return () => { window.removeEventListener(LIVE_CHANGE, notify); window.removeEventListener("storage", storage); };
+}
+export function useHerdrLive() {
+  return [useSyncExternalStore(subscribeHerdrLive, readHerdrLive, () => true), setHerdrLive] as const;
 }
 
 /** Failure is local to this view; never overwrite the user's preference. */

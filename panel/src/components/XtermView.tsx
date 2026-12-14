@@ -5,6 +5,16 @@ import { Unicode11Addon } from "@xterm/addon-unicode11";
 import { WebLinksAddon } from "@xterm/addon-web-links";
 import "@xterm/xterm/css/xterm.css";
 import { ansiToHtml, type BranchTitles } from "../lib/ansi";
+import {
+  LIVE_DEFAULT_CHAR_RATIO,
+  LIVE_DEFAULT_LINE_RATIO,
+  LIVE_SCROLLBACK,
+  computeLiveFontSize,
+  isTerminalMouseReport,
+  liveMinFontPx,
+  observeWheelAction,
+  type LiveByteChannel,
+} from "../lib/pane-live";
 import { snapshotLine, snapshotCols, trimTrailingSnapshotBlankLines, xtermFrame } from "../lib/xterm-frame";
 
 /** Imperativo pa'l botón 📋: selección de xterm o pantalla visible. */
@@ -14,8 +24,16 @@ export type XtermViewHandle = {
   hasSelection: () => boolean;
 };
 
+export type XtermLiveProps = {
+  channel: LiveByteChannel;
+  interactive: boolean;
+  onMouseInput?: (data: string) => void;
+  onMouseMode?: (active: boolean) => void;
+  onLiveModes?: (modes: { mouseTracking: boolean; altScreen: boolean }) => void;
+};
+
 type Props = {
-  lines: readonly string[];
+  lines?: readonly string[];
   fontSize: number;
   branches: BranchTitles;
   onLinkClick: React.MouseEventHandler<HTMLElement>;
@@ -24,13 +42,25 @@ type Props = {
   altTui?: boolean;
   onWheel?: (event: WheelEvent, element: HTMLElement) => void;
   onWidth?: (width: number, cols: number) => void;
+  live?: XtermLiveProps;
+};
+
+const XTERM_THEME = {
+  background: "#000000", foreground: "#e6e6e6",
+  black: "#1c1c1c", red: "#cd3131", green: "#0dbc79", yellow: "#e5e510",
+  blue: "#2472c8", magenta: "#bc3fbc", cyan: "#11a8cd", white: "#cccccc",
+  brightBlack: "#666666", brightRed: "#f14c4c", brightGreen: "#23d18b", brightYellow: "#f5f543",
+  brightBlue: "#3b8eea", brightMagenta: "#d670d6", brightCyan: "#29b8db", brightWhite: "#ffffff",
 };
 
 const XtermView = forwardRef<XtermViewHandle, Props>(function XtermView(props, ref) {
+  const wrapper = useRef<HTMLDivElement>(null);
   const container = useRef<HTMLDivElement>(null);
+  const isLive = Boolean(props.live);
+  const liveChannel = props.live?.channel;
   const [ready, setReady] = useState(false);
   useEffect(() => {
-    const el = container.current!;
+    const el = wrapper.current!;
     const check = () => { if (el.clientWidth > 0 && el.clientHeight > 0) setReady(true); };
     const observer = new ResizeObserver(check);
     observer.observe(el);
@@ -42,8 +72,13 @@ const XtermView = forwardRef<XtermViewHandle, Props>(function XtermView(props, r
   latest.current = props;
   const update = useRef<() => void>(() => {});
 
+  const liveCursorBottom = useRef<() => void>(() => {});
+
   useImperativeHandle(ref, () => ({
-    jumpToBottom: () => termApi.current?.scrollToBottom(),
+    jumpToBottom: () => {
+      termApi.current?.scrollToBottom();
+      liveCursorBottom.current();
+    },
     hasSelection: () => !!termApi.current?.hasSelection(),
     getCopyText: () => {
       const term = termApi.current;
@@ -62,7 +97,352 @@ const XtermView = forwardRef<XtermViewHandle, Props>(function XtermView(props, r
 
   useEffect(() => {
     if (!ready) return;
+    const wrap = wrapper.current!;
     const el = container.current!;
+    if (!wrap.clientWidth || !wrap.clientHeight) { setReady(false); return; }
+
+    // --- Modo en vivo (Herdr terminal.attach): bytes crudos, rejilla autoritativa del core, fuente ajustada al contenedor ---
+    if (isLive && liveChannel) {
+      const initSize = liveChannel.size();
+      const wrapBox = () => {
+        const cs = getComputedStyle(wrap);
+        const padL = parseFloat(cs.paddingLeft) || 0;
+        const padR = parseFloat(cs.paddingRight) || 0;
+        const padT = parseFloat(cs.paddingTop) || 0;
+        const padB = parseFloat(cs.paddingBottom) || 0;
+        return {
+          padT,
+          padB,
+          availW: Math.max(0, wrap.clientWidth - padL - padR),
+          availH: Math.max(0, wrap.clientHeight - padT - padB),
+        };
+      };
+      const initBox = wrapBox();
+      const initMinFont = liveMinFontPx(Math.min(window.innerWidth, wrap.clientWidth));
+      const initFont = computeLiveFontSize({
+        availW: initBox.availW,
+        availH: initBox.availH,
+        cols: initSize.cols,
+        rows: initSize.rows,
+        maxFontPx: latest.current.fontSize,
+        minFontPx: initMinFont,
+      });
+      const term = new Terminal({
+        cols: initSize.cols,
+        rows: initSize.rows,
+        disableStdin: !latest.current.live?.interactive,
+        scrollback: latest.current.scrollback ?? LIVE_SCROLLBACK,
+        convertEol: false,
+        allowProposedApi: true,
+        fontFamily: getComputedStyle(el).fontFamily,
+        fontSize: initFont,
+        fontWeightBold: "600",
+        theme: XTERM_THEME,
+      });
+      termApi.current = term;
+      let cleanup: (() => void) | undefined;
+      try {
+        term.loadAddon(new Unicode11Addon());
+        term.loadAddon(new WebLinksAddon((_, url) => /^https?:\/\//i.test(url) && window.open(url, "_blank", "noopener,noreferrer")));
+        term.unicode.activeVersion = "11";
+        term.open(el);
+        // Sin entrada directa de teclado (el composer sigue siendo la vía para escribir);
+        // únicamente los reportes de ratón del propio xterm salen por onData/onBinary.
+        term.attachCustomKeyEventHandler(() => false);
+        if (term.textarea) {
+          term.textarea.readOnly = true;
+          term.textarea.tabIndex = -1;
+        }
+        // En modo observe con mouse tracking activo, la rueda mueve el scrollback propio de xterm
+        // (o el contenedor si este desborda y xterm está en el borde) y nunca envía reportes al core.
+        const observeWheel = (event: WheelEvent) => {
+          if (event.ctrlKey || event.metaKey || event.deltaY === 0) return;
+          const action = observeWheelAction({
+            interactive: Boolean(latest.current.live?.interactive),
+            mouseTracking: term.modes.mouseTrackingMode !== "none",
+            baseY: term.buffer.active.baseY,
+            viewportY: term.buffer.active.viewportY,
+            deltaY: event.deltaY,
+            wrapCanScrollVertically: wrap.scrollHeight > wrap.clientHeight + 2,
+          });
+          if (action !== "xterm-scroll") return;
+          event.preventDefault();
+          event.stopPropagation();
+          const lines =
+            event.deltaMode === WheelEvent.DOM_DELTA_LINE
+              ? Math.round(event.deltaY)
+              : event.deltaMode === WheelEvent.DOM_DELTA_PAGE
+                ? Math.round(event.deltaY * term.rows)
+                : Math.sign(event.deltaY) * Math.max(1, Math.round(Math.abs(event.deltaY) / 30));
+          if (lines !== 0) term.scrollLines(lines);
+        };
+        el.addEventListener("wheel", observeWheel, { capture: true, passive: false });
+        term.attachCustomWheelEventHandler((event) => {
+          if (event.ctrlKey || event.metaKey) return false;
+          if (!latest.current.live?.interactive && term.modes.mouseTrackingMode !== "none") return false;
+          return true;
+        });
+
+        let disposed = false;
+        let lastMouse: boolean | null = null;
+        let lastAlt: boolean | null = null;
+        let stickWrap = true;
+        let ignoringWrapScroll = false;
+        let fitRaf = 0;
+        let charRatio = LIVE_DEFAULT_CHAR_RATIO;
+        let lineRatio = LIVE_DEFAULT_LINE_RATIO;
+        let lastOuterW = -1;
+        let lastOuterH = -1;
+        let lastFitCols = -1;
+        let lastFitRows = -1;
+        let lastFitMax = -1;
+
+        const lastNonEmptyViewportRow = () => {
+          const buf = term.buffer.active;
+          for (let r = term.rows - 1; r >= 0; r--) {
+            const line = buf.getLine(buf.viewportY + r);
+            if (line && line.translateToString(true).length > 0) return r;
+          }
+          return 0;
+        };
+
+        const desiredWrapScrollTop = () => {
+          const maxTop = Math.max(0, wrap.scrollHeight - wrap.clientHeight);
+          if (maxTop <= 2) return 0;
+          const buf = term.buffer.active;
+          const bottomRow = Math.max(buf.cursorY, lastNonEmptyViewportRow());
+          if (bottomRow >= term.rows - 1) return maxTop;
+          const { padT, padB } = wrapBox();
+          const screenEl = el.querySelector<HTMLElement>(".xterm-screen");
+          const curFont = typeof term.options.fontSize === "number" ? term.options.fontSize : initFont;
+          const rowH = screenEl && term.rows > 0 ? screenEl.offsetHeight / term.rows : curFont * lineRatio;
+          const targetPx = padT + Math.ceil((bottomRow + 1) * rowH) + padB;
+          return Math.min(maxTop, Math.max(0, targetPx - wrap.clientHeight));
+        };
+
+        const isWrapScrolledUp = () => {
+          const desired = desiredWrapScrollTop();
+          if (desired <= 2) return false;
+          return wrap.scrollTop < desired - 24;
+        };
+
+        const followBottomInWrap = () => {
+          const desired = desiredWrapScrollTop();
+          if (Math.abs(wrap.scrollTop - desired) < 1) return;
+          ignoringWrapScroll = true;
+          wrap.scrollTop = desired;
+          ignoringWrapScroll = false;
+        };
+
+        const measureCellRatios = () => {
+          const screenEl = el.querySelector<HTMLElement>(".xterm-screen");
+          const curFont = typeof term.options.fontSize === "number" ? term.options.fontSize : initFont;
+          if (!screenEl || screenEl.offsetWidth <= 0 || screenEl.offsetHeight <= 0 || term.cols <= 0 || term.rows <= 0 || curFont <= 0) {
+            return null;
+          }
+          const cr = (screenEl.offsetWidth / term.cols) / curFont;
+          const lr = (screenEl.offsetHeight / term.rows) / curFont;
+          if (cr >= 0.4 && cr <= 1.2) charRatio = cr;
+          if (lr >= 0.8 && lr <= 2.5) lineRatio = lr;
+          return screenEl;
+        };
+
+        const applyFontPx = (px: number) => {
+          if (term.options.fontSize !== px) {
+            term.options.fontSize = px;
+            term.refresh(0, term.rows - 1);
+          }
+          el.dataset.liveFont = String(px);
+        };
+
+        const clampMeasuredOverflow = (minPx: number) => {
+          const { availW, availH } = wrapBox();
+          if (availW <= 0 || availH <= 0) return;
+          for (let step = 0; step < 6; step++) {
+            const screenEl = measureCellRatios();
+            const curFont = typeof term.options.fontSize === "number" ? term.options.fontSize : initFont;
+            if (!screenEl || curFont <= minPx) break;
+            if (screenEl.offsetWidth <= availW && screenEl.offsetHeight <= availH) break;
+            const recomputed = computeLiveFontSize({
+              availW,
+              availH,
+              cols: term.cols,
+              rows: term.rows,
+              maxFontPx: Math.min(latest.current.fontSize, curFont - 0.5),
+              minFontPx: minPx,
+              charRatio,
+              lineRatio,
+            });
+            const next = Math.max(minPx, Math.min(curFont - 0.5, recomputed));
+            if (next === curFont) break;
+            applyFontPx(next);
+          }
+        };
+
+        const fitLiveFont = (force: boolean) => {
+          if (disposed) return;
+          const outerW = wrap.offsetWidth;
+          const outerH = wrap.offsetHeight;
+          const maxFont = latest.current.fontSize;
+          if (
+            !force &&
+            outerW === lastOuterW &&
+            outerH === lastOuterH &&
+            term.cols === lastFitCols &&
+            term.rows === lastFitRows &&
+            maxFont === lastFitMax
+          ) {
+            return;
+          }
+          lastOuterW = outerW;
+          lastOuterH = outerH;
+          lastFitCols = term.cols;
+          lastFitRows = term.rows;
+          lastFitMax = maxFont;
+
+          const { availW, availH } = wrapBox();
+          if (availW <= 0 || availH <= 0) return;
+          measureCellRatios();
+          const minPx = liveMinFontPx(Math.min(window.innerWidth, wrap.clientWidth));
+          const target = computeLiveFontSize({
+            availW,
+            availH,
+            cols: term.cols,
+            rows: term.rows,
+            maxFontPx: maxFont,
+            minFontPx: minPx,
+            charRatio,
+            lineRatio,
+          });
+          applyFontPx(target);
+          clampMeasuredOverflow(minPx);
+          if (stickWrap && !term.getSelection()) followBottomInWrap();
+
+          if (fitRaf) cancelAnimationFrame(fitRaf);
+          fitRaf = requestAnimationFrame(() => {
+            fitRaf = 0;
+            if (disposed) return;
+            const curMin = liveMinFontPx(Math.min(window.innerWidth, wrap.clientWidth));
+            clampMeasuredOverflow(curMin);
+            if (stickWrap && !term.getSelection()) followBottomInWrap();
+          });
+        };
+
+        const onWrapScroll = () => {
+          if (disposed || ignoringWrapScroll) return;
+          stickWrap = !isWrapScrolledUp();
+          latest.current.onScrolledUp?.(term.buffer.active.viewportY < term.buffer.active.baseY || !stickWrap);
+        };
+        wrap.addEventListener("scroll", onWrapScroll, { passive: true });
+        liveCursorBottom.current = () => {
+          stickWrap = true;
+          followBottomInWrap();
+          latest.current.onScrolledUp?.(false);
+        };
+
+        const syncLiveState = () => {
+          if (disposed) return;
+          if (stickWrap && !term.getSelection()) followBottomInWrap();
+          latest.current.onScrolledUp?.(term.buffer.active.viewportY < term.buffer.active.baseY || isWrapScrolledUp());
+          const mouse = term.modes.mouseTrackingMode !== "none";
+          const alt = term.buffer.active.type === "alternate";
+          if (mouse !== lastMouse || alt !== lastAlt) {
+            lastMouse = mouse;
+            lastAlt = alt;
+            latest.current.live?.onMouseMode?.(mouse);
+            latest.current.live?.onLiveModes?.({ mouseTracking: mouse, altScreen: alt });
+          }
+        };
+
+        const scroll = term.onScroll(() => {
+          if (!disposed) latest.current.onScrolledUp?.(term.buffer.active.viewportY < term.buffer.active.baseY || isWrapScrolledUp());
+        });
+        const dataDisp = term.onData((data) => {
+          if (disposed) return;
+          if (latest.current.live?.interactive && isTerminalMouseReport(data)) {
+            latest.current.live.onMouseInput?.(data);
+          }
+        });
+        const binDisp = term.onBinary((data) => {
+          if (disposed) return;
+          if (latest.current.live?.interactive && isTerminalMouseReport(data)) {
+            latest.current.live.onMouseInput?.(data);
+          }
+        });
+
+        const detachChannel = liveChannel.attach({
+          write(bytes) {
+            if (disposed) return;
+            term.write(bytes, syncLiveState);
+          },
+          resize(cols, rows) {
+            if (disposed) return;
+            term.write("", () => {
+              if (disposed) return;
+              if (term.cols !== cols || term.rows !== rows) {
+                term.resize(cols, rows);
+              }
+              fitLiveFont(true);
+              latest.current.onWidth?.(wrap.clientWidth, term.cols);
+              syncLiveState();
+            });
+          },
+          reset() {
+            if (disposed) return;
+            term.reset();
+            syncLiveState();
+          },
+        });
+
+        const syncOptions = () => {
+          if (disposed) return;
+          const { live } = latest.current;
+          const wantDisable = !live?.interactive;
+          if (term.options.disableStdin !== wantDisable) {
+            term.options.disableStdin = wantDisable;
+            if (term.textarea) term.textarea.readOnly = true;
+          }
+          fitLiveFont(true);
+          latest.current.onWidth?.(wrap.clientWidth, term.cols);
+        };
+        update.current = syncOptions;
+        const observer = new ResizeObserver(() => {
+          if (disposed) return;
+          fitLiveFont(false);
+          latest.current.onWidth?.(wrap.clientWidth, term.cols);
+        });
+        observer.observe(wrap);
+        if (document.fonts?.ready) {
+          void document.fonts.ready.then(() => {
+            if (!disposed) fitLiveFont(true);
+          });
+        }
+        syncOptions();
+
+        cleanup = () => {
+          disposed = true;
+          if (fitRaf) cancelAnimationFrame(fitRaf);
+          termApi.current = null;
+          liveCursorBottom.current = () => {};
+          wrap.removeEventListener("scroll", onWrapScroll);
+          el.removeEventListener("wheel", observeWheel, { capture: true });
+          detachChannel();
+          observer.disconnect();
+          scroll.dispose();
+          dataDisp.dispose();
+          binDisp.dispose();
+          update.current = () => {};
+          term.dispose();
+        };
+        return cleanup;
+      } catch (error) {
+        if (cleanup) cleanup();
+        else { termApi.current = null; term.dispose(); }
+        throw error;
+      }
+    }
+
+    // --- Modo instantáneas (tmux, h9, remotos o cuando en vivo está apagado/caído) ---
     if (!el.clientWidth || !el.clientHeight) { setReady(false); return; }
     const term = new Terminal({
       disableStdin: true,
@@ -71,13 +451,7 @@ const XtermView = forwardRef<XtermViewHandle, Props>(function XtermView(props, r
       fontFamily: getComputedStyle(el).fontFamily,
       fontSize: latest.current.fontSize,
       fontWeightBold: "600",
-      theme: {
-        background: "#000000", foreground: "#e6e6e6",
-        black: "#1c1c1c", red: "#cd3131", green: "#0dbc79", yellow: "#e5e510",
-        blue: "#2472c8", magenta: "#bc3fbc", cyan: "#11a8cd", white: "#cccccc",
-        brightBlack: "#666666", brightRed: "#f14c4c", brightGreen: "#23d18b", brightYellow: "#f5f543",
-        brightBlue: "#3b8eea", brightMagenta: "#d670d6", brightCyan: "#29b8db", brightWhite: "#ffffff",
-      },
+      theme: XTERM_THEME,
     });
     termApi.current = term;
     let cleanup: (() => void) | undefined;
@@ -208,7 +582,7 @@ const XtermView = forwardRef<XtermViewHandle, Props>(function XtermView(props, r
 
       const render = () => {
         if (disposed || busy || term.getSelection() || !el.clientWidth || !el.clientHeight) return;
-        const { lines, fontSize, onWidth } = latest.current;
+        const { lines = [], fontSize, onWidth } = latest.current;
         const trimmed = trimTrailingSnapshotBlankLines(lines);
         const { viewportY, baseY } = term.buffer.active;
         const atBottom = viewportY === baseY;
@@ -282,13 +656,20 @@ const XtermView = forwardRef<XtermViewHandle, Props>(function XtermView(props, r
       else { termApi.current = null; term.dispose(); }
       throw error;
     }
-  }, [ready]);
+  }, [ready, isLive, liveChannel]);
 
-  useEffect(() => { update.current(); }, [props.lines, props.fontSize]);
+  useEffect(() => { update.current(); }, [props.lines, props.fontSize, props.live?.interactive]);
 
-  return <div onClick={props.onLinkClick} className="flex-1 min-h-0 min-w-0 overflow-x-auto overflow-y-hidden bg-black px-3 py-2 font-mono">
-    <div ref={container} className="h-full w-full" />
-  </div>;
+  return (
+    <div
+      ref={wrapper}
+      onClick={props.onLinkClick}
+      data-live={isLive ? "1" : undefined}
+      className={`flex-1 min-h-0 min-w-0 bg-black px-3 py-2 font-mono ${isLive ? "overflow-auto" : "overflow-x-auto overflow-y-hidden"}`}
+    >
+      <div ref={container} className={isLive ? "min-h-full min-w-full w-max" : "h-full w-full"} />
+    </div>
+  );
 });
 
 export default XtermView;

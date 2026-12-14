@@ -46,6 +46,8 @@ type Props = {
   onOpenPane: (agent: AgentRow, paneId: string) => void;
   onToast?: (text: string, live: boolean, ms?: number) => void;
   onOpenPath?: (path: string, host?: string) => void;
+  herdrLive?: boolean;
+  canType?: boolean;
 };
 
 /** Conmutador Clásica / Espacios (persistido en localStorage) */
@@ -296,7 +298,7 @@ function SpacesSidebar({ waitingOnly, hostGroups, statusGroups, selected, nowMs,
 // The terminal itself is left out (it scrolls and xterm reads touch).
 const SWIPE_ZONE_SELECTOR = ".mosaic-tile > header, [data-swipe-zone]";
 
-export default function AgentsSpaces({ agents, onOpen, onOpenPane, onToast, onOpenPath }: Props) {
+export default function AgentsSpaces({ agents, onOpen, onOpenPane, onToast, onOpenPath, herdrLive = false, canType = true }: Props) {
   const isDesktop = useMediaQuery(DESKTOP_QUERY);
   const isPhone = useMediaQuery("(max-width: 639px)");
   const [drawerOpen, setDrawerOpen] = useState(false);
@@ -610,6 +612,9 @@ export default function AgentsSpaces({ agents, onOpen, onOpenPane, onToast, onOp
                   hideHeaderExpand
                   onToast={onToast}
                   onOpenPath={onOpenPath}
+                  allowLive
+                  serverLive={herdrLive}
+                  canType={canType}
                 />
               </div>
               <div data-swipe-zone className="space-compose glass-chrome mx-2 mb-2 shrink-0 rounded-2xl px-2 py-1.5 sm:mx-3">

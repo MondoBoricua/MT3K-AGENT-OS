@@ -17,7 +17,9 @@ import { useTerminalLinks } from "../lib/use-terminal-links";
 import { usePathPreview } from "../lib/use-path-preview";
 import { PathPreviewCard } from "./PathPreviewCard";
 
-import { useTermRenderer, TerminalBoundary } from "../lib/term-renderer";
+import { useTermRenderer, useHerdrLive, TerminalBoundary, type TermRenderer } from "../lib/term-renderer";
+import { LIVE_SCROLLBACK, isLiveViewActive, shouldShowLiveFallback, shouldUseHerdrLive } from "../lib/pane-live";
+import { usePaneLive } from "../lib/use-pane-live";
 import type { XtermViewHandle } from "./XtermView";
 const XtermView = lazy(() => import("./XtermView"));
 /** Una página por gesto de rueda: evita una ráfaga de teclas con el trackpad. */
@@ -41,6 +43,12 @@ type Props = {
   fillHeight?: boolean;
   /** Tamaño de letra de la terminal (por defecto el del mosaico) */
   fontPx?: number;
+  /** Permite terminal en vivo (Herdr Core); solo activo en Espacios, nunca en el Mosaico */
+  allowLive?: boolean;
+  /** El servidor anuncia soporte de terminal en vivo */
+  serverLive?: boolean;
+  /** El llamador puede escribir/enviar eventos de ratón */
+  canType?: boolean;
 };
 
 const TONE_CLS = {
@@ -143,7 +151,7 @@ export default function PaneTile(props: Props) {
   return <TerminalPaneTile {...props} />;
 }
 
-function TerminalPaneTile({ slotNumber, session, focused, tickMs, onFocus, onExpand, onRemove, onToast, onOpenPath, hideRemove, hideHeaderExpand, fillHeight, fontPx = TILE_FONT_PX }: Props) {
+function TerminalPaneTile({ slotNumber, session, focused, tickMs, onFocus, onExpand, onRemove, onToast, onOpenPath, hideRemove, hideHeaderExpand, fillHeight, fontPx = TILE_FONT_PX, allowLive = false, serverLive = false, canType = true }: Props) {
   const { agent, pane } = session;
   const host = agent.host;
   const links = useTerminalLinks({ cwd: pane.cwd, host, onOpenPath });
@@ -152,8 +160,9 @@ function TerminalPaneTile({ slotNumber, session, focused, tickMs, onFocus, onExp
   const latestTerm = useRef<string[]>([]);
   const termRef = useRef<HTMLPreElement>(null);
   const [preference] = useTermRenderer();
+  const [herdrLivePref] = useHerdrLive();
   const [failed, setFailed] = useState(false);
-  const renderer = failed ? "html" : preference;
+  const renderer: TermRenderer = failed ? "html" : preference;
   const previewRef = useRef<HTMLDivElement>(null);
   const xtermRef = useRef<XtermViewHandle>(null);
   useEffect(() => setFailed(false), [preference]);
@@ -202,10 +211,27 @@ function TerminalPaneTile({ slotNumber, session, focused, tickMs, onFocus, onExp
     setTerm(next);
   };
 
+  const liveEligible = shouldUseHerdrLive({
+    paneId: pane.paneId,
+    host,
+    allowLive,
+    serverLive,
+    userEnabled: herdrLivePref,
+    renderer,
+    fallback: false,
+  });
+  const live = usePaneLive({
+    paneId: pane.paneId,
+    enabled: liveEligible,
+    canType,
+  });
+  const liveActive = isLiveViewActive(liveEligible, live.state);
+  const showLiveFallback = shouldShowLiveFallback(liveEligible, live.state);
+
   usePaneStream({
     paneId: pane.paneId,
     host,
-    enabled: true,
+    enabled: !liveActive,
     tickMs,
     onEvent,
     onTuiWheel: setTuiWheel,
@@ -352,12 +378,43 @@ function TerminalPaneTile({ slotNumber, session, focused, tickMs, onFocus, onExp
       </header>
 
       <div ref={previewRef} data-tui-wheel={tuiWheel ? "1" : undefined} className="relative flex min-h-0 flex-1 flex-col" style={renderer === "xterm" ? { fontSize: fontPx, lineHeight: 1 } : undefined}>
+        {showLiveFallback && (
+          <div role="status" aria-live="polite" className="flex shrink-0 items-center justify-between gap-2 border-b border-amber-400/20 bg-amber-400/10 px-2.5 py-1 font-mono text-[11px] text-amber-200/90">
+            <span>en vivo no disponible</span>
+            <button
+              type="button"
+              aria-label="Reintentar terminal en vivo"
+              onClick={(e) => { e.stopPropagation(); live.retry(); }}
+              className="rounded border border-amber-300/35 px-2 py-0.5 text-[11px] text-amber-100 transition hover:bg-amber-300/15"
+            >
+              Reintentar
+            </button>
+          </div>
+        )}
         {renderer === "xterm" ? (
           <TerminalBoundary onFailure={() => setFailed(true)}>
             <Suspense fallback={<div className="flex-1 bg-black" />}>
-              <XtermView key={`${host}|${pane.paneId}`} ref={xtermRef} lines={term} fontSize={fontPx}
-                branches={links.branches} onLinkClick={links.onClick} scrollback={500}
-                onScrolledUp={setScrolledUp} altTui={tuiWheel} onWheel={onTuiWheelEvent} />
+              {liveActive ? (
+                <XtermView
+                  key={`${host}|${pane.paneId}|live`}
+                  ref={xtermRef}
+                  fontSize={fontPx}
+                  branches={links.branches}
+                  onLinkClick={links.onClick}
+                  scrollback={LIVE_SCROLLBACK}
+                  onScrolledUp={setScrolledUp}
+                  live={{
+                    channel: live.channel,
+                    interactive: live.state.mode === "interactive",
+                    onMouseInput: live.sendMouseInput,
+                    onLiveModes: ({ mouseTracking }) => setTuiWheel(mouseTracking),
+                  }}
+                />
+              ) : (
+                <XtermView key={`${host}|${pane.paneId}|snap`} ref={xtermRef} lines={term} fontSize={fontPx}
+                  branches={links.branches} onLinkClick={links.onClick} scrollback={500}
+                  onScrolledUp={setScrolledUp} altTui={tuiWheel} onWheel={onTuiWheelEvent} />
+              )}
             </Suspense>
           </TerminalBoundary>
         ) : <pre

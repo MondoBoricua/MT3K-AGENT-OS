@@ -1,0 +1,246 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import {
+  LIVE_DEFAULT_COLS,
+  LIVE_DEFAULT_ROWS,
+  LIVE_MIN_FONT_DESKTOP,
+  LIVE_MIN_FONT_MOBILE,
+  computeLiveFontSize,
+  createLiveByteChannel,
+  createNamedSseParser,
+  decodeBase64ToBytes,
+  encodeLatin1ToBase64,
+  initialLiveState,
+  isLiveViewActive,
+  isLocalHcPaneId,
+  isTerminalMouseReport,
+  liveMinFontPx,
+  observeWheelAction,
+  reduceLiveState,
+  shouldShowLiveFallback,
+  shouldUseHerdrLive,
+} from "../src/lib/pane-live.ts";
+
+test("isLocalHcPaneId and shouldUseHerdrLive accept only local hc: panes with xterm + live enabled", () => {
+  assert.equal(isLocalHcPaneId("hc:t1"), true);
+  assert.equal(isLocalHcPaneId("hc:t42a"), true);
+  assert.equal(isLocalHcPaneId("hc:t1", "remote"), false);
+  assert.equal(isLocalHcPaneId("h9:w1:p3"), false);
+  assert.equal(isLocalHcPaneId("%1"), false);
+  assert.equal(isLocalHcPaneId("acp:c-1234"), false);
+
+  const base = {
+    paneId: "hc:t9",
+    host: undefined,
+    allowLive: true,
+    serverLive: true,
+    userEnabled: true,
+    renderer: "xterm" as const,
+    fallback: false,
+  };
+  assert.equal(shouldUseHerdrLive(base), true);
+  assert.equal(shouldUseHerdrLive({ ...base, allowLive: false }), false);
+  assert.equal(shouldUseHerdrLive({ ...base, serverLive: false }), false);
+  assert.equal(shouldUseHerdrLive({ ...base, userEnabled: false }), false);
+  assert.equal(shouldUseHerdrLive({ ...base, renderer: "html" }), false);
+  assert.equal(shouldUseHerdrLive({ ...base, fallback: true }), false);
+  assert.equal(shouldUseHerdrLive({ ...base, host: "o2" }), false);
+  assert.equal(shouldUseHerdrLive({ ...base, paneId: "h9:w1:p2" }), false);
+});
+
+test("base64 helpers round-trip raw terminal bytes including high bytes", () => {
+  const b64 = encodeLatin1ToBase64("\x1b[<64;20;5M");
+  assert.equal(new TextDecoder().decode(decodeBase64ToBytes(b64)), "\x1b[<64;20;5M");
+
+  const hi = encodeLatin1ToBase64("\x1b[M\x60\x30\x25");
+  assert.deepEqual(Array.from(decodeBase64ToBytes(hi)), [0x1b, 0x5b, 0x4d, 0x60, 0x30, 0x25]);
+});
+
+test("isTerminalMouseReport allows SGR and X10 mouse reports only (drops URXVT and blocks keyboard/mixed)", () => {
+  assert.equal(isTerminalMouseReport("\x1b[<64;20;5M"), true);
+  assert.equal(isTerminalMouseReport("\x1b[<65;20;5M\x1b[<65;20;5M"), true);
+  assert.equal(isTerminalMouseReport("\x1b[<0;12;3m"), true);
+  assert.equal(isTerminalMouseReport("\x1b[M !#"), true);
+
+  for (const key of [
+    "a",
+    "hello",
+    "\r",
+    "\n",
+    "\x03",
+    "\x1b",
+    "\x1b[A",
+    "\x1b[5~",
+    "\x1b[1000;1;1M", // URXVT rejected (Frontend 5)
+    "\x1b[27;1;1M",   // URXVT rejected (Frontend 5)
+    "\x1b[64;10;5M",  // URXVT rejected (Frontend 5)
+    "\x1b[<64;0;5M",  // invalid zero coord
+    "\x1b[<64;20;5M\x1b[3~",
+    "\x1b[<64;1;1Ma",
+    "\x1b[M !",       // truncated X10
+    "",
+  ]) {
+    assert.equal(isTerminalMouseReport(key), false, `must reject: ${JSON.stringify(key)}`);
+  }
+});
+
+test("reduceLiveState & UI predicates: snapshot stays active while connecting/unpainted, live only on open+paint, ended & fallback return to snapshot", () => {
+  let st = initialLiveState();
+  assert.deepEqual([st.status, st.hasPaint, st.cols, st.rows], ["idle", false, LIVE_DEFAULT_COLS, LIVE_DEFAULT_ROWS]);
+  assert.equal(isLiveViewActive(true, st), false);
+  assert.equal(shouldShowLiveFallback(true, st), false);
+
+  // Connecting: keep snapshot stream visible (no blank pane)
+  st = reduceLiveState(st, { type: "start", mode: "interactive" });
+  assert.equal(st.status, "connecting");
+  assert.equal(isLiveViewActive(true, st), false);
+  assert.equal(shouldShowLiveFallback(true, st), false);
+
+  // Open before first paint: still snapshot until first paint lands
+  st = reduceLiveState(st, { type: "open", sid: "s1", cols: 140, rows: 45, mode: "interactive" });
+  assert.equal(st.status, "open");
+  assert.equal(st.hasPaint, false);
+  assert.equal(isLiveViewActive(true, st), false);
+
+  // First paint arrives: switch to live
+  st = reduceLiveState(st, { type: "paint" });
+  assert.equal(st.hasPaint, true);
+  assert.equal(isLiveViewActive(true, st), true);
+  assert.equal(isLiveViewActive(false, st), false);
+
+  st = reduceLiveState(st, { type: "resize", cols: 100, rows: 30 });
+  assert.deepEqual([st.cols, st.rows], [100, 30]);
+
+  // Transport drop -> fallback (returns to snapshot + shows hint)
+  const fb = reduceLiveState(st, { type: "close", reason: "core_disconnected", terminalEnded: false });
+  assert.equal(fb.status, "fallback");
+  assert.equal(fb.sid, null);
+  assert.equal(isLiveViewActive(true, fb), false);
+  assert.equal(shouldShowLiveFallback(true, fb), true);
+
+  // Terminal exited -> ended (returns to snapshot like gone pane, WITHOUT "en vivo no disponible" hint)
+  const ended = reduceLiveState(st, { type: "close", reason: "exited", terminalEnded: true });
+  assert.equal(ended.status, "ended");
+  assert.equal(ended.sid, null);
+  assert.equal(isLiveViewActive(true, ended), false);
+  assert.equal(shouldShowLiveFallback(true, ended), false);
+});
+
+test("createNamedSseParser handles split named events, comments, and CRLF", () => {
+  const got: Array<{ event: string; data: string }> = [];
+  const parser = createNamedSseParser((event, data) => got.push({ event, data }));
+  parser.push(": keepalive\r\n\r\nevent: open\r\nda");
+  parser.push('ta: {"sid":"abc"}\r\n\r\nevent: data\ndata: {"b64":"QQ=="}\n\n');
+  assert.deepEqual(got, [
+    { event: "open", data: '{"sid":"abc"}' },
+    { event: "data", data: '{"b64":"QQ=="}' },
+  ]);
+});
+
+test("createLiveByteChannel coalesces consecutive queued resizes without flicker and applies kitty filter", () => {
+  const ch = createLiveByteChannel({ maxQueuedBytes: 64, blankKittyPlaceholders: true });
+  const enc = new TextEncoder();
+  const dec = new TextDecoder();
+
+  // Two resizes before any data collapse into one (125x42) with no transient 120x40 or initial 130x50 flicker
+  ch.pushResize(120, 40);
+  ch.pushResize(125, 42);
+  ch.pushRaw(enc.encode("A\u{10EEEE}\u0305B"));
+  ch.pushResize(130, 50);
+  ch.pushRaw(enc.encode("CD"));
+
+  const ops: string[] = [];
+  const detach = ch.attach({
+    write: (b) => ops.push(`W:${dec.decode(b)}`),
+    resize: (c, r) => ops.push(`R:${c}x${r}`),
+    reset: () => ops.push("RESET"),
+  });
+  assert.deepEqual(ops, ["R:125x42", "W:A B", "R:130x50", "W:CD"]);
+
+  ch.pushRaw(enc.encode("EF"));
+  assert.equal(ops[ops.length - 1], "W:EF");
+  detach();
+});
+
+test("computeLiveFontSize fits cols×rows in both axes, caps at A−/A+ maxFontPx, and floors at 8px desktop / 7px mobile", () => {
+  assert.equal(liveMinFontPx(1440), LIVE_MIN_FONT_DESKTOP);
+  assert.equal(liveMinFontPx(640), LIVE_MIN_FONT_DESKTOP);
+  assert.equal(liveMinFontPx(390), LIVE_MIN_FONT_MOBILE);
+
+  // Typical desktop Spaces container (900x600) with a 120x45 full-screen TUI:
+  // byW = 900 / (120 * 0.62) = 12.09 -> 12; byH = 600 / (45 * 1.22) = 10.92 -> 10.5
+  const fitted = computeLiveFontSize({
+    availW: 900,
+    availH: 600,
+    cols: 120,
+    rows: 45,
+    maxFontPx: 13,
+    minFontPx: LIVE_MIN_FONT_DESKTOP,
+  });
+  assert.equal(fitted, 10.5);
+
+  // A+ (raising maxFontPx to 18) cannot cause clipping — stays at 10.5
+  const bumpedUp = computeLiveFontSize({
+    availW: 900,
+    availH: 600,
+    cols: 120,
+    rows: 45,
+    maxFontPx: 18,
+    minFontPx: LIVE_MIN_FONT_DESKTOP,
+  });
+  assert.equal(bumpedUp, 10.5);
+
+  // A− (lowering maxFontPx to 9) shrinks below fitted size
+  const bumpedDown = computeLiveFontSize({
+    availW: 900,
+    availH: 600,
+    cols: 120,
+    rows: 45,
+    maxFontPx: 9,
+    minFontPx: LIVE_MIN_FONT_DESKTOP,
+  });
+  assert.equal(bumpedDown, 9);
+
+  // Huge headless terminal (200x120) hits readable floor (8 desktop / 7 mobile)
+  assert.equal(
+    computeLiveFontSize({ availW: 900, availH: 600, cols: 200, rows: 120, maxFontPx: 13, minFontPx: LIVE_MIN_FONT_DESKTOP }),
+    LIVE_MIN_FONT_DESKTOP,
+  );
+  assert.equal(
+    computeLiveFontSize({ availW: 366, availH: 560, cols: 120, rows: 40, maxFontPx: 13, minFontPx: LIVE_MIN_FONT_MOBILE }),
+    LIVE_MIN_FONT_MOBILE,
+  );
+});
+
+test("observeWheelAction handles both scrollback (baseY > 0) and alternate screen (baseY === 0) without posting input", () => {
+  // Interactive or no mouse tracking -> passthrough
+  assert.equal(
+    observeWheelAction({ interactive: true, mouseTracking: true, baseY: 100, viewportY: 100, deltaY: -120, wrapCanScrollVertically: false }),
+    "passthrough",
+  );
+  assert.equal(
+    observeWheelAction({ interactive: false, mouseTracking: false, baseY: 100, viewportY: 100, deltaY: -120, wrapCanScrollVertically: false }),
+    "passthrough",
+  );
+
+  // Observe + mouse tracking + scrollback available -> xterm-scroll
+  assert.equal(
+    observeWheelAction({ interactive: false, mouseTracking: true, baseY: 100, viewportY: 100, deltaY: -120, wrapCanScrollVertically: true }),
+    "xterm-scroll",
+  );
+  // Observe + mouse tracking + at top edge of xterm scrollback while wrapper can scroll -> wrap-scroll
+  assert.equal(
+    observeWheelAction({ interactive: false, mouseTracking: true, baseY: 100, viewportY: 0, deltaY: -120, wrapCanScrollVertically: true }),
+    "wrap-scroll",
+  );
+  // Observe + mouse tracking + alternate screen (baseY === 0) fitting in wrapper -> xterm-scroll (intercepted, never falls through)
+  assert.equal(
+    observeWheelAction({ interactive: false, mouseTracking: true, baseY: 0, viewportY: 0, deltaY: -120, wrapCanScrollVertically: false }),
+    "xterm-scroll",
+  );
+  // Observe + mouse tracking + alternate screen (baseY === 0) overflowing wrapper -> wrap-scroll
+  assert.equal(
+    observeWheelAction({ interactive: false, mouseTracking: true, baseY: 0, viewportY: 0, deltaY: -120, wrapCanScrollVertically: true }),
+    "wrap-scroll",
+  );
+});

@@ -1,0 +1,257 @@
+import { useCallback, useEffect, useReducer, useRef, useState } from "react";
+import { authHeaders, isDeviceToken, paneLiveUrl, sendLiveInput } from "./api";
+import {
+  createLiveByteChannel,
+  createNamedSseParser,
+  decodeBase64ToBytes,
+  encodeLatin1ToBase64,
+  initialLiveState,
+  isTerminalMouseReport,
+  reduceLiveState,
+  type LiveByteChannel,
+  type LiveMode,
+} from "./pane-live";
+
+/**
+ * Conecta por SSE a /api/pane-live?id=hc:<addr>&mode=observe|interactive.
+ * Empuja bytes crudos al `LiveByteChannel` (sin re-renderizar React por chunk),
+ * aplica fallback limpio si el stream falla o se cierra sin que el terminal haya terminado,
+ * y agrupa los reportes de ratón por frame de animación hacia POST /api/pane-live-input.
+ */
+export function usePaneLive(opts: {
+  paneId: string | null;
+  enabled: boolean;
+  canType: boolean;
+}) {
+  const { paneId, enabled, canType } = opts;
+  const [state, dispatch] = useReducer(reduceLiveState, undefined, initialLiveState);
+  const [retryNonce, setRetryNonce] = useState(0);
+  const channelRef = useRef<LiveByteChannel | null>(null);
+  if (!channelRef.current) channelRef.current = createLiveByteChannel();
+
+  const sidRef = useRef<string | null>(null);
+  const modeRef = useRef<LiveMode>("observe");
+  const pendingInputRef = useRef("");
+  const rafInputRef = useRef<number | null>(null);
+
+  const flushInput = useCallback(() => {
+    rafInputRef.current = null;
+    const payload = pendingInputRef.current;
+    const sid = sidRef.current;
+    pendingInputRef.current = "";
+    if (!payload || !sid || modeRef.current !== "interactive") return;
+    const dataB64 = encodeLatin1ToBase64(payload);
+    if (!dataB64) return;
+    void sendLiveInput(sid, dataB64);
+  }, []);
+
+  const sendMouseInput = useCallback(
+    (chunk: string) => {
+      if (!sidRef.current || modeRef.current !== "interactive") return;
+      if (!isTerminalMouseReport(chunk)) return;
+      pendingInputRef.current += chunk;
+      if (rafInputRef.current !== null) return;
+      rafInputRef.current = requestAnimationFrame(flushInput);
+    },
+    [flushInput],
+  );
+
+  const retry = useCallback(() => {
+    setRetryNonce((n) => n + 1);
+  }, []);
+
+  useEffect(() => {
+    const channel = channelRef.current!;
+    const cancelPendingInput = () => {
+      pendingInputRef.current = "";
+      if (rafInputRef.current !== null) {
+        cancelAnimationFrame(rafInputRef.current);
+        rafInputRef.current = null;
+      }
+    };
+
+    if (!enabled || !paneId) {
+      sidRef.current = null;
+      modeRef.current = "observe";
+      cancelPendingInput();
+      channel.reset();
+      dispatch({ type: "reset" });
+      return;
+    }
+
+    let alive = true;
+    let closedByServer = false;
+    let painted = false;
+    let es: EventSource | null = null;
+    let abortCtrl: AbortController | null = null;
+    const initialMode: LiveMode = canType ? "interactive" : "observe";
+
+    sidRef.current = null;
+    modeRef.current = initialMode;
+    cancelPendingInput();
+    channel.reset();
+    dispatch({ type: "start", mode: initialMode });
+
+    const handleEvent = (event: string, rawData: string) => {
+      if (!alive) return;
+      let parsed: Record<string, unknown>;
+      try {
+        parsed = JSON.parse(rawData) as Record<string, unknown>;
+      } catch {
+        return;
+      }
+      if (event === "open") {
+        const sid = typeof parsed.sid === "string" ? parsed.sid : "";
+        const cols = typeof parsed.cols === "number" ? parsed.cols : 80;
+        const rows = typeof parsed.rows === "number" ? parsed.rows : 24;
+        const mode: LiveMode = parsed.mode === "interactive" ? "interactive" : "observe";
+        sidRef.current = sid || null;
+        modeRef.current = mode;
+        channel.pushResize(cols, rows);
+        dispatch({ type: "open", sid, cols, rows, mode });
+      } else if (event === "data") {
+        if (typeof parsed.b64 === "string" && parsed.b64.length > 0) {
+          channel.pushRaw(decodeBase64ToBytes(parsed.b64));
+          if (!painted) {
+            painted = true;
+            dispatch({ type: "paint" });
+          }
+        }
+      } else if (event === "resize") {
+        const cols = typeof parsed.cols === "number" ? parsed.cols : 0;
+        const rows = typeof parsed.rows === "number" ? parsed.rows : 0;
+        if (cols > 0 && rows > 0) {
+          channel.pushResize(cols, rows);
+          dispatch({ type: "resize", cols, rows });
+        }
+      } else if (event === "close") {
+        closedByServer = true;
+        sidRef.current = null;
+        cancelPendingInput();
+        const reason = typeof parsed.reason === "string" ? parsed.reason : "closed";
+        const terminalEnded = parsed.terminalEnded === true;
+        es?.close();
+        es = null;
+        dispatch({ type: "close", reason, terminalEnded });
+      }
+    };
+
+    const connectEventSource = (mode: LiveMode) => {
+      if (!alive) return;
+      const src = new EventSource(paneLiveUrl(paneId, mode));
+      es = src;
+      src.addEventListener("open", (ev) => {
+        if (ev instanceof MessageEvent && typeof ev.data === "string") {
+          handleEvent("open", ev.data);
+        }
+      });
+      src.addEventListener("data", (ev) => {
+        if (ev instanceof MessageEvent && typeof ev.data === "string") {
+          handleEvent("data", ev.data);
+        }
+      });
+      src.addEventListener("resize", (ev) => {
+        if (ev instanceof MessageEvent && typeof ev.data === "string") {
+          handleEvent("resize", ev.data);
+        }
+      });
+      src.addEventListener("close", (ev) => {
+        if (ev instanceof MessageEvent && typeof ev.data === "string") {
+          handleEvent("close", ev.data);
+        }
+      });
+      src.onerror = () => {
+        if (!alive || closedByServer) return;
+        src.close();
+        if (es === src) es = null;
+        sidRef.current = null;
+        cancelPendingInput();
+        dispatch({ type: "error", reason: "stream_error" });
+      };
+    };
+
+    const connectFetchStream = async (mode: LiveMode) => {
+      if (!alive) return;
+      const ac = new AbortController();
+      abortCtrl = ac;
+      try {
+        const res = await fetch(paneLiveUrl(paneId, mode), {
+          headers: { ...authHeaders(), accept: "text/event-stream" },
+          signal: ac.signal,
+        });
+        if (!alive || ac.signal.aborted) return;
+        if (res.status === 401) {
+          window.dispatchEvent(new Event("mt3k:unauthorized"));
+          dispatch({ type: "error", reason: "unauthorized" });
+          return;
+        }
+        // Si el dispositivo perdió el permiso `run` pero tiene `read`, degrada a observe antes de caer a snapshot.
+        if (res.status === 403 && mode === "interactive") {
+          modeRef.current = "observe";
+          await connectFetchStream("observe");
+          return;
+        }
+        if (!res.ok || !res.body) {
+          dispatch({ type: "error", reason: `http_${res.status}` });
+          return;
+        }
+        const reader = res.body.getReader();
+        const dec = new TextDecoder();
+        const parser = createNamedSseParser(handleEvent);
+        const onAbort = () => {
+          void reader.cancel().catch(() => {});
+        };
+        ac.signal.addEventListener("abort", onAbort, { once: true });
+        try {
+          for (;;) {
+            if (!alive || ac.signal.aborted) return;
+            const { value, done } = await reader.read();
+            if (!alive || ac.signal.aborted) return;
+            if (done) break;
+            parser.push(dec.decode(value, { stream: true }));
+          }
+          const tail = dec.decode();
+          if (tail) parser.push(tail);
+          parser.flush();
+          if (alive && !closedByServer) {
+            sidRef.current = null;
+            cancelPendingInput();
+            dispatch({ type: "error", reason: "eof" });
+          }
+        } finally {
+          ac.signal.removeEventListener("abort", onAbort);
+          reader.releaseLock?.();
+        }
+      } catch {
+        if (!alive || ac.signal.aborted || closedByServer) return;
+        sidRef.current = null;
+        cancelPendingInput();
+        dispatch({ type: "error", reason: "network_error" });
+      }
+    };
+
+    if (isDeviceToken()) {
+      void connectFetchStream(initialMode);
+    } else {
+      connectEventSource(initialMode);
+    }
+
+    return () => {
+      alive = false;
+      es?.close();
+      es = null;
+      abortCtrl?.abort();
+      abortCtrl = null;
+      sidRef.current = null;
+      cancelPendingInput();
+      channel.reset();
+    };
+  }, [paneId, enabled, canType, retryNonce]);
+
+  return {
+    state,
+    channel: channelRef.current,
+    retry,
+    sendMouseInput,
+  };
+}

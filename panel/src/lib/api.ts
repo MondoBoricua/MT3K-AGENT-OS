@@ -66,7 +66,7 @@ async function jpost<T>(url: string, body: unknown): Promise<T | null> {
 }
 
 export const getSkills = () => jget<{ skills: SkillRow[] }>("/api/skills");
-export const getAgents = () => jget<{ agents: AgentRow[] }>("/api/agents");
+export const getAgents = () => jget<{ agents: AgentRow[]; herdrLive?: boolean }>("/api/agents");
 // `days` = only the newest N daily logs (the full history is over a megabyte); an older server ignores it and sends all
 export const getLogs = (days?: number) => jget<{ logs: LogEntry[] }>(`/api/logs${days ? `?days=${days}` : ""}`);
 // quota per agent account on this host; `fresh` asks the server to measure again (it keeps a floor between runs)
@@ -235,6 +235,7 @@ export interface SystemStatus {
   lastIngest: string | null;
   port: number;
   lan: string;
+  herdrLive?: boolean;
 }
 export const getStatus = () => jget<SystemStatus>("/api/status");
 export const removeProject = (id: string) => jpost<{ ok: boolean }>("/api/remove-project", { id });
@@ -326,3 +327,13 @@ export const acpEventsUrl = (id: string, host?: string) => {
   const tokenQ = t && !isDeviceToken(t) ? `&t=${encodeURIComponent(t)}` : "";
   return `/api/chat-events?id=${encodeURIComponent(id)}${hostAmp(host)}${tokenQ}`;
 };
+
+// --- Herdr Core live terminal stream (local hc:<addr> only) ---
+export const paneLiveUrl = (paneId: string, mode: "observe" | "interactive") => {
+  const t = getToken();
+  const tokenQ = t && !isDeviceToken(t) ? `&t=${encodeURIComponent(t)}` : "";
+  return `/api/pane-live?id=${encodeURIComponent(paneId)}&mode=${encodeURIComponent(mode)}${tokenQ}`;
+};
+
+export const sendLiveInput = (sid: string, dataB64: string) =>
+  jpost<{ ok: boolean; bytes?: number; err?: string; code?: string }>("/api/pane-live-input", { sid, dataB64 });

@@ -6,6 +6,7 @@ import { fmt } from "../lib/ui";
 import { loadSoundSettings, saveSoundSettings, type SoundSettings } from "../lib/alert-sounds";
 import { playAlertSequence, unlockAudio } from "../lib/alert-audio";
 import { GLASS_MODES, getGlassMode, setGlassMode, type GlassMode } from "../lib/glass";
+import { useHerdrLive, useTermRenderer } from "../lib/term-renderer";
 import { Devices } from "../components/Devices";
 
 const REFRESH_KEY = "mt3k.refreshMs";
@@ -25,6 +26,8 @@ export default function Settings({ manifest, onChanged }: { manifest: Manifest |
   const [busy, setBusy] = useState("");
   const [glass, setGlass] = useState<GlassMode>(getGlassMode);
   const pickGlass = (mode: GlassMode) => { setGlassMode(mode); setGlass(mode); };
+  const [termRenderer, setTermRenderer] = useTermRenderer();
+  const [herdrLive, setHerdrLive] = useHerdrLive();
   const [refreshMs, setRefreshMs] = useState<number>(() => Number(localStorage.getItem(REFRESH_KEY) ?? 10000));
 
   // avisos sonoros (por dispositivo, se guardan al cambiar)
@@ -357,6 +360,34 @@ export default function Settings({ manifest, onChanged }: { manifest: Manifest |
             <span>Restaurar sesiones automáticamente al arrancar</span>
           </label>
           {restoreCfgMsg && <p className="mt-2 font-mono text-[11px] text-white/55">{restoreCfgMsg}</p>}
+
+          <div className="mt-5 border-t border-ink-line pt-4">
+            <div className="mb-2 text-sm text-white/85">Visor de terminal (este dispositivo)</div>
+            <div role="radiogroup" aria-label="Renderer de terminal" className="flex gap-2">
+              {([["xterm", "xterm"], ["html", "html"]] as const).map(([value, label]) => {
+                const on = termRenderer === value;
+                return (
+                  <button key={value} type="button" role="radio" aria-checked={on}
+                    onClick={() => setTermRenderer(value)}
+                    className={`rounded-lg border px-3 py-1.5 font-mono text-xs transition ${on ? "border-accent/60 bg-accent/12 text-accent" : "border-ink-line text-white/70 hover:border-accent/50 hover:text-accent"}`}>
+                    {label}
+                  </button>
+                );
+              })}
+            </div>
+            <label className="mt-3 flex cursor-pointer items-center gap-2.5 text-sm text-white/85">
+              <input
+                type="checkbox"
+                checked={herdrLive}
+                onChange={(e) => setHerdrLive(e.target.checked)}
+                className="accent-[oklch(62%_0.23_25)]"
+              />
+              <span>Terminal en vivo (Herdr)</span>
+            </label>
+            <p className="mt-1.5 text-xs text-white/45">
+              Conecta directo al stream de Herdr Core local en Espacios y pantalla completa. Si no está disponible o eliges html, vuelve a instantáneas.
+            </p>
+          </div>
 
           <div className="mt-5 border-t border-ink-line pt-4">
             <div className="mb-2 text-sm text-white/85">Abrir terminales con</div>

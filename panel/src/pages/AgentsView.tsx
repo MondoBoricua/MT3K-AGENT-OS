@@ -34,6 +34,8 @@ type Props = {
   onToast?: (text: string, live: boolean, ms?: number) => void;
   onOpenPath?: (path: string, host?: string) => void;
   focusPath?: string;
+  herdrLive?: boolean;
+  canType?: boolean;
 };
 
 export default function AgentsView(props: Props) {
@@ -46,6 +48,8 @@ export default function AgentsView(props: Props) {
         onOpenPane={props.onOpenPane}
         onToast={props.onToast}
         onOpenPath={props.onOpenPath}
+        herdrLive={props.herdrLive}
+        canType={props.canType}
       />
     );
   }

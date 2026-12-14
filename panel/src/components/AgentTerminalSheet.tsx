@@ -24,7 +24,9 @@ import { useTerminalLinks } from "../lib/use-terminal-links";
 import { usePathPreview } from "../lib/use-path-preview";
 import { PathPreviewCard } from "./PathPreviewCard";
 
-import { useTermRenderer, TerminalBoundary } from "../lib/term-renderer";
+import { useTermRenderer, useHerdrLive, TerminalBoundary, type TermRenderer } from "../lib/term-renderer";
+import { LIVE_SCROLLBACK, isLiveViewActive, shouldShowLiveFallback, shouldUseHerdrLive } from "../lib/pane-live";
+import { usePaneLive } from "../lib/use-pane-live";
 import type { XtermViewHandle } from "./XtermView";
 
 const XtermView = lazy(() => import("./XtermView"));
@@ -39,6 +41,8 @@ type Props = {
   onToast?: (text: string, live: boolean, ms?: number) => void;
   onOpenPath?: (path: string, host?: string) => void; // file/branch links in the terminal → Files explorer
   onActivePaneChange?: (paneId: string | null) => void; // pane activo (null = ninguno o hoja cerrada), para los avisos sonoros
+  herdrLive?: boolean; // servidor soporta terminal en vivo (Herdr Core)
+  canType?: boolean; // el llamador puede interactuar (rueda en TUI con mouse tracking)
 };
 
 // status pill palette in the session picker (same as PaneTile)
@@ -52,7 +56,7 @@ const PICKER_TONE_CLS = {
 // Shared sheet: session picker → fullscreen terminal (live view + docked compose).
 // Used from both Agents View (the room) and the sidebar quick-access list.
 // One session → opens straight into fullscreen; many → pick one, then fullscreen.
-export default function AgentTerminalSheet({ agent, initialPaneId, projects = [], focusProjectId, focusPath, onClose, onToast, onOpenPath, onActivePaneChange }: Props) {
+export default function AgentTerminalSheet({ agent, initialPaneId, projects = [], focusProjectId, focusPath, onClose, onToast, onOpenPath, onActivePaneChange, herdrLive = false, canType = true }: Props) {
   const [paneId, setPaneId] = useState<string | null>(null);
   const [text, setText] = useState("");
   const [enterOnSend, setEnterOnSend] = useState(true);
@@ -85,8 +89,9 @@ export default function AgentTerminalSheet({ agent, initialPaneId, projects = []
   const [uploading, setUploading] = useState(false); // screenshot upload in flight
   const fileRef = useRef<HTMLInputElement>(null); // hidden file input behind the 📎 button
   const [preference, setRenderer] = useTermRenderer();
+  const [herdrLivePref] = useHerdrLive();
   const [failed, setFailed] = useState(false);
-  const renderer = failed ? "html" : preference;
+  const renderer: TermRenderer = failed ? "html" : preference;
   const previewRef = useRef<HTMLDivElement>(null);
   useEffect(() => setFailed(false), [preference]);
   const termRef = useRef<HTMLPreElement>(null);
@@ -242,10 +247,32 @@ export default function AgentTerminalSheet({ agent, initialPaneId, projects = []
     return () => { touchDown.current = false; wheelAt.current = 0; };
   }, [paneToWatch, fullscreen, host]);
 
+  const liveEligible = !!(
+    paneToWatch &&
+    fullscreen &&
+    !isActiveAcp &&
+    shouldUseHerdrLive({
+      paneId: paneToWatch,
+      host,
+      allowLive: true,
+      serverLive: herdrLive,
+      userEnabled: herdrLivePref,
+      renderer,
+      fallback: false,
+    })
+  );
+  const live = usePaneLive({
+    paneId: paneToWatch ?? null,
+    enabled: liveEligible,
+    canType,
+  });
+  const liveActive = isLiveViewActive(liveEligible, live.state);
+  const showLiveFallback = shouldShowLiveFallback(liveEligible, live.state);
+
   usePaneStream({
     paneId: paneToWatch ?? null,
     host,
-    enabled: !!(paneToWatch && fullscreen && !isActiveAcp),
+    enabled: !!(paneToWatch && fullscreen && !isActiveAcp && !liveActive),
     onEvent: applyTerm,
     onAlt: (alt, sgr) => {
       if (alt !== null) setAltPane(alt);
@@ -778,13 +805,51 @@ export default function AgentTerminalSheet({ agent, initialPaneId, projects = []
 
         {/* sanitized HTML: ansiToHtml escapes all text; spans carry only numeric-derived colors */}
         <div ref={previewRef} className="glass-well relative my-1 flex min-h-0 flex-1 flex-col overflow-hidden" style={renderer === "xterm" ? { fontSize: termFont, lineHeight: 1 } : undefined}>
+          {showLiveFallback && (
+            <div role="status" aria-live="polite" className="flex shrink-0 items-center justify-between gap-2 border-b border-amber-400/20 bg-amber-400/10 px-3 py-1 font-mono text-[11px] text-amber-200/90">
+              <span>en vivo no disponible</span>
+              <button
+                type="button"
+                aria-label="Reintentar terminal en vivo"
+                onClick={() => live.retry()}
+                className="rounded border border-amber-300/35 px-2 py-0.5 text-[11px] text-amber-100 transition hover:bg-amber-300/15"
+              >
+                Reintentar
+              </button>
+            </div>
+          )}
           {renderer === "xterm" ? (
             <TerminalBoundary onFailure={() => setFailed(true)}>
             <Suspense fallback={<div className="flex-1 bg-black" />}>
-              <XtermView ref={xtermCopyRef} key={`${host}|${paneToWatch}`} lines={term} fontSize={termFont} branches={links.branches} onLinkClick={links.onClick} onScrolledUp={setScrolledUp} altTui={altTui} onWheel={onTermWheel} onWidth={(width, cols) => {
-                setTermWide(width >= 900);
-                if (width < 900) setFittedMobileFont(Math.max(11, Math.min(20, Math.floor((width - 24) / (cols * 0.62)))));
-              }} />
+              {liveActive ? (
+                <XtermView
+                  ref={xtermCopyRef}
+                  key={`${host}|${paneToWatch}|live`}
+                  fontSize={userTermFont}
+                  branches={links.branches}
+                  onLinkClick={links.onClick}
+                  scrollback={LIVE_SCROLLBACK}
+                  onScrolledUp={setScrolledUp}
+                  onWidth={(width) => {
+                    setTermWide(width >= 900);
+                  }}
+                  live={{
+                    channel: live.channel,
+                    interactive: live.state.mode === "interactive",
+                    onMouseInput: live.sendMouseInput,
+                    onLiveModes: ({ mouseTracking, altScreen }) => {
+                      setTuiWheel(mouseTracking);
+                      setAltPane(altScreen);
+                      setMouseSgr(mouseTracking);
+                    },
+                  }}
+                />
+              ) : (
+                <XtermView ref={xtermCopyRef} key={`${host}|${paneToWatch}|snap`} lines={term} fontSize={termFont} branches={links.branches} onLinkClick={links.onClick} onScrolledUp={setScrolledUp} altTui={altTui} onWheel={onTermWheel} onWidth={(width, cols) => {
+                  setTermWide(width >= 900);
+                  if (width < 900) setFittedMobileFont(Math.max(11, Math.min(20, Math.floor((width - 24) / (cols * 0.62)))));
+                }} />
+              )}
             </Suspense>
             </TerminalBoundary>
           ) : <>

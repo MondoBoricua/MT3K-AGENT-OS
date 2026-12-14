@@ -1,6 +1,6 @@
 import { lazy, Suspense, useCallback, useEffect, useRef, useState } from "react";
 import type { Manifest, ProjectData } from "./types";
-import { refreshProject, getStatus, getToken, setToken, agentKey, redeemPairing, authHeaders, type AgentRow, type SearchHit, type FocusProject } from "./lib/api";
+import { refreshProject, getStatus, getToken, setToken, agentKey, redeemPairing, authHeaders, isDeviceToken, whoAmI, type AgentRow, type SearchHit, type FocusProject } from "./lib/api";
 import { defaultDeviceLabel, formatPairCode, looksLikeTypedPairCode, normalizePairCode, takePairCode } from "./lib/pairing";
 import CommandPalette from "./components/CommandPalette";
 import { HomeIcon, SkillsIcon, MemoryIcon, GraphIcon, ActivityIcon, SettingsIcon, MenuIcon, CloseIcon, GitHubIcon, XIcon, LinkedInIcon, TikTokIcon, YouTubeIcon, MailIcon, AgentsViewIcon, FilesIcon } from "./components/icons";
@@ -65,6 +65,8 @@ export default function App() {
   const [data, setData] = useState<ProjectData | null>(null);
   const [refreshing, setRefreshing] = useState(false);
   const [agents, setAgents] = useState<AgentRow[]>([]);
+  const [herdrLive, setHerdrLive] = useState(false);
+  const [canType, setCanType] = useState(() => !isDeviceToken());
   const [navOpen, setNavOpen] = useState(false);
   // escritorio: el menú lateral se puede esconder para dejar la terminal a todo el ancho
   const [navHidden, setNavHidden] = useState(() => { try { return localStorage.getItem("mt3k.navHidden") === "1"; } catch { return false; } });
@@ -113,6 +115,17 @@ export default function App() {
     const onUnauthorized = () => setAuthNeeded(true);
     window.addEventListener("mt3k:unauthorized", onUnauthorized);
     return () => window.removeEventListener("mt3k:unauthorized", onUnauthorized);
+  }, []);
+
+  // dispositivo emparejado: comprueba si tiene permiso `run` para habilitar rueda interactiva en vivo
+  useEffect(() => {
+    if (!isDeviceToken()) { setCanType(true); return; }
+    let alive = true;
+    whoAmI().then((w) => {
+      if (!alive || !w?.ok) return;
+      setCanType(w.kind !== "device" || Boolean(w.scopes?.includes("run")));
+    });
+    return () => { alive = false; };
   }, []);
 
   useEffect(() => {
@@ -202,6 +215,7 @@ export default function App() {
       if (!s || cancelled || id <= applied) return;
       applied = id;
       setAgents(s.agents);
+      setHerdrLive(s.herdrLive === true);
       if (s.projectList) {
         setProjectList(s.projectList);
         // phone + never asked + there are projects → ask once
@@ -492,6 +506,8 @@ export default function App() {
             onToast={pushToast}
             onOpenPath={openInFiles}
             focusPath={focus?.path}
+            herdrLive={herdrLive}
+            canType={canType}
           />
         )}
         {page === "Settings" && <Settings manifest={manifest} onChanged={() => loadManifest(`?t=${Date.now()}`)} />}
@@ -518,7 +534,7 @@ export default function App() {
       )}
 
       {/* shared terminal/compose sheet — opened from Agents View or the sidebar quick-access list */}
-      <AgentTerminalSheet agent={sheetAgent} initialPaneId={sheetInitialPaneId} projects={manifest?.projects ?? []} focusProjectId={focus?.id} focusPath={focus?.path} onClose={() => { setSheetAgentId(null); setSheetInitialPaneId(undefined); }} onToast={pushToast} onOpenPath={openInFiles} onActivePaneChange={(id) => { sheetActivePane.current = id; }} />
+      <AgentTerminalSheet agent={sheetAgent} initialPaneId={sheetInitialPaneId} projects={manifest?.projects ?? []} focusProjectId={focus?.id} focusPath={focus?.path} onClose={() => { setSheetAgentId(null); setSheetInitialPaneId(undefined); }} onToast={pushToast} onOpenPath={openInFiles} onActivePaneChange={(id) => { sheetActivePane.current = id; }} herdrLive={herdrLive} canType={canType} />
 
       <Mosaic open={mosaicOpen && canMosaic} sessions={viewSessions} onClose={() => setMosaicOpen(false)} onExpand={expandFromMosaic} onToast={pushToast} onOpenPath={openInFiles} />
 

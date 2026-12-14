@@ -5,8 +5,8 @@ import { GRANTABLE_SCOPES, requiredScope } from "./device-policy.mjs";
 test("only local method/path pairs grant device scopes", () => {
   assert.deepEqual(GRANTABLE_SCOPES, ["read", "run", "terminal"]);
   for (const [method, scope, names] of [
-    ["GET", "read", ["status", "agents", "pane", "pane-explain", "pane-stream", "wait", "chats", "chat-events"]],
-    ["POST", "run", ["send", "prompt-wait", "key", "chat-prompt", "chat-cancel", "chat-permission", "chat-config"]],
+    ["GET", "read", ["status", "agents", "pane", "pane-explain", "pane-stream", "pane-live", "wait", "chats", "chat-events"]],
+    ["POST", "run", ["send", "prompt-wait", "key", "pane-live-input", "chat-prompt", "chat-cancel", "chat-permission", "chat-config"]],
     ["GET", "terminal", ["resumable"]],
     ["POST", "terminal", ["launch", "pane-resize", "chat-start", "chat-resume"]],
   ]) {
