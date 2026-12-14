@@ -6,7 +6,7 @@ test("only local method/path pairs grant device scopes", () => {
   assert.deepEqual(GRANTABLE_SCOPES, ["read", "run", "terminal"]);
   for (const [method, scope, names] of [
     ["GET", "read", ["status", "agents", "pane", "pane-explain", "pane-stream", "pane-live", "wait", "chats", "chat-events"]],
-    ["POST", "run", ["send", "prompt-wait", "key", "pane-live-input", "chat-prompt", "chat-cancel", "chat-permission", "chat-config"]],
+    ["POST", "run", ["send", "prompt-wait", "key", "pane-live-input", "pane-live-resize", "chat-prompt", "chat-cancel", "chat-permission", "chat-config"]],
     ["GET", "terminal", ["resumable"]],
     ["POST", "terminal", ["launch", "pane-resize", "chat-start", "chat-resume"]],
   ]) {

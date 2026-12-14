@@ -13,12 +13,18 @@ import {
   CONTROL_FRAME_MAX_BYTES,
   FRAME_KIND,
   FRAME_MAX_PAYLOAD_BYTES,
+  LIVE_FIT_MAX_COLS,
+  LIVE_FIT_MAX_ROWS,
+  LIVE_FIT_MIN_COLS,
+  LIVE_FIT_MIN_ROWS,
   createFrameDecoder,
   createHerdrAttachManager,
   decodeBase64Strict,
   encodeAttachWrite,
   encodeCredit,
   encodeFrame,
+  encodeResizePayload,
+  isValidFitDims,
   isValidMouseInputBytes,
 } from "./herdr-attach.mjs";
 
@@ -45,6 +51,7 @@ function createFakeCore(options = {}) {
   const sentFrames = [];
   const creditsByChannel = new Map();
   const inputByChannel = new Map();
+  const resizesByChannel = new Map();
   const closedChannels = [];
   let nextChannel = 1;
 
@@ -151,6 +158,8 @@ function createFakeCore(options = {}) {
               }
               const ch = nextChannel++;
               const tinfo = options.terminals?.[req.params.terminal] ?? { cols: req.params.cols, rows: req.params.rows, state: "live" };
+              const replyCols = req.params.observe === false && options.honorAttachSize ? req.params.cols : tinfo.cols;
+              const replyRows = req.params.observe === false && options.honorAttachSize ? req.params.rows : tinfo.rows;
               const reply = encodeFrame(
                 0,
                 FRAME_KIND.DATA,
@@ -162,7 +171,7 @@ function createFakeCore(options = {}) {
                       channel: ch,
                       resize_notifications: true,
                       automatic_input: true,
-                      terminal: { cols: tinfo.cols, rows: tinfo.rows, state: "live" },
+                      terminal: { cols: replyCols, rows: replyRows, state: "live" },
                     },
                   }),
                 ),
@@ -174,10 +183,10 @@ function createFakeCore(options = {}) {
               options.onAttach?.({ channel: ch, params: req.params, pushToClient, transport });
             }
           } else if (fr.channel > 0) {
-            assert.ok(
-              fr.kind === FRAME_KIND.DATA || fr.kind === FRAME_KIND.CREDIT || fr.kind === FRAME_KIND.CLOSE,
-              `unexpected outbound kind ${fr.kind}`,
-            );
+            const allowedKinds = options.allowResize
+              ? [FRAME_KIND.DATA, FRAME_KIND.CREDIT, FRAME_KIND.CLOSE, FRAME_KIND.RESIZE]
+              : [FRAME_KIND.DATA, FRAME_KIND.CREDIT, FRAME_KIND.CLOSE];
+            assert.ok(allowedKinds.includes(fr.kind), `unexpected outbound kind ${fr.kind}`);
             if (fr.kind === FRAME_KIND.CREDIT) {
               const n = fr.payload.readUInt32LE(0);
               creditsByChannel.set(fr.channel, (creditsByChannel.get(fr.channel) ?? 0) + n);
@@ -185,6 +194,10 @@ function createFakeCore(options = {}) {
               const arr = inputByChannel.get(fr.channel) ?? [];
               arr.push(Buffer.from(fr.payload));
               inputByChannel.set(fr.channel, arr);
+            } else if (fr.kind === FRAME_KIND.RESIZE) {
+              const arr = resizesByChannel.get(fr.channel) ?? [];
+              arr.push({ cols: fr.payload.readUInt16LE(0), rows: fr.payload.readUInt16LE(2) });
+              resizesByChannel.set(fr.channel, arr);
             } else if (fr.kind === FRAME_KIND.CLOSE) {
               closedChannels.push(fr.channel);
             }
@@ -196,7 +209,7 @@ function createFakeCore(options = {}) {
     return Promise.resolve(transport);
   }
 
-  return { connect, transports, calls, sentFrames, creditsByChannel, inputByChannel, closedChannels };
+  return { connect, transports, calls, sentFrames, creditsByChannel, inputByChannel, resizesByChannel, closedChannels };
 }
 
 test("frame codec handles 1-byte fragmentation, zero payloads, and rejects >16 MiB payloads", () => {
@@ -1020,4 +1033,440 @@ test("herdr-attach images mode emits SSE image events (with dedupe) and rejects 
   assert.equal(decodedText.includes("\x1b_G"), false, "APC must be stripped");
   assert.equal(decodedText.includes("\u{10EEEE}\u0305\u0305"), true, "placeholder must be preserved in images mode");
   v.detach();
+});
+
+test("encodeAttachWrite gates RESIZE on interactive+fit, 4-byte payload, and valid dims while keeping FOCUS/FACTS forbidden", () => {
+  const validPayload = encodeResizePayload(80, 24);
+  assert.equal(validPayload.length, 4);
+  assert.equal(validPayload.readUInt16LE(0), 80);
+  assert.equal(validPayload.readUInt16LE(2), 24);
+
+  // Valid boundary values pass with interactive+fit
+  for (const [c, r] of [
+    [LIVE_FIT_MIN_COLS, LIVE_FIT_MIN_ROWS],
+    [LIVE_FIT_MAX_COLS, LIVE_FIT_MAX_ROWS],
+    [50, 40],
+  ]) {
+    assert.equal(isValidFitDims(c, r), true);
+    const frame = encodeAttachWrite(
+      { channel: 1, kind: FRAME_KIND.RESIZE, payload: encodeResizePayload(c, r), interactive: true, fit: true },
+      true,
+    );
+    assert.equal(frame[4], FRAME_KIND.RESIZE);
+    assert.equal(frame.readUInt16LE(9), c);
+    assert.equal(frame.readUInt16LE(11), r);
+  }
+
+  // Missing fit or interactive, or non-boolean truthy values rejected
+  assert.throws(() => encodeAttachWrite({ channel: 1, kind: FRAME_KIND.RESIZE, payload: validPayload, interactive: true, fit: false }, true), /not allowed/);
+  assert.throws(() => encodeAttachWrite({ channel: 1, kind: FRAME_KIND.RESIZE, payload: validPayload, interactive: false, fit: true }, true), /not allowed/);
+  assert.throws(() => encodeAttachWrite({ channel: 1, kind: FRAME_KIND.RESIZE, payload: validPayload }, true), /not allowed/);
+  assert.throws(() => encodeAttachWrite({ channel: 1, kind: FRAME_KIND.RESIZE, payload: validPayload, interactive: 1, fit: true }, true), /booleans/);
+  assert.throws(() => encodeAttachWrite({ channel: 1, kind: FRAME_KIND.RESIZE, payload: validPayload, interactive: true, fit: "1" }, true), /booleans/);
+  assert.throws(() => encodeAttachWrite({ channel: 1, kind: FRAME_KIND.DATA, payload: Buffer.from("x"), interactive: 1 }, true), /booleans/);
+
+  // Wrong payload length rejected
+  for (const len of [0, 2, 3, 5]) {
+    assert.throws(
+      () => encodeAttachWrite({ channel: 1, kind: FRAME_KIND.RESIZE, payload: Buffer.alloc(len), interactive: true, fit: true }, true),
+      /invalid RESIZE payload/,
+    );
+  }
+
+  // Out-of-range dims rejected
+  for (const [c, r] of [
+    [LIVE_FIT_MIN_COLS - 1, 24],
+    [LIVE_FIT_MAX_COLS + 1, 24],
+    [80, LIVE_FIT_MIN_ROWS - 1],
+    [80, LIVE_FIT_MAX_ROWS + 1],
+    [0, 0],
+  ]) {
+    assert.equal(isValidFitDims(c, r), false);
+    const bad = Buffer.alloc(4);
+    bad.writeUInt16LE(c, 0);
+    bad.writeUInt16LE(r, 2);
+    assert.throws(
+      () => encodeAttachWrite({ channel: 1, kind: FRAME_KIND.RESIZE, payload: bad, interactive: true, fit: true }, true),
+      /out of range/,
+    );
+  }
+
+  // Non-integer dims rejected by isValidFitDims
+  assert.equal(isValidFitDims(80.5, 24), false);
+  assert.equal(isValidFitDims(80, NaN), false);
+  assert.equal(isValidFitDims("80", 24), false);
+
+  // FOCUS and FACTS remain forbidden even with interactive+fit
+  for (const kind of [FRAME_KIND.FOCUS, FRAME_KIND.FACTS, FRAME_KIND.AUTOMATIC_INPUT, FRAME_KIND.SIZE_CONTROL]) {
+    assert.throws(
+      () => encodeAttachWrite({ channel: 1, kind, payload: validPayload, interactive: true, fit: true }, true),
+      /not allowed/,
+    );
+  }
+});
+
+test("fit mode attaches without changing geometry, resizes only via sendResize with rate-limit last-one-wins, and enforces strict ownerKey/booleans", async (t) => {
+  const core = createFakeCore({
+    terminals: { t1: { cols: 200, rows: 120, state: "live" } },
+    allowResize: true,
+    initialData: Buffer.from("ready"),
+  });
+  let clock = 1000;
+  const mgr = createHerdrAttachManager({
+    connect: core.connect,
+    coalesceMs: 0,
+    keepaliveMs: 0,
+    resizeMinIntervalMs: 40,
+    now: () => clock,
+  });
+  t.after(() => mgr.closeAll());
+
+  // fit rejected in observe mode or when non-boolean
+  const obsFit = await mgr.openViewer({
+    id: "hc:t1",
+    mode: "observe",
+    fit: true,
+    write: () => true,
+    end: () => {},
+  });
+  assert.equal(obsFit.ok, false);
+  assert.equal(obsFit.status, 400);
+
+  for (const badFit of [1, "1", "true", {}, null]) {
+    const r = await mgr.openViewer({
+      id: "hc:t1",
+      mode: "interactive",
+      fit: badFit,
+      write: () => true,
+      end: () => {},
+    });
+    assert.equal(r.ok, false);
+    assert.equal(r.status, 400);
+  }
+
+  // Non-fit interactive viewer attaches at terminal size (200x120) and refuses sendResize (409)
+  const plain = await mgr.openViewer({
+    id: "hc:t1",
+    mode: "interactive",
+    ownerKey: "owner",
+    write: () => true,
+    end: () => {},
+  });
+  assert.equal(plain.ok, true);
+  assert.equal(plain.fit, false);
+  assert.deepEqual([plain.cols, plain.rows], [200, 120]);
+  assert.equal(mgr.sendResize(plain.sid, 60, 30, { ownerKey: "owner" }).status, 409);
+
+  // Fit interactive viewer attaches at terminal's current size (200x120) without emitting RESIZE
+  const fitChunks = [];
+  let fitOpen = null;
+  const fitV = await mgr.openViewer({
+    id: "hc:t1",
+    mode: "interactive",
+    ownerKey: "dev-a",
+    fit: true,
+    write: (s) => { fitChunks.push(s); return true; },
+    end: () => {},
+    onOpen: (info) => { fitOpen = info; fitChunks.push(`event: open\ndata: ${JSON.stringify(info)}\n\n`); },
+  });
+  assert.equal(fitV.ok, true);
+  assert.equal(fitV.fit, true);
+  assert.deepEqual([fitOpen.cols, fitOpen.rows, fitOpen.fit], [200, 120, true]);
+  assert.equal(core.resizesByChannel.get(2), undefined, "openViewer with fit must not send RESIZE");
+
+  const attaches = core.calls.filter((c) => c.method === "terminal.attach");
+  assert.deepEqual([attaches[1].params.cols, attaches[1].params.rows, attaches[1].params.observe], [200, 120, false]);
+
+  // Negative checks on sendResize (including mandatory ownerKey)
+  assert.equal(mgr.sendResize("", 60, 30, { ownerKey: "dev-a" }).status, 400);
+  assert.equal(mgr.sendResize(fitV.sid, 60, 30).status, 400, "missing ownerKey must fail closed");
+  assert.equal(mgr.sendResize(fitV.sid, 60, 30, { ownerKey: "" }).status, 400, "empty ownerKey must fail closed");
+  assert.equal(mgr.sendResize("nope", 60, 30, { ownerKey: "dev-a" }).status, 404);
+  assert.equal(mgr.sendResize(fitV.sid, 60, 30, { ownerKey: "dev-b" }).status, 404);
+  assert.equal(mgr.sendResize(fitV.sid, 19, 30, { ownerKey: "dev-a" }).status, 400);
+  assert.equal(mgr.sendResize(fitV.sid, 60, 201, { ownerKey: "dev-a" }).status, 400);
+
+  // First resize goes out immediately
+  const r1 = mgr.sendResize(fitV.sid, 64, 32, { ownerKey: "dev-a" });
+  assert.deepEqual(r1, { ok: true, cols: 64, rows: 32, queued: false });
+  assert.deepEqual(core.resizesByChannel.get(2), [{ cols: 64, rows: 32 }]);
+
+  // Rapid resizes within 40ms window coalesce so only the last wins
+  clock += 10;
+  const r2 = mgr.sendResize(fitV.sid, 70, 34, { ownerKey: "dev-a" });
+  assert.equal(r2.queued, true);
+  clock += 10;
+  const r3 = mgr.sendResize(fitV.sid, 88, 36, { ownerKey: "dev-a" });
+  assert.equal(r3.queued, true);
+  assert.deepEqual(core.resizesByChannel.get(2), [{ cols: 64, rows: 32 }]);
+
+  // Wait for throttle timer to flush the last queued resize
+  clock += 50;
+  await delay(60);
+  assert.deepEqual(core.resizesByChannel.get(2), [
+    { cols: 64, rows: 32 },
+    { cols: 88, rows: 36 },
+  ]);
+
+  // SSE resize events emitted for both committed resizes
+  const resizeEvents = parseSseChunks(fitChunks).filter((e) => e.event === "resize").map((e) => e.data);
+  assert.deepEqual(resizeEvents, [
+    { cols: 64, rows: 32 },
+    { cols: 88, rows: 36 },
+  ]);
+
+  // Queue one more resize and immediately detach: must cancel timer and never emit RESIZE after CLOSE
+  clock += 5;
+  const r4 = mgr.sendResize(fitV.sid, 99, 40, { ownerKey: "dev-a" });
+  assert.equal(r4.queued, true);
+  fitV.detach();
+  await delay(60);
+  assert.deepEqual(core.resizesByChannel.get(2), [
+    { cols: 64, rows: 32 },
+    { cols: 88, rows: 36 },
+  ]);
+  assert.equal(core.closedChannels.includes(2), true);
+  plain.detach();
+});
+
+test("non-fit attach never inherits fit geometry: downgrades to observe while fit resized, waits bounded restore after close", async (t) => {
+  const terminals = { t1: { cols: 200, rows: 120, state: "live" } };
+  const core = createFakeCore({
+    terminals,
+    allowResize: true,
+    initialData: Buffer.from("ok"),
+  });
+  const mgr = createHerdrAttachManager({
+    connect: core.connect,
+    coalesceMs: 0,
+    keepaliveMs: 0,
+    resizeMinIntervalMs: 0,
+    fitRestoreTimeoutMs: 80,
+    fitRestorePollMs: 15,
+  });
+  t.after(() => mgr.closeAll());
+
+  // 1. Fit viewer opens but has NOT resized yet -> another normal attach stays interactive
+  const fitV = await mgr.openViewer({ id: "hc:t1", mode: "interactive", fit: true, ownerKey: "owner", write: () => true, end: () => {} });
+  assert.equal(fitV.ok, true);
+  const normalBefore = await mgr.openViewer({ id: "hc:t1", mode: "interactive", fit: false, ownerKey: "owner", write: () => true, end: () => {} });
+  assert.equal(normalBefore.mode, "interactive");
+  normalBefore.detach();
+
+  // 2. Fit viewer resizes to 50x40 -> concurrent non-fit attach MUST downgrade to observe (observeReason=fit_active)
+  assert.equal(mgr.sendResize(fitV.sid, 50, 40, { ownerKey: "owner" }).ok, true);
+  terminals.t1 = { cols: 50, rows: 40, state: "live" };
+
+  let openDuring = null;
+  const normalDuring = await mgr.openViewer({
+    id: "hc:t1",
+    mode: "interactive",
+    fit: false,
+    ownerKey: "owner",
+    write: () => true,
+    end: () => {},
+    onOpen: (info) => { openDuring = info; },
+  });
+  assert.equal(normalDuring.ok, true);
+  assert.equal(normalDuring.mode, "observe");
+  assert.equal(normalDuring.observeReason, "fit_active");
+  assert.equal(openDuring.mode, "observe");
+  assert.equal(openDuring.observeReason, "fit_active");
+  const attachDuring = core.calls.filter((c) => c.method === "terminal.attach").at(-1);
+  assert.equal(attachDuring.params.observe, true);
+  normalDuring.detach();
+
+  // 3. Fit viewer closes and core takes 35ms to restore 200x120 -> non-fit attach waits and attaches interactive at 200x120
+  fitV.detach();
+  setTimeout(() => { terminals.t1 = { cols: 200, rows: 120, state: "live" }; }, 35);
+  const normalAfterRestore = await mgr.openViewer({
+    id: "hc:t1",
+    mode: "interactive",
+    fit: false,
+    ownerKey: "owner",
+    write: () => true,
+    end: () => {},
+  });
+  assert.equal(normalAfterRestore.ok, true);
+  assert.equal(normalAfterRestore.mode, "interactive");
+  assert.deepEqual([normalAfterRestore.cols, normalAfterRestore.rows], [200, 120]);
+  normalAfterRestore.detach();
+
+  // 4. Slow/stuck restore: fit viewer resizes to 60x30 and detaches, core keeps returning 60x30 past timeout -> fallback to observe
+  const fitV2 = await mgr.openViewer({ id: "hc:t1", mode: "interactive", fit: true, ownerKey: "owner", write: () => true, end: () => {} });
+  assert.equal(mgr.sendResize(fitV2.sid, 60, 30, { ownerKey: "owner" }).ok, true);
+  terminals.t1 = { cols: 60, rows: 30, state: "live" };
+  fitV2.detach();
+
+  let openStuck = null;
+  const normalStuck = await mgr.openViewer({
+    id: "hc:t1",
+    mode: "interactive",
+    fit: false,
+    ownerKey: "owner",
+    write: () => true,
+    end: () => {},
+    onOpen: (info) => { openStuck = info; },
+  });
+  assert.equal(normalStuck.ok, true);
+  assert.equal(normalStuck.mode, "observe");
+  assert.equal(normalStuck.observeReason, "fit_restoring");
+  assert.equal(openStuck.mode, "observe");
+  assert.equal(openStuck.observeReason, "fit_restoring");
+  normalStuck.detach();
+});
+
+test("two fit viewers closing in either order never let a normal attach lock in a temporary fit size", async (t) => {
+  for (const order of ["reverse", "forward"]) {
+    const terminals = { t1: { cols: 200, rows: 120, state: "live" } };
+    const core = createFakeCore({
+      terminals,
+      allowResize: true,
+      honorAttachSize: true,
+      initialData: Buffer.from("ok"),
+    });
+    const mgr = createHerdrAttachManager({
+      connect: core.connect,
+      coalesceMs: 0,
+      keepaliveMs: 0,
+      resizeMinIntervalMs: 0,
+      fitRestoreTimeoutMs: 120,
+      fitRestorePollMs: 15,
+    });
+    t.after(() => mgr.closeAll());
+
+    const a = await mgr.openViewer({ id: "hc:t1", mode: "interactive", fit: true, ownerKey: "owner", write: () => true, end: () => {} });
+    assert.equal(mgr.sendResize(a.sid, 50, 40, { ownerKey: "owner" }).ok, true);
+    terminals.t1 = { cols: 50, rows: 40, state: "live" };
+
+    const b = await mgr.openViewer({ id: "hc:t1", mode: "interactive", fit: true, ownerKey: "owner", write: () => true, end: () => {} });
+    assert.equal(mgr.sendResize(b.sid, 90, 25, { ownerKey: "owner" }).ok, true);
+    terminals.t1 = { cols: 90, rows: 25, state: "live" };
+
+    if (order === "reverse") {
+      // B closes first -> core falls back to A's 50x40; then A closes -> 35ms later core restores 200x120
+      b.detach();
+      terminals.t1 = { cols: 50, rows: 40, state: "live" };
+      a.detach();
+    } else {
+      // A closes first -> core stays at B's 90x25; then B closes -> 35ms later core restores 200x120
+      a.detach();
+      b.detach();
+    }
+
+    const pending = mgr.openViewer({ id: "hc:t1", mode: "interactive", fit: false, ownerKey: "owner", write: () => true, end: () => {} });
+    setTimeout(() => { terminals.t1 = { cols: 200, rows: 120, state: "live" }; }, 35);
+    const normal = await pending;
+    assert.equal(normal.ok, true, `${order}: normal attach ok`);
+    assert.equal(normal.mode, "interactive", `${order}: restored normal attach interactive`);
+    assert.deepEqual([normal.cols, normal.rows], [200, 120], `${order}: must not inherit temporary fit size`);
+    const lastAttach = core.calls.filter((c) => c.method === "terminal.attach").at(-1);
+    assert.equal(lastAttach.params.observe, false);
+    assert.deepEqual([lastAttach.params.cols, lastAttach.params.rows], [200, 120]);
+    normal.detach();
+
+    // Also verify timeout fallback to observe if reverse-closed A's 50x40 never clears in time
+    if (order === "reverse") {
+      const a2 = await mgr.openViewer({ id: "hc:t1", mode: "interactive", fit: true, ownerKey: "owner", write: () => true, end: () => {} });
+      assert.equal(mgr.sendResize(a2.sid, 50, 40, { ownerKey: "owner" }).ok, true);
+      terminals.t1 = { cols: 50, rows: 40, state: "live" };
+      const b2 = await mgr.openViewer({ id: "hc:t1", mode: "interactive", fit: true, ownerKey: "owner", write: () => true, end: () => {} });
+      assert.equal(mgr.sendResize(b2.sid, 90, 25, { ownerKey: "owner" }).ok, true);
+      terminals.t1 = { cols: 90, rows: 25, state: "live" };
+      b2.detach();
+      terminals.t1 = { cols: 50, rows: 40, state: "live" };
+      a2.detach();
+
+      const stuck = await mgr.openViewer({ id: "hc:t1", mode: "interactive", fit: false, ownerKey: "owner", write: () => true, end: () => {} });
+      assert.equal(stuck.ok, true);
+      assert.equal(stuck.mode, "observe");
+      assert.equal(stuck.observeReason, "fit_restoring");
+      stuck.detach();
+    }
+  }
+});
+
+test("closeAll resolves pending openViewer sleeping in fit restoration and clears pendingViewers", async () => {
+  const terminals = { t1: { cols: 200, rows: 120, state: "live" } };
+  const core = createFakeCore({
+    terminals,
+    allowResize: true,
+    honorAttachSize: true,
+    initialData: Buffer.from("ok"),
+  });
+  const mgr = createHerdrAttachManager({
+    connect: core.connect,
+    coalesceMs: 0,
+    keepaliveMs: 0,
+    resizeMinIntervalMs: 0,
+    fitRestoreTimeoutMs: 500,
+    fitRestorePollMs: 50,
+  });
+
+  const a = await mgr.openViewer({ id: "hc:t1", mode: "interactive", fit: true, ownerKey: "owner", write: () => true, end: () => {} });
+  assert.equal(mgr.sendResize(a.sid, 50, 40, { ownerKey: "owner" }).ok, true);
+  terminals.t1 = { cols: 50, rows: 40, state: "live" };
+  a.detach();
+
+  const pending = mgr.openViewer({ id: "hc:t1", mode: "interactive", fit: false, ownerKey: "owner", write: () => true, end: () => {} });
+  await delay(10);
+  mgr.closeAll();
+
+  const res = await Promise.race([pending, delay(300, "unresolved")]);
+  assert.notEqual(res, "unresolved", "closeAll must wake pending sleepTracked wait");
+  assert.equal(res.ok, false);
+  assert.equal(res.status, 503);
+  assert.equal(mgr.stats().pendingViewers, 0);
+});
+
+test("fit streak overflow (256 vs 257 distinct sizes) still treats initial reading as temporary until terminal changes or falls back to observe", async (t) => {
+  for (const n of [256, 257]) {
+    const terminals = { t1: { cols: 200, rows: 120, state: "live" } };
+    const core = createFakeCore({
+      terminals,
+      allowResize: true,
+      honorAttachSize: true,
+      initialData: Buffer.from("ok"),
+    });
+    const mgr = createHerdrAttachManager({
+      connect: core.connect,
+      coalesceMs: 0,
+      keepaliveMs: 0,
+      resizeMinIntervalMs: 0,
+      fitRestoreTimeoutMs: 120,
+      fitRestorePollMs: 15,
+    });
+    t.after(() => mgr.closeAll());
+
+    const a = await mgr.openViewer({ id: "hc:t1", mode: "interactive", fit: true, ownerKey: "owner", write: () => true, end: () => {} });
+    for (let i = 0; i < n; i++) {
+      assert.equal(mgr.sendResize(a.sid, 20 + i, 40, { ownerKey: "owner" }).ok, true);
+    }
+    a.detach();
+    terminals.t1 = { cols: 20, rows: 40, state: "live" };
+    setTimeout(() => { terminals.t1 = { cols: 200, rows: 120, state: "live" }; }, 35);
+
+    const v = await mgr.openViewer({ id: "hc:t1", mode: "interactive", fit: false, ownerKey: "owner", write: () => true, end: () => {} });
+    assert.equal(v.ok, true, `n=${n}`);
+    assert.equal(v.mode, "interactive", `n=${n}: must wait for restored size`);
+    assert.deepEqual([v.cols, v.rows], [200, 120], `n=${n}: must not inherit 20x40`);
+    const lastAttach = core.calls.filter((c) => c.method === "terminal.attach").at(-1);
+    assert.equal(lastAttach.params.observe, false);
+    v.detach();
+
+    // Overflowed streak with unchanged terminal.get past timeout must fall back to observe
+    if (n === 257) {
+      const a2 = await mgr.openViewer({ id: "hc:t1", mode: "interactive", fit: true, ownerKey: "owner", write: () => true, end: () => {} });
+      for (let i = 0; i < n; i++) {
+        assert.equal(mgr.sendResize(a2.sid, 20 + i, 41, { ownerKey: "owner" }).ok, true);
+      }
+      a2.detach();
+      terminals.t1 = { cols: 20, rows: 41, state: "live" };
+      const stuck = await mgr.openViewer({ id: "hc:t1", mode: "interactive", fit: false, ownerKey: "owner", write: () => true, end: () => {} });
+      assert.equal(stuck.ok, true);
+      assert.equal(stuck.mode, "observe");
+      assert.equal(stuck.observeReason, "fit_restoring");
+      stuck.detach();
+    }
+  }
 });

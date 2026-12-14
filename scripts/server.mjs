@@ -104,11 +104,17 @@ import { findHc, isHerdrId as isHcId } from "./lib/herdr.mjs";
 import { isHerdr9Id } from "./lib/herdr9.mjs";
 import { KITTY_FILTER_MODE } from "./lib/kitty-filter.mjs";
 import {
+  LIVE_FIT_MAX_COLS,
+  LIVE_FIT_MAX_ROWS,
+  LIVE_FIT_MIN_COLS,
+  LIVE_FIT_MIN_ROWS,
   LIVE_INPUT_MAX_BYTES,
   LIVE_MAX_SSE_BACKLOG_BYTES,
+  LIVE_RESIZE_MAX_BODY_BYTES,
   createHerdrAttachManager,
   decodeBase64Strict,
   formatSseEvent,
+  isValidFitDims,
   isValidMouseInputBytes,
 } from "./lib/herdr-attach.mjs";
 import { createHerdrPanes, herdrOccupies, herdrKeyArgs, herdrUnavailableBody } from "./lib/herdr-panes.mjs";
@@ -2733,12 +2739,27 @@ async function api(req, res, path) {
         return sendChatJSON(res, 400, { ok: false, err: "images inválido (0 | 1)" });
       }
       const imagesParam = imagesParams.length === 1 ? imagesParams[0] : null;
+      const fitParams = params.getAll("fit");
+      if (fitParams.length > 1) {
+        return sendChatJSON(res, 400, { ok: false, err: "fit inválido (0 | 1)" });
+      }
+      if (params.has("cols") || params.has("rows")) {
+        return sendChatJSON(res, 400, { ok: false, err: "cols y rows no se aceptan en GET; usa POST /api/pane-live-resize" });
+      }
+      const fitParam = fitParams.length === 1 ? fitParams[0] : null;
       if (isAcpPaneId(paneId)) return sendChatJSON(res, 400, { ok: false, err: "sesión de chat ACP: usa /api/chat-events" });
       if (isHerdr9Id(paneId)) return sendChatJSON(res, 400, { ok: false, err: "terminal en vivo solo disponible para Herdr Core (hc:)" });
       if (!isHcId(paneId)) return sendChatJSON(res, 400, { ok: false, err: "terminal en vivo solo disponible para terminales locales hc:" });
       if (mode !== "observe" && mode !== "interactive") return sendChatJSON(res, 400, { ok: false, err: "mode inválido (observe | interactive)" });
       if (imagesParam !== null && imagesParam !== "" && imagesParam !== "0" && imagesParam !== "1") {
         return sendChatJSON(res, 400, { ok: false, err: "images inválido (0 | 1)" });
+      }
+      if (fitParam !== null && fitParam !== "" && fitParam !== "0" && fitParam !== "1") {
+        return sendChatJSON(res, 400, { ok: false, err: "fit inválido (0 | 1)" });
+      }
+      const fit = fitParam === "1";
+      if (fit && mode !== "interactive") {
+        return sendChatJSON(res, 400, { ok: false, err: "fit solo está disponible en modo interactive" });
       }
       const kittyMode = imagesParam === "1" ? KITTY_FILTER_MODE.IMAGES : KITTY_FILTER_MODE.STRIP;
 
@@ -2765,6 +2786,7 @@ async function api(req, res, path) {
       };
       req.once("close", onDisconnect);
       res.once("close", onDisconnect);
+      req.socket?.once("close", onDisconnect);
 
       const ownerKey = req.auth?.kind === "device" ? `device:${req.auth.device.id}` : "owner";
       const opened = await herdrAttach.openViewer({
@@ -2772,6 +2794,7 @@ async function api(req, res, path) {
         mode,
         kittyMode,
         ownerKey,
+        fit,
         isAborted: () => clientGone || req.destroyed || res.writableEnded || res.destroyed,
         isSlow: () =>
           res.destroyed ||
@@ -2780,19 +2803,30 @@ async function api(req, res, path) {
         write: (chunk) => (res.writableEnded || res.destroyed ? false : res.write(chunk)),
         end: () => { try { res.end(); } catch { /* gone */ } },
         destroy: () => { try { res.destroy(); } catch { /* gone */ } },
-        onOpen: ({ sid, cols, rows, mode: m, images: imgs }) => {
+        onOpen: ({ sid, cols, rows, mode: m, images: imgs, fit: f, observeReason }) => {
           res.writeHead(200, {
             "content-type": "text/event-stream",
             "cache-control": "no-cache",
             connection: "keep-alive",
             "x-content-type-options": "nosniff",
           });
-          res.write(formatSseEvent("open", { sid, cols, rows, mode: m, images: Boolean(imgs) }));
+          res.write(
+            formatSseEvent("open", {
+              sid,
+              cols,
+              rows,
+              mode: m,
+              images: Boolean(imgs),
+              fit: Boolean(f),
+              ...(observeReason ? { observeReason } : {}),
+            }),
+          );
         },
       });
       if (!opened.ok) {
         req.removeListener("close", onDisconnect);
         res.removeListener("close", onDisconnect);
+        req.socket?.removeListener("close", onDisconnect);
         if (!res.headersSent && !res.writableEnded) {
           return sendChatJSON(res, opened.status || 503, { ok: false, err: opened.err || "no se pudo abrir la terminal en vivo" });
         }
@@ -2826,6 +2860,32 @@ async function api(req, res, path) {
       const r = herdrAttach.sendInput(sid, bytes, { ownerKey });
       if (!r.ok) return sendChatJSON(res, r.status || 400, { ok: false, err: r.err });
       return sendChatJSON(res, 200, { ok: true, bytes: r.bytes });
+    }
+
+    if (path === "/api/pane-live-resize") {
+      if (req.method !== "POST") return sendChatJSON(res, 405, { ok: false, err: "método no permitido" });
+      const keysCap = requireCapability(SHELL_DEF, adapterEnv(), "keys");
+      if (!keysCap.ok) return sendChatJSON(res, keysCap.status, { ok: false, err: keysCap.err });
+      const sendCap = requireCapability(SHELL_DEF, adapterEnv(), "send");
+      if (!sendCap.ok) return sendChatJSON(res, sendCap.status, { ok: false, err: sendCap.err });
+      if (req.auth?.kind === "device" && !req.auth.device.scopes.includes("run")) {
+        return sendChatJSON(res, 403, { ok: false, err: "este dispositivo no tiene permiso para interactuar", code: "scope_required", need: "run" });
+      }
+      const input = await readStrictJsonBody(req, res, { maxBytes: LIVE_RESIZE_MAX_BODY_BYTES, send: sendChatJSON });
+      if (!input) return;
+      const sid = typeof input.sid === "string" ? input.sid : "";
+      if (!sid) return sendChatJSON(res, 400, { ok: false, err: "sid requerido" });
+      const { cols, rows } = input;
+      if (!isValidFitDims(cols, rows)) {
+        return sendChatJSON(res, 400, {
+          ok: false,
+          err: `dimensiones fuera de rango (cols ${LIVE_FIT_MIN_COLS}–${LIVE_FIT_MAX_COLS}, rows ${LIVE_FIT_MIN_ROWS}–${LIVE_FIT_MAX_ROWS})`,
+        });
+      }
+      const ownerKey = req.auth?.kind === "device" ? `device:${req.auth.device.id}` : "owner";
+      const r = herdrAttach.sendResize(sid, cols, rows, { ownerKey });
+      if (!r.ok) return sendChatJSON(res, r.status || 400, { ok: false, err: r.err });
+      return sendChatJSON(res, 200, { ok: true, cols: r.cols, rows: r.rows, queued: Boolean(r.queued) });
     }
 
     return sendChatJSON(res, 404, { ok: false, err: "ruta no encontrada" });
@@ -3373,7 +3433,7 @@ const DEVICE_TOKEN_RE = /^mt3k_dev_[a-f0-9]{64}$/;
 const DEVICE_STREAM_PATH = "/api/pane-stream";
 const TRACKED_STREAM_PATHS = new Set([DEVICE_STREAM_PATH, "/api/chat-events", "/api/pane-live"]);
 const CHAT_API = (p) => p === "/api/chats" || p.startsWith("/api/chat-");
-const LIVE_PANE_API = (p) => p === "/api/pane-live" || p === "/api/pane-live-input";
+const LIVE_PANE_API = (p) => p === "/api/pane-live" || p === "/api/pane-live-input" || p === "/api/pane-live-resize";
 const bearerOf = (req) => /^Bearer (.+)$/.exec(req.headers.authorization || "")?.[1] ?? null;
 // the machine's own browser: loopback socket AND a literal Host (see the DNS-rebinding note above)
 const isLocalRequest = (req) => LOOPBACK_RE.test(req.socket?.remoteAddress || "") && fromTrustedNet(req);

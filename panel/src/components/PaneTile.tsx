@@ -19,7 +19,9 @@ import { PathPreviewCard } from "./PathPreviewCard";
 
 import { useTermRenderer, useHerdrLive, useKittyImages, TerminalBoundary, type TermRenderer } from "../lib/term-renderer";
 import { LIVE_SCROLLBACK, isLiveViewActive, shouldShowLiveFallback, shouldUseHerdrLive } from "../lib/pane-live";
+import { useLiveFit, useLiveFitSync } from "../lib/use-live-fit";
 import { usePaneLive } from "../lib/use-pane-live";
+import { LiveFitButton } from "./LiveFitButton";
 import type { XtermViewHandle } from "./XtermView";
 const XtermView = lazy(() => import("./XtermView"));
 /** Una página por gesto de rueda: evita una ráfaga de teclas con el trackpad. */
@@ -221,14 +223,30 @@ function TerminalPaneTile({ slotNumber, session, focused, tickMs, onFocus, onExp
     renderer,
     fallback: false,
   });
+  const liveFit = useLiveFit({
+    containerRef: previewRef,
+    resetKey: `${host ?? ""}|${pane.paneId}`,
+    panelFontPx: fontPx,
+    liveEligible,
+    canType,
+  });
   const live = usePaneLive({
     paneId: pane.paneId,
     enabled: liveEligible,
     canType,
     images: kittyImagesPref && herdrLivePref,
+    fit: liveFit.active,
+    onFitRejected: liveFit.disable,
   });
   const liveActive = isLiveViewActive(liveEligible, live.state);
   const showLiveFallback = shouldShowLiveFallback(liveEligible, live.state);
+  const showLiveFit = useLiveFitSync(liveFit, {
+    liveEligible,
+    liveActive,
+    liveState: live.state,
+    canType,
+    sendResize: live.sendResize,
+  });
 
   usePaneStream({
     paneId: pane.paneId,
@@ -331,6 +349,7 @@ function TerminalPaneTile({ slotNumber, session, focused, tickMs, onFocus, onExp
           {scrolledUp && <button type="button" onClick={jumpToBottom} className="glass-chip px-2 text-xs text-sky-200" title="Ir al final">
             ↓ <span className="sr-only">al final</span>
           </button>}
+          {showLiveFit && <LiveFitButton active={liveFit.active} disabled={live.state.status === "connecting"} onToggle={liveFit.toggle} compact />}
           <span title={pane.statusRule || statusLabel(st)} className={`rounded-full border px-2 py-0.5 font-mono text-[11px] ${TONE_CLS[tone]}`}>
             <span className="pane-state">{statusLabel(st)}</span>
             <span aria-hidden className="pane-symbol">{statusLabel(st).split(" ")[0]}</span>
@@ -400,7 +419,7 @@ function TerminalPaneTile({ slotNumber, session, focused, tickMs, onFocus, onExp
                 <XtermView
                   key={`${host}|${pane.paneId}|live`}
                   ref={xtermRef}
-                  fontSize={fontPx}
+                  fontSize={liveFit.active ? liveFit.fontPx : fontPx}
                   branches={links.branches}
                   onLinkClick={links.onClick}
                   scrollback={LIVE_SCROLLBACK}
@@ -408,6 +427,8 @@ function TerminalPaneTile({ slotNumber, session, focused, tickMs, onFocus, onExp
                   live={{
                     channel: live.channel,
                     interactive: live.state.mode === "interactive",
+                    fit: liveFit.active,
+                    onFitMetrics: liveFit.onFitMetrics,
                     onMouseInput: live.sendMouseInput,
                     onLiveModes: ({ mouseTracking }) => setTuiWheel(mouseTracking),
                   }}

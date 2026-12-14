@@ -244,13 +244,16 @@ export type LiveState = {
   cols: number;
   rows: number;
   mode: LiveMode;
+  fit: boolean;
+  observeReason: string | null;
+  preservingLive: boolean;
   reason: string | null;
 };
 
 export type LiveAction =
   | { type: "reset" }
-  | { type: "start"; mode: LiveMode }
-  | { type: "open"; sid: string; cols: number; rows: number; mode: LiveMode }
+  | { type: "start"; mode: LiveMode; preserveLive?: boolean }
+  | { type: "open"; sid: string; cols: number; rows: number; mode: LiveMode; fit?: boolean; observeReason?: string | null }
   | { type: "paint" }
   | { type: "resize"; cols: number; rows: number }
   | { type: "close"; reason: string; terminalEnded: boolean }
@@ -264,6 +267,9 @@ export function initialLiveState(): LiveState {
     cols: LIVE_DEFAULT_COLS,
     rows: LIVE_DEFAULT_ROWS,
     mode: "observe",
+    fit: false,
+    observeReason: null,
+    preservingLive: false,
     reason: null,
   };
 }
@@ -272,13 +278,30 @@ export function reduceLiveState(state: LiveState, action: LiveAction): LiveState
   switch (action.type) {
     case "reset":
       return initialLiveState();
-    case "start":
+    case "start": {
+      const canPreserve =
+        action.preserveLive === true &&
+        ((state.status === "open" && state.hasPaint) || state.preservingLive);
+      if (canPreserve) {
+        return {
+          ...state,
+          status: "connecting",
+          hasPaint: false,
+          sid: null,
+          mode: action.mode,
+          fit: false,
+          observeReason: null,
+          preservingLive: true,
+          reason: null,
+        };
+      }
       return {
         ...initialLiveState(),
         status: "connecting",
         hasPaint: false,
         mode: action.mode,
       };
+    }
     case "open":
       return {
         status: "open",
@@ -287,11 +310,14 @@ export function reduceLiveState(state: LiveState, action: LiveAction): LiveState
         cols: action.cols > 0 ? action.cols : state.cols,
         rows: action.rows > 0 ? action.rows : state.rows,
         mode: action.mode,
+        fit: action.fit === true,
+        observeReason: action.observeReason ?? null,
+        preservingLive: state.preservingLive,
         reason: null,
       };
     case "paint":
-      if (state.status !== "open" || state.hasPaint) return state;
-      return { ...state, hasPaint: true };
+      if (state.status !== "open" || (state.hasPaint && !state.preservingLive)) return state;
+      return { ...state, hasPaint: true, preservingLive: false };
     case "resize":
       if (state.status !== "open" && state.status !== "connecting") return state;
       return {
@@ -305,6 +331,9 @@ export function reduceLiveState(state: LiveState, action: LiveAction): LiveState
           ...state,
           status: "ended",
           sid: null,
+          fit: false,
+          observeReason: null,
+          preservingLive: false,
           reason: action.reason || "exited",
         };
       }
@@ -312,6 +341,9 @@ export function reduceLiveState(state: LiveState, action: LiveAction): LiveState
         ...state,
         status: "fallback",
         sid: null,
+        fit: false,
+        observeReason: null,
+        preservingLive: false,
         reason: action.reason || "closed",
       };
     case "error":
@@ -319,6 +351,9 @@ export function reduceLiveState(state: LiveState, action: LiveAction): LiveState
         ...state,
         status: "fallback",
         sid: null,
+        fit: false,
+        observeReason: null,
+        preservingLive: false,
         reason: action.reason || "error",
       };
     default:
@@ -328,10 +363,13 @@ export function reduceLiveState(state: LiveState, action: LiveAction): LiveState
 
 /**
  * Predicado de vista en vivo: solo cambia a XtermView en vivo tras `open` Y primer pintado
- * (mientras conecta, o si la sesión termina/cae, sigue activo el flujo de instantáneas).
+ * (mientras conecta inicialmente o si la sesión termina/cae sigue el flujo de instantáneas;
+ * al reconectar por alternar `fit`, `preservingLive` mantiene montada la vista en vivo sin parpadeo).
  */
 export function isLiveViewActive(liveEligible: boolean, state: LiveState): boolean {
-  return liveEligible && state.status === "open" && state.hasPaint;
+  if (!liveEligible) return false;
+  if (state.status === "open" && state.hasPaint) return true;
+  return state.preservingLive && (state.status === "connecting" || state.status === "open");
 }
 
 /** Muestra el aviso "en vivo no disponible" solo ante fallo/cierre no debido al fin del terminal. */

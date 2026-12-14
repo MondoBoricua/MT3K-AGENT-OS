@@ -26,7 +26,9 @@ import { PathPreviewCard } from "./PathPreviewCard";
 
 import { useTermRenderer, useHerdrLive, useKittyImages, TerminalBoundary, type TermRenderer } from "../lib/term-renderer";
 import { LIVE_SCROLLBACK, isLiveViewActive, shouldShowLiveFallback, shouldUseHerdrLive } from "../lib/pane-live";
+import { useLiveFit, useLiveFitSync } from "../lib/use-live-fit";
 import { usePaneLive } from "../lib/use-pane-live";
+import { LiveFitButton } from "./LiveFitButton";
 import type { XtermViewHandle } from "./XtermView";
 
 const XtermView = lazy(() => import("./XtermView"));
@@ -248,6 +250,16 @@ export default function AgentTerminalSheet({ agent, initialPaneId, projects = []
     return () => { touchDown.current = false; wheelAt.current = 0; };
   }, [paneToWatch, fullscreen, host]);
 
+  // Escritorio (pre ≥900 px): fuente fija 11–18 px (A−/A+, localStorage). Móvil: escala como antes hasta 20 px.
+  const [userTermFont, setUserTermFont] = useState(() => {
+    try {
+      const v = parseInt(localStorage.getItem("mt3k.termFont") ?? "13", 10);
+      if (!Number.isFinite(v)) return 13;
+      return Math.min(18, Math.max(11, v));
+    } catch {
+      return 13;
+    }
+  });
   const liveEligible = !!(
     paneToWatch &&
     fullscreen &&
@@ -262,14 +274,30 @@ export default function AgentTerminalSheet({ agent, initialPaneId, projects = []
       fallback: false,
     })
   );
+  const liveFit = useLiveFit({
+    containerRef: previewRef,
+    resetKey: `${host ?? ""}|${paneToWatch ?? ""}|${fullscreen ? "1" : "0"}`,
+    panelFontPx: userTermFont,
+    liveEligible,
+    canType,
+  });
   const live = usePaneLive({
     paneId: paneToWatch ?? null,
     enabled: liveEligible,
     canType,
     images: kittyImagesPref && herdrLivePref,
+    fit: liveFit.active,
+    onFitRejected: liveFit.disable,
   });
   const liveActive = isLiveViewActive(liveEligible, live.state);
   const showLiveFallback = shouldShowLiveFallback(liveEligible, live.state);
+  const showLiveFit = useLiveFitSync(liveFit, {
+    liveEligible,
+    liveActive,
+    liveState: live.state,
+    canType,
+    sendResize: live.sendResize,
+  });
 
   usePaneStream({
     paneId: paneToWatch ?? null,
@@ -298,16 +326,6 @@ export default function AgentTerminalSheet({ agent, initialPaneId, projects = []
     if (el && stickToBottom.current && !selectionInTerm() && !touchDown.current) el.scrollTop = el.scrollHeight;
   }, [term, renderer]);
 
-  // Escritorio (pre ≥900 px): fuente fija 11–18 px (A−/A+, localStorage). Móvil: escala como antes hasta 20 px.
-  const [userTermFont, setUserTermFont] = useState(() => {
-    try {
-      const v = parseInt(localStorage.getItem("mt3k.termFont") ?? "13", 10);
-      if (!Number.isFinite(v)) return 13;
-      return Math.min(18, Math.max(11, v));
-    } catch {
-      return 13;
-    }
-  });
   const [fittedMobileFont, setFittedMobileFont] = useState(11);
   const [termWide, setTermWide] = useState(false);
   const termFont = termWide ? userTermFont : fittedMobileFont;
@@ -762,6 +780,7 @@ export default function AgentTerminalSheet({ agent, initialPaneId, projects = []
             </div>
           </div>
           <div className="sheet-nav flex shrink-0 items-center gap-1">
+            {showLiveFit && <LiveFitButton active={liveFit.active} disabled={live.state.status === "connecting"} onToggle={liveFit.toggle} />}
             <button onClick={exitFullscreen}
               className="rounded-lg border border-ink-line px-2.5 py-1 font-mono text-[11px] text-white/55 transition hover:text-white">
               {panes.length > 1 ? "← sesiones" : "✕ salir"}
@@ -827,7 +846,7 @@ export default function AgentTerminalSheet({ agent, initialPaneId, projects = []
                 <XtermView
                   ref={xtermCopyRef}
                   key={`${host}|${paneToWatch}|live`}
-                  fontSize={userTermFont}
+                  fontSize={liveFit.active ? liveFit.fontPx : userTermFont}
                   branches={links.branches}
                   onLinkClick={links.onClick}
                   scrollback={LIVE_SCROLLBACK}
@@ -838,6 +857,8 @@ export default function AgentTerminalSheet({ agent, initialPaneId, projects = []
                   live={{
                     channel: live.channel,
                     interactive: live.state.mode === "interactive",
+                    fit: liveFit.active,
+                    onFitMetrics: liveFit.onFitMetrics,
                     onMouseInput: live.sendMouseInput,
                     onLiveModes: ({ mouseTracking, altScreen }) => {
                       setTuiWheel(mouseTracking);

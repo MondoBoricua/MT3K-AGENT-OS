@@ -1,5 +1,6 @@
 import type { GitRefs } from "./terminal-links";
 import type { UsageReport } from "./usage";
+import { buildPaneLivePath } from "./live-fit.ts";
 export interface SkillRow { name: string; slug: string; description: string }
 export interface LogEntry { date: string; content: string }
 export interface PaneRef {
@@ -329,12 +330,46 @@ export const acpEventsUrl = (id: string, host?: string) => {
 };
 
 // --- Herdr Core live terminal stream (local hc:<addr> only) ---
-export const paneLiveUrl = (paneId: string, mode: "observe" | "interactive", images = false) => {
+export const paneLiveUrl = (
+  paneId: string,
+  mode: "observe" | "interactive",
+  images = false,
+  fit = false,
+) => {
   const t = getToken();
-  const tokenQ = t && !isDeviceToken(t) ? `&t=${encodeURIComponent(t)}` : "";
-  const imagesQ = images ? "&images=1" : "";
-  return `/api/pane-live?id=${encodeURIComponent(paneId)}&mode=${encodeURIComponent(mode)}${imagesQ}${tokenQ}`;
+  return buildPaneLivePath({
+    paneId,
+    mode,
+    images,
+    fit,
+    token: t && !isDeviceToken(t) ? t : undefined,
+  });
 };
 
 export const sendLiveInput = (sid: string, dataB64: string) =>
   jpost<{ ok: boolean; bytes?: number; err?: string; code?: string }>("/api/pane-live-input", { sid, dataB64 });
+
+export type LiveResizeResponse = {
+  status: number;
+  ok: boolean;
+  cols?: number;
+  rows?: number;
+  queued?: boolean;
+  err?: string;
+  code?: string;
+};
+
+export async function sendLiveResize(sid: string, cols: number, rows: number): Promise<LiveResizeResponse | null> {
+  try {
+    const r = await fetch("/api/pane-live-resize", {
+      method: "POST",
+      headers: { "content-type": "application/json", ...authHeaders() },
+      body: JSON.stringify({ sid, cols, rows }),
+    });
+    if (!r.ok) notifyUnauthorized(r);
+    const body = (await r.json().catch(() => ({}))) as Partial<LiveResizeResponse>;
+    return { status: r.status, ok: Boolean(r.ok && body.ok), ...body };
+  } catch {
+    return null;
+  }
+}

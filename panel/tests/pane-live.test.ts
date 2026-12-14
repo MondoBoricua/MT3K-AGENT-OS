@@ -128,6 +128,47 @@ test("reduceLiveState & UI predicates: snapshot stays active while connecting/un
   assert.equal(shouldShowLiveFallback(true, ended), false);
 });
 
+test("reduceLiveState preserveLive keeps live view mounted across fit reconnect without flashing snapshot", () => {
+  // Initial idle/fallback cannot preserve live view before a paint exists
+  let st = reduceLiveState(initialLiveState(), { type: "start", mode: "interactive", preserveLive: true });
+  assert.equal(st.preservingLive, false);
+  assert.equal(isLiveViewActive(true, st), false);
+
+  // Reach open + painted state
+  st = reduceLiveState(st, { type: "open", sid: "s1", cols: 200, rows: 120, mode: "interactive", fit: false });
+  st = reduceLiveState(st, { type: "paint" });
+  assert.equal(isLiveViewActive(true, st), true);
+
+  // Reconnect for fit toggle: stays live-active while connecting and during unpainted open
+  st = reduceLiveState(st, { type: "start", mode: "interactive", preserveLive: true });
+  assert.equal(st.status, "connecting");
+  assert.equal(st.preservingLive, true);
+  assert.deepEqual([st.cols, st.rows], [200, 120]);
+  assert.equal(isLiveViewActive(true, st), true, "must not flash back to snapshot while reconnecting");
+  assert.equal(isLiveViewActive(false, st), false);
+
+  st = reduceLiveState(st, { type: "open", sid: "s2", cols: 200, rows: 120, mode: "interactive", fit: true });
+  assert.equal(st.status, "open");
+  assert.equal(st.fit, true);
+  assert.equal(st.hasPaint, false);
+  assert.equal(st.preservingLive, true);
+  assert.equal(isLiveViewActive(true, st), true);
+
+  st = reduceLiveState(st, { type: "paint" });
+  assert.equal(st.hasPaint, true);
+  assert.equal(st.preservingLive, false);
+  assert.equal(isLiveViewActive(true, st), true);
+
+  // If a preserved reconnect fails with error or non-terminal close, it still falls back cleanly
+  const reconn = reduceLiveState(st, { type: "start", mode: "interactive", preserveLive: true });
+  assert.equal(isLiveViewActive(true, reconn), true);
+  const failed = reduceLiveState(reconn, { type: "error", reason: "network_error" });
+  assert.equal(failed.preservingLive, false);
+  assert.equal(failed.status, "fallback");
+  assert.equal(isLiveViewActive(true, failed), false);
+  assert.equal(shouldShowLiveFallback(true, failed), true);
+});
+
 test("createNamedSseParser handles split named events, comments, and CRLF", () => {
   const got: Array<{ event: string; data: string }> = [];
   const parser = createNamedSseParser((event, data) => got.push({ event, data }));

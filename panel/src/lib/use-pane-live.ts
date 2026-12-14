@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useReducer, useRef, useState } from "react";
-import { authHeaders, isDeviceToken, paneLiveUrl, sendLiveInput } from "./api";
+import { authHeaders, isDeviceToken, paneLiveUrl, sendLiveInput, sendLiveResize } from "./api";
+import { clampLiveFitSize, shouldDisableFitOnOpen, shouldDisableFitOnResizeStatus } from "./live-fit";
 import {
   createLiveByteChannel,
   createNamedSseParser,
@@ -23,8 +24,10 @@ export function usePaneLive(opts: {
   enabled: boolean;
   canType: boolean;
   images?: boolean;
+  fit?: boolean;
+  onFitRejected?: () => void;
 }) {
-  const { paneId, enabled, canType, images = false } = opts;
+  const { paneId, enabled, canType, images = false, fit = false, onFitRejected } = opts;
   const [state, dispatch] = useReducer(reduceLiveState, undefined, initialLiveState);
   const [retryNonce, setRetryNonce] = useState(0);
   const channelRef = useRef<LiveByteChannel | null>(null);
@@ -32,6 +35,14 @@ export function usePaneLive(opts: {
 
   const sidRef = useRef<string | null>(null);
   const modeRef = useRef<LiveMode>("observe");
+  const fitRef = useRef<boolean>(false);
+  const prevConnRef = useRef<{ enabled: boolean; paneId: string | null; fit: boolean }>({
+    enabled: false,
+    paneId: null,
+    fit: false,
+  });
+  const onFitRejectedRef = useRef(onFitRejected);
+  onFitRejectedRef.current = onFitRejected;
   const pendingInputRef = useRef("");
   const rafInputRef = useRef<number | null>(null);
 
@@ -57,6 +68,19 @@ export function usePaneLive(opts: {
     [flushInput],
   );
 
+  const sendResize = useCallback((cols: number, rows: number) => {
+    const sid = sidRef.current;
+    if (!sid || modeRef.current !== "interactive" || !fitRef.current) return;
+    const clamped = clampLiveFitSize(cols, rows);
+    void sendLiveResize(sid, clamped.cols, clamped.rows).then((res) => {
+      if (sidRef.current !== sid || !fitRef.current) return;
+      if (shouldDisableFitOnResizeStatus(res?.status)) {
+        fitRef.current = false;
+        onFitRejectedRef.current?.();
+      }
+    });
+  }, []);
+
   const retry = useCallback(() => {
     setRetryNonce((n) => n + 1);
   }, []);
@@ -71,9 +95,17 @@ export function usePaneLive(opts: {
       }
     };
 
+    const prevConn = prevConnRef.current;
+    const effectiveFit = Boolean(fit && canType);
+    const preserveLive = Boolean(
+      prevConn.enabled && enabled && prevConn.paneId === paneId && prevConn.fit !== effectiveFit,
+    );
+    prevConnRef.current = { enabled, paneId: enabled ? paneId : null, fit: Boolean(enabled && effectiveFit) };
+
     if (!enabled || !paneId) {
       sidRef.current = null;
       modeRef.current = "observe";
+      fitRef.current = false;
       cancelPendingInput();
       channel.setBlankPlaceholders(true);
       channel.reset();
@@ -84,16 +116,18 @@ export function usePaneLive(opts: {
     let alive = true;
     let closedByServer = false;
     let painted = false;
+    let needsResetOnOpen = preserveLive;
     let es: EventSource | null = null;
     let abortCtrl: AbortController | null = null;
     const initialMode: LiveMode = canType ? "interactive" : "observe";
 
     sidRef.current = null;
     modeRef.current = initialMode;
+    fitRef.current = effectiveFit;
     cancelPendingInput();
     channel.setBlankPlaceholders(!images);
-    channel.reset();
-    dispatch({ type: "start", mode: initialMode });
+    if (!preserveLive) channel.reset();
+    dispatch({ type: "start", mode: initialMode, preserveLive });
 
     const handleEvent = (event: string, rawData: string) => {
       if (!alive) return;
@@ -108,10 +142,20 @@ export function usePaneLive(opts: {
         const cols = typeof parsed.cols === "number" ? parsed.cols : 80;
         const rows = typeof parsed.rows === "number" ? parsed.rows : 24;
         const mode: LiveMode = parsed.mode === "interactive" ? "interactive" : "observe";
+        const openedFit = mode === "interactive" && parsed.fit === true;
+        const observeReason = typeof parsed.observeReason === "string" ? parsed.observeReason : null;
         sidRef.current = sid || null;
         modeRef.current = mode;
+        fitRef.current = openedFit;
+        if (shouldDisableFitOnOpen({ requestedFit: effectiveFit, openedFit, openedMode: mode })) {
+          onFitRejectedRef.current?.();
+        }
+        if (needsResetOnOpen) {
+          needsResetOnOpen = false;
+          channel.reset();
+        }
         channel.pushResize(cols, rows);
-        dispatch({ type: "open", sid, cols, rows, mode });
+        dispatch({ type: "open", sid, cols, rows, mode, fit: openedFit, observeReason });
       } else if (event === "data") {
         if (typeof parsed.b64 === "string" && parsed.b64.length > 0) {
           channel.pushRaw(decodeBase64ToBytes(parsed.b64));
@@ -161,7 +205,7 @@ export function usePaneLive(opts: {
 
     const connectEventSource = (mode: LiveMode) => {
       if (!alive) return;
-      const src = new EventSource(paneLiveUrl(paneId, mode, images));
+      const src = new EventSource(paneLiveUrl(paneId, mode, images, mode === "interactive" && effectiveFit));
       es = src;
       src.addEventListener("open", (ev) => {
         if (ev instanceof MessageEvent && typeof ev.data === "string") {
@@ -203,7 +247,7 @@ export function usePaneLive(opts: {
       const ac = new AbortController();
       abortCtrl = ac;
       try {
-        const res = await fetch(paneLiveUrl(paneId, mode, images), {
+        const res = await fetch(paneLiveUrl(paneId, mode, images, mode === "interactive" && effectiveFit), {
           headers: { ...authHeaders(), accept: "text/event-stream" },
           signal: ac.signal,
         });
@@ -216,6 +260,8 @@ export function usePaneLive(opts: {
         // Si el dispositivo perdió el permiso `run` pero tiene `read`, degrada a observe antes de caer a snapshot.
         if (res.status === 403 && mode === "interactive") {
           modeRef.current = "observe";
+          fitRef.current = false;
+          onFitRejectedRef.current?.();
           await connectFetchStream("observe");
           return;
         }
@@ -271,15 +317,17 @@ export function usePaneLive(opts: {
       abortCtrl?.abort();
       abortCtrl = null;
       sidRef.current = null;
+      fitRef.current = false;
       cancelPendingInput();
-      channel.reset();
+      // Si se reconecta por cambio de fit sobre el mismo pane, el reset diferido en `open` evita parpadeo.
     };
-  }, [paneId, enabled, canType, images, retryNonce]);
+  }, [paneId, enabled, canType, images, fit, retryNonce]);
 
   return {
     state,
     channel: channelRef.current,
     retry,
     sendMouseInput,
+    sendResize,
   };
 }

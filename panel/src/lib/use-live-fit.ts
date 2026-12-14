@@ -1,0 +1,266 @@
+import { useCallback, useEffect, useRef, useState, type RefObject } from "react";
+import {
+  LIVE_FIT_CHAR_RATIO,
+  LIVE_FIT_DEBOUNCE_MS,
+  LIVE_FIT_LINE_RATIO,
+  LIVE_FIT_METRICS_FALLBACK_MS,
+  canShowLiveFitControl,
+  computeLiveFitGrid,
+  createDebouncedLiveResize,
+  liveFitFontSize,
+  type DebouncedLiveResize,
+  type LiveFitMetrics,
+  type LiveFitSize,
+} from "./live-fit";
+import type { LiveState } from "./pane-live";
+
+function measureLiveBox(container: HTMLElement | null): { availW: number; availH: number; viewportW: number } | null {
+  if (!container) return null;
+  const liveWrap = container.querySelector<HTMLElement>('[data-live="1"]');
+  const target = liveWrap ?? container;
+  const cs = getComputedStyle(target);
+  const padL = parseFloat(cs.paddingLeft) || (liveWrap ? 0 : 12);
+  const padR = parseFloat(cs.paddingRight) || (liveWrap ? 0 : 12);
+  const padT = parseFloat(cs.paddingTop) || (liveWrap ? 0 : 8);
+  const padB = parseFloat(cs.paddingBottom) || (liveWrap ? 0 : 8);
+  const availW = Math.max(0, target.clientWidth - padL - padR);
+  const availH = Math.max(0, target.clientHeight - padT - padB);
+  if (availW <= 0 || availH <= 0) return null;
+  const winW = typeof window !== "undefined" && window.innerWidth > 0 ? window.innerWidth : target.clientWidth;
+  return { availW, availH, viewportW: Math.min(winW, target.clientWidth) };
+}
+
+export type LiveFitController = {
+  active: boolean;
+  fontPx: number;
+  containerRef: RefObject<HTMLElement | null>;
+  metricsVersion: number;
+  hasMeasuredMetrics: boolean;
+  toggle: () => void;
+  disable: () => void;
+  measureGrid: () => LiveFitSize | null;
+  onFitMetrics: (metrics: LiveFitMetrics) => void;
+};
+
+/**
+ * Estado local (nunca en localStorage) del modo «Ajustar a esta pantalla».
+ * Arranca apagado en cada apertura y se apaga al cambiar de sesión o perder permisos.
+ */
+export function useLiveFit(opts: {
+  containerRef: RefObject<HTMLElement | null>;
+  resetKey: string;
+  panelFontPx: number;
+  liveEligible: boolean;
+  canType: boolean;
+}): LiveFitController {
+  const { containerRef, resetKey, panelFontPx, liveEligible, canType } = opts;
+  const [active, setActive] = useState(false);
+  const [viewportW, setViewportW] = useState(() => (typeof window !== "undefined" ? window.innerWidth : 1024));
+  const [metricsVersion, setMetricsVersion] = useState(0);
+  const [hasMeasuredMetrics, setHasMeasuredMetrics] = useState(false);
+  const metricsRef = useRef<{ charRatio: number; lineRatio: number; fontPx: number | null }>({
+    charRatio: LIVE_FIT_CHAR_RATIO,
+    lineRatio: LIVE_FIT_LINE_RATIO,
+    fontPx: null,
+  });
+  const panelFontRef = useRef(panelFontPx);
+  panelFontRef.current = panelFontPx;
+
+  useEffect(() => {
+    setActive(false);
+  }, [resetKey]);
+
+  useEffect(() => {
+    if (!liveEligible || !canType) setActive(false);
+  }, [liveEligible, canType]);
+
+  const measureGrid = useCallback((): LiveFitSize | null => {
+    const box = measureLiveBox(containerRef.current);
+    if (!box) return null;
+    setViewportW((prev) => (prev === box.viewportW ? prev : box.viewportW));
+    const fontPx = liveFitFontSize(box.viewportW, panelFontRef.current);
+    return computeLiveFitGrid({
+      availW: box.availW,
+      availH: box.availH,
+      fontPx,
+      charRatio: metricsRef.current.charRatio,
+      lineRatio: metricsRef.current.lineRatio,
+    });
+  }, [containerRef]);
+
+  const onFitMetrics = useCallback((metrics: LiveFitMetrics) => {
+    const prev = metricsRef.current;
+    const nextFont = metrics.fontPx ?? prev.fontPx;
+    const changed =
+      Math.abs(prev.charRatio - metrics.charRatio) >= 0.005 ||
+      Math.abs(prev.lineRatio - metrics.lineRatio) >= 0.005 ||
+      prev.fontPx !== nextFont;
+    metricsRef.current = {
+      charRatio: metrics.charRatio,
+      lineRatio: metrics.lineRatio,
+      fontPx: nextFont,
+    };
+    setHasMeasuredMetrics(true);
+    if (changed) {
+      setMetricsVersion((v) => v + 1);
+    }
+  }, []);
+
+  const toggle = useCallback(() => {
+    setActive((prev) => {
+      if (!prev) {
+        const box = measureLiveBox(containerRef.current);
+        if (box) setViewportW(box.viewportW);
+      }
+      return !prev;
+    });
+  }, [containerRef]);
+
+  const disable = useCallback(() => {
+    setActive(false);
+  }, []);
+
+  const fontPx = liveFitFontSize(viewportW, panelFontPx);
+
+  return {
+    active,
+    fontPx,
+    containerRef,
+    metricsVersion,
+    hasMeasuredMetrics,
+    toggle,
+    disable,
+    measureGrid,
+    onFitMetrics,
+  };
+}
+
+/**
+ * Sincroniza el tamaño del contenedor con POST /api/pane-live-resize mientras
+ * «Ajustar a esta pantalla» está activo: envía el primer resize tras recibir `open`
+ * y tener las métricas reales de la celda (sin usar ratios por defecto salvo timeout
+ * de seguridad), y aplica debounce en cambios posteriores de contenedor/viewport.
+ */
+export function useLiveFitSync(
+  fit: LiveFitController,
+  opts: {
+    liveEligible: boolean;
+    liveActive: boolean;
+    liveState: LiveState;
+    canType: boolean;
+    sendResize: (cols: number, rows: number) => void;
+  },
+): boolean {
+  const { liveEligible, liveActive, liveState, canType, sendResize } = opts;
+  const sendRef = useRef(sendResize);
+  sendRef.current = sendResize;
+  const liveSizeRef = useRef<LiveFitSize>({ cols: liveState.cols, rows: liveState.rows });
+  liveSizeRef.current = { cols: liveState.cols, rows: liveState.rows };
+  const debouncerRef = useRef<DebouncedLiveResize | null>(null);
+  const initialSentSidRef = useRef<string | null>(null);
+
+  useEffect(() => {
+    if (!fit.active || liveState.status !== "open" || !liveState.sid || !liveState.fit || liveState.mode !== "interactive") {
+      debouncerRef.current?.cancel();
+      debouncerRef.current = null;
+      if (!fit.active) initialSentSidRef.current = null;
+      return;
+    }
+
+    const currentSid = liveState.sid;
+    const debouncer = createDebouncedLiveResize(
+      (size) => {
+        sendRef.current(size.cols, size.rows);
+      },
+      { delayMs: LIVE_FIT_DEBOUNCE_MS },
+    );
+    // Para el primer resize de este sid no precargamos el tamaño original del terminal como enviado:
+    // así siempre se manda el primer POST /api/pane-live-resize aunque coincida o difiera.
+    if (initialSentSidRef.current === currentSid) {
+      debouncer.setLastSent(liveSizeRef.current);
+    }
+    debouncerRef.current = debouncer;
+
+    const sendInitialNow = () => {
+      const next = fit.measureGrid();
+      if (!next) return;
+      initialSentSidRef.current = currentSid;
+      debouncer.schedule(next);
+      debouncer.flush();
+    };
+
+    const scheduleMeasure = () => {
+      if (initialSentSidRef.current !== currentSid) {
+        if (fit.hasMeasuredMetrics) sendInitialNow();
+        return;
+      }
+      const next = fit.measureGrid();
+      if (next) debouncer.schedule(next);
+    };
+
+    const el = fit.containerRef.current;
+    const ro = el ? new ResizeObserver(scheduleMeasure) : null;
+    if (el && ro) ro.observe(el);
+
+    const vv = typeof window !== "undefined" ? window.visualViewport : null;
+    vv?.addEventListener("resize", scheduleMeasure);
+    window.addEventListener("resize", scheduleMeasure);
+
+    let fallbackTimer: ReturnType<typeof setTimeout> | null = null;
+    if (initialSentSidRef.current !== currentSid) {
+      if (fit.hasMeasuredMetrics) {
+        sendInitialNow();
+      } else {
+        fallbackTimer = setTimeout(() => {
+          fallbackTimer = null;
+          if (initialSentSidRef.current !== currentSid) sendInitialNow();
+        }, LIVE_FIT_METRICS_FALLBACK_MS);
+      }
+    } else {
+      scheduleMeasure();
+    }
+
+    return () => {
+      if (fallbackTimer !== null) clearTimeout(fallbackTimer);
+      ro?.disconnect();
+      vv?.removeEventListener("resize", scheduleMeasure);
+      window.removeEventListener("resize", scheduleMeasure);
+      debouncer.cancel();
+      if (debouncerRef.current === debouncer) debouncerRef.current = null;
+    };
+  }, [
+    fit.active,
+    fit.containerRef,
+    fit.fontPx,
+    fit.measureGrid,
+    fit.metricsVersion,
+    fit.hasMeasuredMetrics,
+    liveState.status,
+    liveState.sid,
+    liveState.fit,
+    liveState.mode,
+  ]);
+
+  // Mantiene lastSent sincronizado con cambios de tamaño confirmados por el servidor tras el envío inicial.
+  useEffect(() => {
+    if (
+      fit.active &&
+      liveState.status === "open" &&
+      liveState.sid &&
+      initialSentSidRef.current === liveState.sid &&
+      debouncerRef.current
+    ) {
+      debouncerRef.current.setLastSent({ cols: liveState.cols, rows: liveState.rows });
+    }
+  }, [fit.active, liveState.status, liveState.sid, liveState.cols, liveState.rows]);
+
+  return canShowLiveFitControl({
+    liveEligible,
+    liveActive,
+    liveStatus: liveState.status,
+    liveMode: liveState.mode,
+    observeReason: liveState.observeReason,
+    canType,
+    fitActive: fit.active,
+  });
+}

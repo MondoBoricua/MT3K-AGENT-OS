@@ -1,7 +1,7 @@
 // Cliente multiplexado de `terminal.attach` sobre una única conexión enmarcada al herdr-core local.
 // POSIX: conecta directo al socket Unix del core (sin procesos hijos ni autoarranque de core).
 // Windows: fallback a `hc connect` hijo con guarda `locateCore`.
-// Nunca envía RESIZE, FOCUS ni FACTS; el tamaño solo se lee del core y se reenvía al visor.
+// Nunca envía FOCUS ni FACTS; RESIZE solo se envía si el visor interactivo abrió explícitamente con `fit:true`.
 import { spawn as nodeSpawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { connect as netConnect } from "node:net";
@@ -40,6 +40,16 @@ export const LIVE_BACKOFF_MAX_MS = 30_000;
 export const LIVE_KEEPALIVE_MS = 25_000;
 export const LIVE_GRID_MIN = 1;
 export const LIVE_GRID_MAX = 65535;
+export const LIVE_FIT_MIN_COLS = 20;
+export const LIVE_FIT_MAX_COLS = 300;
+export const LIVE_FIT_MIN_ROWS = 8;
+export const LIVE_FIT_MAX_ROWS = 200;
+export const LIVE_RESIZE_MIN_INTERVAL_MS = 150;
+export const LIVE_RESIZE_MAX_BODY_BYTES = 1024;
+export const LIVE_FIT_RESTORE_TIMEOUT_MS = 500;
+export const LIVE_FIT_RESTORE_POLL_MS = 25;
+export const LIVE_FIT_RESTORE_GRACE_MS = 2000;
+export const LIVE_FIT_STREAK_MAX_SIZES = 256;
 export const LIVE_STDERR_MAX_BYTES = 4096;
 export const LIVE_TIMED_OUT_ATTACH_MAX = 256;
 export const LIVE_TIMED_OUT_ATTACH_TTL_MS = 60_000;
@@ -63,6 +73,27 @@ const clamp = (v, lo, hi, fallback) =>
   Number.isFinite(v) ? Math.max(lo, Math.min(hi, Math.trunc(v))) : fallback;
 
 const isValidDim = (n) => Number.isInteger(n) && n >= LIVE_GRID_MIN && n <= LIVE_GRID_MAX;
+
+export function isValidFitDims(cols, rows) {
+  return (
+    Number.isInteger(cols) &&
+    Number.isInteger(rows) &&
+    cols >= LIVE_FIT_MIN_COLS &&
+    cols <= LIVE_FIT_MAX_COLS &&
+    rows >= LIVE_FIT_MIN_ROWS &&
+    rows <= LIVE_FIT_MAX_ROWS
+  );
+}
+
+export function encodeResizePayload(cols, rows) {
+  if (!isValidFitDims(cols, rows)) {
+    throw new Error("RESIZE dimensions out of range");
+  }
+  const buf = Buffer.allocUnsafe(4);
+  buf.writeUInt16LE(cols, 0);
+  buf.writeUInt16LE(rows, 2);
+  return buf;
+}
 
 const sanitizeShortText = (s, maxLen) =>
   String(s)
@@ -158,8 +189,9 @@ export function encodeClose(channel) {
 }
 
 /**
- * Única puerta de escritura hacia el core: prohíbe RESIZE (3), FOCUS (4), FACTS (5)
- * y cualquier RPC fuera de hello / terminal.get / terminal.attach.
+ * Única puerta de escritura hacia el core: prohíbe FOCUS (4), FACTS (5) y cualquier RPC
+ * fuera de hello / terminal.get / terminal.attach. RESIZE (3) solo pasa con `interactive:true`
+ * y `fit:true`, payload de 4 bytes y dimensiones dentro de rango.
  */
 export function encodeAttachWrite(message, framed) {
   if (message.rpc) {
@@ -186,7 +218,10 @@ export function encodeAttachWrite(message, framed) {
     return encodeFrame(0, FRAME_KIND.DATA, payload);
   }
 
-  const { channel, kind, payload = Buffer.alloc(0), interactive = false } = message;
+  const { channel, kind, payload = Buffer.alloc(0), interactive = false, fit = false } = message;
+  if (typeof interactive !== "boolean" || typeof fit !== "boolean") {
+    throw new Error("interactive and fit must be booleans");
+  }
   if (!framed || !Number.isInteger(channel) || channel < 1 || channel > 0xffffffff) {
     throw new Error("invalid stream frame channel");
   }
@@ -199,10 +234,18 @@ export function encodeAttachWrite(message, framed) {
     return encodeFrame(channel, FRAME_KIND.CLOSE, payload);
   }
   if (kind === FRAME_KIND.DATA) {
-    if (!interactive) throw new Error("DATA not allowed on observe channel");
+    if (interactive !== true) throw new Error("DATA not allowed on observe channel");
     const buf = Buffer.isBuffer(payload) ? payload : Buffer.from(payload);
     if (buf.length === 0 || buf.length > LIVE_INPUT_MAX_BYTES) throw new Error("invalid DATA input size");
     return encodeFrame(channel, FRAME_KIND.DATA, buf);
+  }
+  if (kind === FRAME_KIND.RESIZE) {
+    if (interactive !== true || fit !== true) throw new Error("RESIZE not allowed without fit");
+    if (!Buffer.isBuffer(payload) || payload.length !== 4) throw new Error("invalid RESIZE payload");
+    const cols = payload.readUInt16LE(0);
+    const rows = payload.readUInt16LE(2);
+    if (!isValidFitDims(cols, rows)) throw new Error("RESIZE dimensions out of range");
+    return encodeFrame(channel, FRAME_KIND.RESIZE, payload);
   }
   throw new Error(`stream frame kind not allowed: ${kind}`);
 }
@@ -442,6 +485,10 @@ export function createHerdrAttachManager({
   inputRateWindowMs = LIVE_INPUT_RATE_WINDOW_MS,
   inputRateMaxRequests = LIVE_INPUT_RATE_MAX_REQUESTS,
   inputRateMaxBytes = LIVE_INPUT_RATE_MAX_BYTES,
+  resizeMinIntervalMs = LIVE_RESIZE_MIN_INTERVAL_MS,
+  fitRestoreTimeoutMs = LIVE_FIT_RESTORE_TIMEOUT_MS,
+  fitRestorePollMs = LIVE_FIT_RESTORE_POLL_MS,
+  fitRestoreGraceMs = LIVE_FIT_RESTORE_GRACE_MS,
   log = () => {},
 } = {}) {
   let closed = false;
@@ -456,7 +503,91 @@ export function createHerdrAttachManager({
   let logErrors = 0;
   let callbackErrors = 0;
   const viewers = new Map(); // sid -> viewer
+  const fitByTerminal = new Map(); // address -> { activeViewers: Map<viewer, {cols,rows}>, streakSizes: Set<string>, streakOverflowed: boolean, lastClosedAt }
   const timers = new Set();
+  const sleepResolvers = new Set();
+
+  function sleepTracked(ms) {
+    return new Promise((resolve) => {
+      let settled = false;
+      let timer = null;
+      const done = () => {
+        if (settled) return;
+        settled = true;
+        sleepResolvers.delete(done);
+        clearTrackedTimer(timer);
+        timer = null;
+        resolve();
+      };
+      sleepResolvers.add(done);
+      timer = trackTimer(setTimeout(done, Math.max(1, ms)));
+    });
+  }
+
+  function wakePendingSleeps() {
+    for (const done of [...sleepResolvers]) {
+      done();
+    }
+    sleepResolvers.clear();
+  }
+
+  function fitSizeKey(cols, rows) {
+    return `${cols}x${rows}`;
+  }
+
+  function pruneStaleFitEntries() {
+    const t = now();
+    for (const [addr, entry] of fitByTerminal.entries()) {
+      if (entry.activeViewers.size === 0 && entry.lastClosedAt > 0 && t - entry.lastClosedAt > fitRestoreGraceMs) {
+        fitByTerminal.delete(addr);
+      }
+    }
+  }
+
+  function addStreakSize(entry, cols, rows) {
+    if (entry.streakOverflowed) return;
+    const key = fitSizeKey(cols, rows);
+    if (entry.streakSizes.has(key)) return;
+    if (entry.streakSizes.size >= LIVE_FIT_STREAK_MAX_SIZES) {
+      entry.streakOverflowed = true;
+      return;
+    }
+    entry.streakSizes.add(key);
+  }
+
+  function recordFitResize(viewer, cols, rows) {
+    viewer.fitResized = true;
+    let entry = fitByTerminal.get(viewer.address);
+    if (!entry) {
+      entry = { activeViewers: new Map(), streakSizes: new Set(), streakOverflowed: false, lastClosedAt: 0 };
+      fitByTerminal.set(viewer.address, entry);
+    } else if (
+      entry.activeViewers.size === 0 &&
+      entry.lastClosedAt > 0 &&
+      now() - entry.lastClosedAt > fitRestoreGraceMs
+    ) {
+      entry.streakSizes.clear();
+      entry.streakOverflowed = false;
+    }
+    entry.activeViewers.set(viewer, { cols, rows });
+    addStreakSize(entry, cols, rows);
+    entry.lastClosedAt = 0;
+  }
+
+  function releaseFitViewer(viewer) {
+    if (!viewer.fitResized) return;
+    const entry = fitByTerminal.get(viewer.address);
+    if (!entry) return;
+    const lastSize = entry.activeViewers.get(viewer);
+    if (lastSize) {
+      addStreakSize(entry, lastSize.cols, lastSize.rows);
+    }
+    entry.activeViewers.delete(viewer);
+    if (entry.activeViewers.size === 0) {
+      entry.lastClosedAt = now();
+    }
+    pruneStaleFitEntries();
+  }
 
   function safeLog(msg) {
     try {
@@ -579,6 +710,10 @@ export function createHerdrAttachManager({
     viewer.flushTimer = null;
     clearTrackedTimer(viewer.keepaliveTimer);
     viewer.keepaliveTimer = null;
+    clearTrackedTimer(viewer.resizeTimer);
+    viewer.resizeTimer = null;
+    viewer.pendingResize = null;
+    releaseFitViewer(viewer);
     viewers.delete(viewer.sid);
     if (viewer.conn && viewer.channel !== null) {
       viewer.conn.channels.delete(viewer.channel);
@@ -730,6 +865,8 @@ export function createHerdrAttachManager({
       });
     }
     c.channels.clear();
+    fitByTerminal.clear();
+    wakePendingSleeps();
     c.decoder.reset();
     try {
       c.transport.destroy();
@@ -1091,6 +1228,7 @@ export function createHerdrAttachManager({
     mode = "observe",
     kittyMode = KITTY_FILTER_MODE.STRIP,
     ownerKey = "owner",
+    fit = false,
     write,
     end,
     destroy = null,
@@ -1106,6 +1244,12 @@ export function createHerdrAttachManager({
     }
     if (mode !== "observe" && mode !== "interactive") {
       return { ok: false, status: 400, err: "mode inválido (observe | interactive)" };
+    }
+    if (typeof fit !== "boolean") {
+      return { ok: false, status: 400, err: "fit debe ser booleano" };
+    }
+    if (fit === true && mode !== "interactive") {
+      return { ok: false, status: 400, err: "fit solo está disponible en modo interactive" };
     }
     if (
       kittyMode !== KITTY_FILTER_MODE.STRIP &&
@@ -1132,7 +1276,7 @@ export function createHerdrAttachManager({
         return { ok: false, status: 503, err: "herdr-core no disponible" };
       }
 
-      const sz = await resolveSize(c, id, address);
+      let sz = await resolveSize(c, id, address);
       if (!sz.ok) return sz;
       if (c.dead || closed) {
         return { ok: false, status: 503, err: "herdr-core desconectado" };
@@ -1141,11 +1285,62 @@ export function createHerdrAttachManager({
         return { ok: false, status: 499, err: "cliente desconectado" };
       }
 
-      const observe = mode !== "interactive";
+      // Coordinación por terminal: un attach normal (sin fit) nunca debe fijar una geometría temporal de fit.
+      pruneStaleFitEntries();
+      let effectiveMode = mode;
+      let observeReason = null;
+      const fitEntry = fitByTerminal.get(address);
+      if (fit === false && effectiveMode === "interactive" && fitEntry) {
+        if (fitEntry.activeViewers.size > 0) {
+          effectiveMode = "observe";
+          observeReason = "fit_active";
+        } else if ((fitEntry.streakOverflowed || fitEntry.streakSizes.size > 0) && fitEntry.lastClosedAt > 0) {
+          const initialKey = fitSizeKey(sz.cols, sz.rows);
+          const isTemporaryFitSize = (s) => {
+            const k = fitSizeKey(s.cols, s.rows);
+            return fitEntry.streakOverflowed ? k === initialKey || fitEntry.streakSizes.has(k) : fitEntry.streakSizes.has(k);
+          };
+          if (isTemporaryFitSize(sz)) {
+            const deadline = now() + Math.max(0, fitRestoreTimeoutMs);
+            while (now() < deadline && !closed && !c.dead && !isAborted()) {
+              if (fitEntry.activeViewers.size > 0) break;
+              const waitMs = Math.min(Math.max(1, fitRestorePollMs), Math.max(1, deadline - now()));
+              await sleepTracked(waitMs);
+              if (closed || c.dead || isAborted() || fitEntry.activeViewers.size > 0) break;
+              const nextSz = await resolveSize(c, id, address);
+              if (!nextSz.ok) return nextSz;
+              sz = nextSz;
+              if (!isTemporaryFitSize(sz)) break;
+            }
+          }
+          if (c.dead || closed) {
+            return { ok: false, status: 503, err: "herdr-core desconectado" };
+          }
+          if (isAborted()) {
+            return { ok: false, status: 499, err: "cliente desconectado" };
+          }
+          if (fitEntry.activeViewers.size > 0) {
+            effectiveMode = "observe";
+            observeReason = "fit_active";
+          } else if (isTemporaryFitSize(sz)) {
+            effectiveMode = "observe";
+            observeReason = "fit_restoring";
+          } else {
+            fitByTerminal.delete(address);
+          }
+        }
+      }
+
+      const observe = effectiveMode !== "interactive";
+      const useFit = fit === true && !observe;
+      // El GET nunca cambia geometría: siempre adjunta con el tamaño actual del terminal;
+      // el tamaño de fit se aplica únicamente mediante POST /api/pane-live-resize.
+      const attachCols = sz.cols;
+      const attachRows = sz.rows;
       const attachParams = {
         terminal: address,
-        cols: sz.cols,
-        rows: sz.rows,
+        cols: attachCols,
+        rows: attachRows,
         observe,
         history: historyLines,
         resize_notifications: true,
@@ -1179,14 +1374,17 @@ export function createHerdrAttachManager({
         // Geometría atómica confirmada por el core; solo se usa el par de attach si ambos (cols y rows) son válidos,
         // de lo contrario el par completo confirmado por terminal.get (nunca pares híbridos).
         const hasAttachPair = isValidDim(reply?.terminal?.cols) && isValidDim(reply?.terminal?.rows);
-        const cols = hasAttachPair ? reply.terminal.cols : sz.cols;
-        const rows = hasAttachPair ? reply.terminal.rows : sz.rows;
+        const cols = hasAttachPair ? reply.terminal.cols : attachCols;
+        const rows = hasAttachPair ? reply.terminal.rows : attachRows;
         const sid = randomUUID();
         viewer = {
           sid,
           id,
           address,
-          mode,
+          mode: effectiveMode,
+          observeReason,
+          fit: useFit,
+          fitResized: false,
           ownerKey,
           conn: c,
           channel,
@@ -1202,6 +1400,9 @@ export function createHerdrAttachManager({
           kittyFilter: null,
           flushTimer: null,
           keepaliveTimer: null,
+          resizeTimer: null,
+          pendingResize: null,
+          lastResizeAt: -Infinity,
           closed: false,
           inputHits: [],
         };
@@ -1220,7 +1421,16 @@ export function createHerdrAttachManager({
         viewers.set(sid, viewer);
         c.channels.set(channel, viewer);
         // Emite cabeceras SSE y evento `open` síncronamente antes del primer DATA del mismo chunk.
-        onOpen?.({ sid, cols, rows, mode, images: kittyMode === KITTY_FILTER_MODE.IMAGES });
+        const openPayload = {
+          sid,
+          cols,
+          rows,
+          mode: effectiveMode,
+          images: kittyMode === KITTY_FILTER_MODE.IMAGES,
+          fit: useFit,
+          ...(observeReason ? { observeReason } : {}),
+        };
+        onOpen?.(openPayload);
         if (keepaliveMs > 0) {
           viewer.keepaliveTimer = trackTimer(
             setInterval(() => {
@@ -1260,6 +1470,8 @@ export function createHerdrAttachManager({
         cols: viewer.cols,
         rows: viewer.rows,
         mode: viewer.mode,
+        fit: viewer.fit,
+        ...(viewer.observeReason ? { observeReason: viewer.observeReason } : {}),
         detach: () => detach(sid),
       };
     } finally {
@@ -1318,6 +1530,94 @@ export function createHerdrAttachManager({
     return { ok: true, bytes: buf.length };
   }
 
+  function applyViewerResize(viewer, nextCols, nextRows) {
+    const payload = encodeResizePayload(nextCols, nextRows);
+    writeToConn(viewer.conn, {
+      channel: viewer.channel,
+      kind: FRAME_KIND.RESIZE,
+      payload,
+      interactive: true,
+      fit: true,
+    });
+    recordFitResize(viewer, nextCols, nextRows);
+    viewer.lastResizeAt = now();
+    if (nextCols !== viewer.cols || nextRows !== viewer.rows) {
+      flushViewerData(viewer);
+      if (!viewer.closed) {
+        viewer.cols = nextCols;
+        viewer.rows = nextRows;
+        writeViewerEvent(viewer, "resize", { cols: nextCols, rows: nextRows });
+      }
+    }
+  }
+
+  function sendResize(sid, cols, rows, { ownerKey } = {}) {
+    if (typeof sid !== "string" || !sid) {
+      return { ok: false, status: 400, err: "sid requerido" };
+    }
+    if (typeof ownerKey !== "string" || ownerKey.length === 0) {
+      return { ok: false, status: 400, err: "ownerKey requerido" };
+    }
+    const viewer = viewers.get(sid);
+    if (!viewer || viewer.closed) {
+      return { ok: false, status: 404, err: "sesión en vivo no encontrada" };
+    }
+    if (viewer.ownerKey !== ownerKey) {
+      return { ok: false, status: 404, err: "sesión en vivo no encontrada" };
+    }
+    if (viewer.mode !== "interactive" || viewer.fit !== true) {
+      return { ok: false, status: 409, err: "stream sin ajuste de tamaño activo" };
+    }
+    if (!isValidFitDims(cols, rows)) {
+      return {
+        ok: false,
+        status: 400,
+        err: `dimensiones fuera de rango (cols ${LIVE_FIT_MIN_COLS}–${LIVE_FIT_MAX_COLS}, rows ${LIVE_FIT_MIN_ROWS}–${LIVE_FIT_MAX_ROWS})`,
+      };
+    }
+    if (!viewer.conn || viewer.conn.dead || viewer.channel === null || closed) {
+      return { ok: false, status: 410, err: "stream cerrado" };
+    }
+
+    const minGap = Math.max(0, resizeMinIntervalMs);
+    const t = now();
+    const elapsed = Number.isFinite(viewer.lastResizeAt) ? t - viewer.lastResizeAt : minGap;
+    if (minGap === 0 || (elapsed >= minGap && !viewer.resizeTimer)) {
+      try {
+        applyViewerResize(viewer, cols, rows);
+      } catch (err) {
+        failConn(viewer.conn, err?.message || "resize_write_failed");
+        return { ok: false, status: 410, err: "stream cerrado" };
+      }
+      return { ok: true, cols, rows, queued: false };
+    }
+
+    // Ventana activa: coalescencia «el último gana» hasta agotar resizeMinIntervalMs.
+    viewer.pendingResize = { cols, rows };
+    if (!viewer.resizeTimer) {
+      const waitMs = Math.max(1, minGap - Math.max(0, elapsed));
+      viewer.resizeTimer = trackTimer(
+        setTimeout(() => {
+          timers.delete(viewer.resizeTimer);
+          viewer.resizeTimer = null;
+          safeRun(() => {
+            const pending = viewer.pendingResize;
+            viewer.pendingResize = null;
+            if (!pending || viewer.closed || closed || !viewer.conn || viewer.conn.dead || viewer.channel === null) {
+              return;
+            }
+            try {
+              applyViewerResize(viewer, pending.cols, pending.rows);
+            } catch (err) {
+              failConn(viewer.conn, err?.message || "resize_write_failed");
+            }
+          });
+        }, waitMs),
+      );
+    }
+    return { ok: true, cols, rows, queued: true };
+  }
+
   function detach(sid) {
     const viewer = viewers.get(sid);
     if (!viewer) return false;
@@ -1333,6 +1633,8 @@ export function createHerdrAttachManager({
     for (const viewer of [...viewers.values()]) {
       cleanupViewer(viewer, { notifyReason: "server_shutdown", terminalEnded: false, sendCoreClose: true });
     }
+    fitByTerminal.clear();
+    wakePendingSleeps();
     if (conn) {
       failConn(conn, "server_shutdown", true);
     }
@@ -1365,6 +1667,7 @@ export function createHerdrAttachManager({
     isAvailable,
     openViewer,
     sendInput,
+    sendResize,
     detach,
     closeAll,
     stats,

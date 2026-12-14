@@ -43,6 +43,8 @@ export type XtermViewHandle = {
 export type XtermLiveProps = {
   channel: LiveByteChannel;
   interactive: boolean;
+  fit?: boolean;
+  onFitMetrics?: (metrics: { charRatio: number; lineRatio: number; fontPx?: number }) => void;
   onMouseInput?: (data: string) => void;
   onMouseMode?: (active: boolean) => void;
   onLiveModes?: (modes: { mouseTracking: boolean; altScreen: boolean }) => void;
@@ -135,14 +137,16 @@ const XtermView = forwardRef<XtermViewHandle, Props>(function XtermView(props, r
       };
       const initBox = wrapBox();
       const initMinFont = liveMinFontPx(Math.min(window.innerWidth, wrap.clientWidth));
-      const initFont = computeLiveFontSize({
-        availW: initBox.availW,
-        availH: initBox.availH,
-        cols: initSize.cols,
-        rows: initSize.rows,
-        maxFontPx: latest.current.fontSize,
-        minFontPx: initMinFont,
-      });
+      const initFont = latest.current.live?.fit
+        ? latest.current.fontSize
+        : computeLiveFontSize({
+            availW: initBox.availW,
+            availH: initBox.availH,
+            cols: initSize.cols,
+            rows: initSize.rows,
+            maxFontPx: latest.current.fontSize,
+            minFontPx: initMinFont,
+          });
       const term = new Terminal({
         cols: initSize.cols,
         rows: initSize.rows,
@@ -290,6 +294,7 @@ const XtermView = forwardRef<XtermViewHandle, Props>(function XtermView(props, r
         let lastFitCols = -1;
         let lastFitRows = -1;
         let lastFitMax = -1;
+        let lastFitMode = false;
 
         // --- Capa de gráficos Kitty (solo modo en vivo) ---
         type OverlayEntry = {
@@ -572,6 +577,7 @@ const XtermView = forwardRef<XtermViewHandle, Props>(function XtermView(props, r
           const lr = (screenEl.offsetHeight / term.rows) / curFont;
           if (cr >= 0.4 && cr <= 1.2) charRatio = cr;
           if (lr >= 0.8 && lr <= 2.5) lineRatio = lr;
+          latest.current.live?.onFitMetrics?.({ charRatio, lineRatio, fontPx: curFont });
           return screenEl;
         };
 
@@ -613,13 +619,15 @@ const XtermView = forwardRef<XtermViewHandle, Props>(function XtermView(props, r
           const outerW = wrap.offsetWidth;
           const outerH = wrap.offsetHeight;
           const maxFont = latest.current.fontSize;
+          const isFit = Boolean(latest.current.live?.fit);
           if (
             !force &&
             outerW === lastOuterW &&
             outerH === lastOuterH &&
             term.cols === lastFitCols &&
             term.rows === lastFitRows &&
-            maxFont === lastFitMax
+            maxFont === lastFitMax &&
+            isFit === lastFitMode
           ) {
             return;
           }
@@ -628,9 +636,18 @@ const XtermView = forwardRef<XtermViewHandle, Props>(function XtermView(props, r
           lastFitCols = term.cols;
           lastFitRows = term.rows;
           lastFitMax = maxFont;
+          lastFitMode = isFit;
 
           const { availW, availH } = wrapBox();
           if (availW <= 0 || availH <= 0) return;
+          if (isFit) {
+            if (fitRaf) { cancelAnimationFrame(fitRaf); fitRaf = 0; }
+            applyFontPx(maxFont);
+            measureCellRatios();
+            if (stickWrap && !term.getSelection()) followBottomInWrap();
+            scheduleOverlaySync();
+            return;
+          }
           measureCellRatios();
           const minPx = liveMinFontPx(Math.min(window.innerWidth, wrap.clientWidth));
           const target = computeLiveFontSize({
@@ -1010,7 +1027,7 @@ const XtermView = forwardRef<XtermViewHandle, Props>(function XtermView(props, r
     }
   }, [ready, isLive, liveChannel]);
 
-  useEffect(() => { update.current(); }, [props.lines, props.fontSize, props.live?.interactive]);
+  useEffect(() => { update.current(); }, [props.lines, props.fontSize, props.live?.interactive, props.live?.fit]);
 
   return (
     <div

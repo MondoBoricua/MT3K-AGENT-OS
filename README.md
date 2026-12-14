@@ -223,7 +223,12 @@ terminals alive in the background, like tmux does. When `hc` is installed and it
 the panel treats Herdr terminals as panes:
 
 - **See and type** — they show up under their agent with a `herdr` badge, rendered in colour, and
-  accept text and keys from the compose box like any tmux pane.
+  accept text and keys from the compose box like any tmux pane. Local `hc:` terminals also stream
+  live over `terminal.attach` (`GET /api/pane-live`). By default the live viewer never resizes the
+  terminal (it scales the font to fit); when the device can write, the header offers an explicit
+  **"Ajustar a esta pantalla"** toggle (off by default, never persisted) that re-attaches with the
+  container's readable cols×rows, tracks container resizes via `POST /api/pane-live-resize`, and
+  restores the terminal's original size as soon as the toggle is turned off or the viewer closes.
 - **Launch** — Settings → **Abrir terminales con** chooses `tmux` or `Herdr` for new
   sessions, per host. With no choice saved, the default is Herdr when `hc` is installed on that host
   and tmux when it is not. With the Herdr window open, a launch appears there as a tab in the space of
@@ -239,7 +244,7 @@ the panel treats Herdr terminals as panes:
   only the default and nobody picked it); if `hc` is not
   installed the option is disabled.
 
-Limits: renaming, resizing and restore-after-restart are tmux-only; terminals that live on another
+Limits: renaming and restore-after-restart are tmux-only (Herdr resizing is opt-in per live viewer via "Ajustar a esta pantalla"); terminals that live on another
 machine added to Herdr are not listed; a terminal nobody is viewing in Herdr is shown as plain text
 (asking for colour would resize it). An agent that Herdr labels as a shell is recognised from the
 command the terminal runs. Verified with Claude Code, Codex, Junie, Hermes and a plain shell, on
@@ -546,6 +551,9 @@ Las operaciones responden **400** con `err` cuando el adaptador del agente no la
 | `GET /api/pane?id=%N` | live capture of an agent's tmux pane (rendered screen + ANSI colors) for the terminal viewer — also returns `alternate: true` when the pane is a full-screen TUI with no scrollback (the viewer maps scroll to `PageUp`/`PageDown` keys) |
 | `GET /api/pane-explain?id=%N` | returns the state (`working\|blocked\|idle`), `source` (`manifest\|heuristic`), matched rule id, region, matched snippet, OSC title, and the last 12 non-empty lines for a pane |
 | `GET /api/pane-stream?id=%N` | SSE stream of the same screen — pushed only when it changes (viewer falls back to polling); diffs carry `alt`, and an `event: alt` notification fires whenever the pane enters/leaves the alternate screen |
+| `GET /api/pane-live?id=hc:tN&mode=observe\|interactive[&images=1][&fit=1]` | local-only (`?host=` → 400) SSE stream over Herdr Core `terminal.attach`; never resizes on GET (`cols`/`rows` → 400). `fit=1` (requires `mode=interactive` and `run` scope) marks the viewer as resize-capable; while a resized fit viewer is active, non-fit attaches open in `observe` mode (`observeReason: "fit_active"`) so the terminal restores cleanly when fit closes |
+| `POST /api/pane-live-input` | local-only (`run` scope) mouse-report input (`{ sid, dataB64 }`, SGR/X10 only) for an active interactive `/api/pane-live` viewer |
+| `POST /api/pane-live-resize` | local-only (`run` scope) hot `RESIZE` (`{ sid, cols, rows }`, cols 20–300, rows 8–200, rate-limited per viewer) for an active `/api/pane-live` viewer opened with `fit=1` |
 | `GET /api/wait?id=%N&until=<cond>&timeout=<s>&baseline=<st>&sawWorking=1` | long-polls until the pane reaches `until` (`blocked\|idle\|done\|not-working\|changed`, default `not-working`, timeout default 180s, max 600s; optional `baseline` preserves the initial status and `sawWorking=1` carries an earlier chunk's observed `working` across chunked requests); re-evaluates every 2s sharing one in-flight watcher refresh across concurrent waits and returns `{ ok, paneId, status, statusRule, reason: "reached"\|"timeout"\|"gone", waitedMs, sawWorking, tail }` |
 | `POST /api/prompt-wait` | sends `{ paneId, text, enter?, until?, timeout? }` like `/api/send`, then blocks like `/api/wait` (default `until: "not-working"`), resolving only after the pane has first been seen `working` from a manifest rule or 10s have elapsed |
 | `POST /api/pane-label` | sets or clears (`name: ""`) a sanitized session label (`{ paneId, name }`, control chars stripped, whitespace collapsed, max 40 chars) persisted in `data/pane-labels.json` keyed by `<agentId>\|<cwd>\|<tmux session name>` |
