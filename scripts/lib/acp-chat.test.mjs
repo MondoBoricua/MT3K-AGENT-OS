@@ -1,0 +1,1292 @@
+import test, { before, after } from "node:test";
+import assert from "node:assert/strict";
+import { EventEmitter } from "node:events";
+import { PassThrough } from "node:stream";
+import { spawn } from "node:child_process";
+import fs from "node:fs/promises";
+import os from "node:os";
+import path from "node:path";
+import {
+  ACP_EVENT_LOG_CAP,
+  checkChatOrigin,
+  createAcpChatManager,
+  isAcpPaneId,
+  normalizeConfigOptions,
+  readStrictJsonBody,
+  sanitizeChildEnv,
+  stripAcpPrefix,
+  translateAcpUpdate,
+} from "./acp-chat.mjs";
+import { createDevices } from "./devices.mjs";
+import { createFileStore } from "./device-store.mjs";
+
+const FAKE_AGENT_SOURCE = String.raw`#!/usr/bin/env node
+import { createInterface } from 'node:readline';
+import { spawn } from 'node:child_process';
+
+const MODE = process.env.FAKE_ACP_MODE || 'full';
+const send = (o) => process.stdout.write(JSON.stringify(o) + '\n');
+let configOptions = [
+  {
+    id: 'model',
+    name: 'Model',
+    category: 'model',
+    type: 'select',
+    currentValue: 'fake/model-1',
+    options: [
+      { value: 'fake/model-1', name: 'Fake Model 1' },
+      { value: 'fake/model-2', name: 'Fake Model 2' },
+    ],
+  },
+  {
+    id: 'effort',
+    name: 'Effort',
+    category: 'thought_level',
+    type: 'select',
+    currentValue: 'default',
+    options: [
+      { value: 'low', name: 'Low' },
+      { value: 'default', name: 'Default' },
+      { value: 'high', name: 'High' },
+    ],
+  },
+  {
+    id: 'mode',
+    name: 'Session Mode',
+    category: 'mode',
+    type: 'select',
+    currentValue: 'build',
+    options: [
+      { value: 'build', name: 'Build' },
+      { value: 'plan', name: 'Plan' },
+    ],
+  },
+];
+const held = new Map();
+let activePromptId = null;
+const configLog = [];
+
+createInterface({ input: process.stdin }).on('line', (line) => {
+  let m;
+  try { m = JSON.parse(line); } catch { return; }
+
+  if (m.method === 'initialize') {
+    if (MODE === 'slow-init') {
+      setTimeout(() => {
+        send({
+          jsonrpc: '2.0',
+          id: m.id,
+          result: { protocolVersion: 1, agentInfo: { name: 'FakeOpenCode', version: '2.4.5-test' } },
+        });
+      }, 250);
+      return;
+    }
+    send({
+      jsonrpc: '2.0',
+      id: m.id,
+      result: {
+        protocolVersion: 1,
+        agentInfo: { name: 'FakeOpenCode', version: '2.4.5-test' },
+        agentCapabilities: { loadSession: true },
+      },
+    });
+    return;
+  }
+
+  if (m.method === 'session/new') {
+    send({
+      jsonrpc: '2.0',
+      id: m.id,
+      result: { sessionId: 'ses_fake_001', configOptions },
+    });
+    return;
+  }
+
+  if (m.method === 'session/load') {
+    const sid = m.params?.sessionId;
+    const emit = (update) => send({ jsonrpc: '2.0', method: 'session/update', params: { sessionId: sid, update } });
+    const delay = MODE === 'slow-load' ? 250 : 0;
+    setTimeout(() => {
+      emit({ sessionUpdate: 'user_message_chunk', messageId: 'u-1', content: { type: 'text', text: 'hola previo' } });
+      emit({ sessionUpdate: 'agent_message_chunk', messageId: 'a-1', content: { type: 'text', text: 'respuesta previa' } });
+      send({ jsonrpc: '2.0', id: m.id, result: { configOptions } });
+    }, delay);
+    return;
+  }
+
+  if (m.method === 'session/set_config_option') {
+    const { configId, value } = m.params || {};
+    const delay = MODE === 'slow-config' ? (value === 'plan' ? 120 : 10) : 0;
+    setTimeout(() => {
+      configLog.push(configId + '=' + value);
+      configOptions = configOptions.map((o) => (o.id === configId ? { ...o, currentValue: value } : o));
+      send({ jsonrpc: '2.0', id: m.id, result: { configOptions } });
+    }, delay);
+    return;
+  }
+
+  if (m.method === 'session/cancel') {
+    if (activePromptId != null) {
+      const pid = activePromptId;
+      activePromptId = null;
+      send({ jsonrpc: '2.0', id: pid, result: { stopReason: 'cancelled', usage: {} } });
+    }
+    return;
+  }
+
+  if (m.method === 'session/prompt') {
+    const sid = m.params?.sessionId;
+    const text = m.params?.prompt?.[0]?.text || '';
+    const emit = (update) => send({ jsonrpc: '2.0', method: 'session/update', params: { sessionId: sid, update } });
+
+    if (MODE === 'crash') process.exit(42);
+    if (MODE === 'hang') {
+      activePromptId = m.id;
+      return;
+    }
+    if (MODE === 'envcheck') {
+      const summary = JSON.stringify({
+        hasToken: 'MT3K_TOKEN' in process.env,
+        hasSecret: 'MT3K_SECRET_TEST' in process.env,
+        hasSafe: process.env.SAFE_AGENT_VAR === 'ok-1',
+      });
+      emit({ sessionUpdate: 'agent_message_chunk', messageId: 'env-1', content: { type: 'text', text: summary } });
+      send({ jsonrpc: '2.0', id: m.id, result: { stopReason: 'end_turn', usage: {} } });
+      return;
+    }
+    if (MODE === 'grandchild') {
+      const gc = spawn(process.execPath, ['-e', 'setInterval(() => {}, 10000)'], { stdio: 'ignore' });
+      emit({ sessionUpdate: 'agent_message_chunk', messageId: 'gc-1', content: { type: 'text', text: 'GC_PID=' + gc.pid } });
+      send({ jsonrpc: '2.0', id: m.id, result: { stopReason: 'end_turn', usage: {} } });
+      return;
+    }
+    if (MODE === 'oversized-line') {
+      process.stdout.write('A'.repeat(4096));
+      return;
+    }
+    if (MODE === 'big-tool') {
+      emit({
+        sessionUpdate: 'tool_call',
+        toolCallId: 'big-1',
+        title: 'dump',
+        kind: 'read',
+        status: 'completed',
+        content: [{ type: 'content', content: { type: 'text', text: 'X'.repeat(5000) } }],
+      });
+      send({ jsonrpc: '2.0', id: m.id, result: { stopReason: 'end_turn', usage: {} } });
+      return;
+    }
+    if (MODE === 'bad-envelopes') {
+      process.stdout.write('null\n[]\n123\n"str"\n{not-json\n');
+      emit({ sessionUpdate: 'agent_message_chunk', messageId: 'ok-1', content: { type: 'text', text: 'survived' } });
+      send({ jsonrpc: '2.0', id: m.id, result: { stopReason: 'end_turn', usage: {} } });
+      return;
+    }
+    if (MODE === 'empty-perm') {
+      const permRpc = 9101;
+      held.set(permRpc, { promptId: m.id });
+      send({
+        jsonrpc: '2.0',
+        id: permRpc,
+        method: 'session/request_permission',
+        params: { sessionId: sid, requestId: 'empty-1', title: 'Sin opciones', options: [] },
+      });
+      return;
+    }
+    if (MODE === 'many-perms') {
+      for (let i = 1; i <= 5; i++) {
+        send({
+          jsonrpc: '2.0',
+          id: 9200 + i,
+          method: 'session/request_permission',
+          params: {
+            sessionId: sid,
+            requestId: 'p-' + i,
+            title: 'Perm ' + i,
+            options: [{ optionId: 'ok', name: 'OK' }],
+          },
+        });
+      }
+      activePromptId = m.id;
+      return;
+    }
+    if (MODE === 'burst') {
+      for (let i = 0; i < 40; i++) {
+        emit({ sessionUpdate: 'agent_message_chunk', messageId: 'burst-1', content: { type: 'text', text: 'x' } });
+      }
+      send({ jsonrpc: '2.0', id: m.id, result: { stopReason: 'end_turn', usage: {} } });
+      return;
+    }
+
+    emit({
+      sessionUpdate: 'tool_call',
+      toolCallId: 'tool-1',
+      name: 'shell',
+      title: 'shell',
+      kind: 'execute',
+      status: 'pending',
+    });
+    emit({
+      sessionUpdate: 'tool_call_update',
+      toolCallId: 'tool-1',
+      status: 'in_progress',
+      kind: 'execute',
+      title: 'date',
+      rawInput: { command: 'date' },
+    });
+    emit({
+      sessionUpdate: 'tool_call_update',
+      toolCallId: 'tool-1',
+      status: 'completed',
+      content: [{ type: 'content', content: { type: 'text', text: 'FAKE_OUT\n' } }],
+    });
+    emit({ sessionUpdate: 'session_info_update', title: 'Título tardío' });
+    emit({ sessionUpdate: 'agent_thought_chunk', messageId: 't-1', content: { type: 'text', text: 'razonando...' } });
+    emit({ sessionUpdate: 'agent_message_chunk', messageId: 'm-1', content: { type: 'text', text: 'Eco: ' + text } });
+    emit({ sessionUpdate: 'usage_update', used: 250, size: 10000 });
+
+    if (MODE === 'permission') {
+      const permRpc = 9001;
+      held.set(permRpc, { promptId: m.id });
+      send({
+        jsonrpc: '2.0',
+        id: permRpc,
+        method: 'session/request_permission',
+        params: {
+          sessionId: sid,
+          requestId: 'perm-1',
+          title: '¿Ejecutar comando?',
+          options: [
+            { optionId: 'allow_once', name: 'Permitir una vez', kind: 'allow_once' },
+            { optionId: 'reject_once', name: 'Rechazar', kind: 'reject_once' },
+          ],
+        },
+      });
+      return;
+    }
+
+    send({ jsonrpc: '2.0', id: m.id, result: { stopReason: 'end_turn', usage: {} } });
+    return;
+  }
+
+  if (m.id != null && m.result !== undefined && !m.method) {
+    const h = held.get(m.id);
+    if (h) {
+      held.delete(m.id);
+      const outcome = m.result?.outcome?.outcome;
+      send({
+        jsonrpc: '2.0',
+        id: h.promptId,
+        result: { stopReason: outcome === 'cancelled' ? 'cancelled' : 'end_turn', usage: {} },
+      });
+    }
+  }
+});
+`;
+
+let tmpDir;
+let fakeAgentPath;
+let workCwd;
+
+before(async () => {
+  tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), "acp-chat-unit-"));
+  fakeAgentPath = path.join(tmpDir, "fake-opencode.mjs");
+  await fs.writeFile(fakeAgentPath, FAKE_AGENT_SOURCE, "utf8");
+  await fs.chmod(fakeAgentPath, 0o755);
+  workCwd = path.join(tmpDir, "repo");
+  await fs.mkdir(workCwd, { recursive: true });
+});
+
+after(async () => {
+  if (tmpDir) await fs.rm(tmpDir, { recursive: true, force: true });
+});
+
+function makeManager({
+  mode = "full",
+  dataFile = null,
+  maxEventsPerChat = ACP_EVENT_LOG_CAP,
+  available = true,
+  extraEnv = {},
+  log = () => {},
+  ...rest
+} = {}) {
+  return createAcpChatManager({
+    findBin: () => (available ? process.execPath : null),
+    binArgs: [fakeAgentPath],
+    getEnv: async () => sanitizeChildEnv({ ...process.env, ...extraEnv, FAKE_ACP_MODE: mode }),
+    dataFile,
+    maxEventsPerChat,
+    killGraceMs: 120,
+    tildify: (p) => p,
+    log,
+    ...rest,
+  });
+}
+
+function collectFrames(mgr, chatId, extraOpts = {}) {
+  const events = [];
+  let closed = false;
+  const unsubscribe = mgr.subscribe(chatId, {
+    write: (chunk) => {
+      for (const block of String(chunk).split("\n\n")) {
+        const line = block.split("\n").find((l) => l.startsWith("data: "));
+        if (line) events.push(JSON.parse(line.slice(6)));
+      }
+      return true;
+    },
+    end: () => {
+      closed = true;
+    },
+    ...extraOpts,
+  });
+  return { events, isClosed: () => closed, unsubscribe };
+}
+
+async function waitFor(fn, timeoutMs = 4000) {
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() < deadline) {
+    if (fn()) return;
+    await new Promise((r) => setTimeout(r, 25));
+  }
+  throw new Error("waitFor timeout");
+}
+
+function isPidAlive(pid) {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (err) {
+    return err?.code === "EPERM";
+  }
+}
+
+test("helpers de prefijo y normalización de configOptions", () => {
+  assert.equal(isAcpPaneId("acp:c-1234"), true);
+  assert.equal(isAcpPaneId("acp:"), false);
+  assert.equal(isAcpPaneId("hc:t1"), false);
+  assert.equal(stripAcpPrefix("acp:c-1234"), "c-1234");
+  const norm = normalizeConfigOptions([
+    { id: "mode", name: "Mode", currentValue: "build", options: [{ value: "build", name: "Build" }] },
+  ]);
+  assert.equal(norm.length, 1);
+  assert.equal(norm[0].options[0].value, "build");
+});
+
+test("readStrictJsonBody: 413 único con varios chunks, MIME exacto, cuerpo vacío y JSON malformado", async () => {
+  const callReader = (headers, chunks, maxBytes = 10) => {
+    const req = new EventEmitter();
+    req.headers = headers;
+    req.resume = () => {};
+    const sent = [];
+    const send = (_res, code, body) => sent.push({ code, body });
+    const p = readStrictJsonBody(req, {}, { maxBytes, send });
+    queueMicrotask(() => {
+      for (const c of chunks) req.emit("data", Buffer.from(c));
+      req.emit("end");
+    });
+    return p.then((val) => ({ val, sent }));
+  };
+
+  // Oversized across several chunks → EXACTLY ONE 413
+  const over = await callReader({ "content-type": "application/json" }, ["123456", "789012", "345678"], 10);
+  assert.equal(over.val, null);
+  assert.equal(over.sent.length, 1);
+  assert.equal(over.sent[0].code, 413);
+
+  // Wrong MIME (application/json-extra) → 415
+  const extraMime = await callReader({ "content-type": "application/json-extra" }, ['{"a":1}'], 100);
+  assert.equal(extraMime.val, null);
+  assert.equal(extraMime.sent.length, 1);
+  assert.equal(extraMime.sent[0].code, 415);
+
+  // Valid MIME with charset → ok
+  const withCharset = await callReader({ "content-type": "application/json; charset=utf-8" }, ['{"a":1}'], 100);
+  assert.deepEqual(withCharset.val, { a: 1 });
+  assert.equal(withCharset.sent.length, 0);
+
+  // Empty body → 400
+  const empty = await callReader({ "content-type": "application/json" }, ["   "], 100);
+  assert.equal(empty.val, null);
+  assert.equal(empty.sent.length, 1);
+  assert.equal(empty.sent[0].code, 400);
+
+  // Malformed JSON → 400
+  const bad = await callReader({ "content-type": "application/json" }, ["["], 100);
+  assert.equal(bad.val, null);
+  assert.equal(bad.sent.length, 1);
+  assert.equal(bad.sent[0].code, 400);
+
+  // Error event after oversize does not double-respond
+  const reqErr = new EventEmitter();
+  reqErr.headers = { "content-type": "application/json" };
+  reqErr.resume = () => {};
+  const errSent = [];
+  const pErr = readStrictJsonBody(reqErr, {}, { maxBytes: 4, send: (_r, code, body) => errSent.push({ code, body }) });
+  reqErr.emit("data", Buffer.from("12345"));
+  reqErr.emit("error", new Error("boom"));
+  reqErr.emit("end");
+  assert.equal(await pErr, null);
+  assert.equal(errSent.length, 1);
+  assert.equal(errSent[0].code, 413);
+});
+
+test("checkChatOrigin: permite sin Origin y mismo origen exacto; rechaza otro host o esquema", () => {
+  const runCheck = (headers, encrypted = false) => {
+    const sent = [];
+    const ok = checkChatOrigin({ headers, socket: { encrypted } }, {}, (_r, code, body) => sent.push({ code, body }));
+    return { ok, sent };
+  };
+  assert.equal(runCheck({ host: "localhost:4299" }).ok, true);
+  assert.equal(runCheck({ host: "localhost:4299", origin: "http://localhost:4299" }).ok, true);
+  assert.equal(runCheck({ host: "localhost:4299", origin: "http://evil.example" }).sent[0].code, 403);
+  assert.equal(runCheck({ host: "localhost:4299", origin: "https://localhost:4299" }, false).sent[0].code, 403);
+});
+
+test("sanitizeChildEnv elimina todas las variables MT3K_* y el hijo nunca las hereda", async () => {
+  const cleaned = sanitizeChildEnv({ MT3K_TOKEN: "secret", mt3k_trust_cidr: "10.0.0.0/24", SAFE_AGENT_VAR: "ok-1" }, "/usr/bin");
+  assert.equal("MT3K_TOKEN" in cleaned, false);
+  assert.equal("mt3k_trust_cidr" in cleaned, false);
+  assert.equal(cleaned.SAFE_AGENT_VAR, "ok-1");
+  assert.equal(cleaned.PATH, "/usr/bin");
+
+  const mgr = makeManager({
+    mode: "envcheck",
+    extraEnv: { MT3K_TOKEN: "SUPER_SECRET_TOKEN", MT3K_SECRET_TEST: "HIDDEN", SAFE_AGENT_VAR: "ok-1" },
+  });
+  try {
+    const started = await mgr.start({ cwd: workCwd });
+    const sub = collectFrames(mgr, started.id);
+    await mgr.prompt(started.id, "check");
+    await waitFor(() => sub.events.some((e) => e.type === "turn" && e.state === "ended"));
+    const msg = sub.events.filter((e) => e.type === "message-delta").map((m) => m.text).join("");
+    assert.deepEqual(JSON.parse(msg), { hasToken: false, hasSecret: false, hasSafe: true });
+    sub.unsubscribe();
+  } finally {
+    mgr.closeAll();
+  }
+});
+
+test("start, prompt, merge de tool_call_update, logs sin texto de usuario y applyTo", async () => {
+  const dataFile = path.join(tmpDir, "chats-1.json");
+  const logs = [];
+  const mgr = makeManager({ mode: "full", dataFile, log: (l) => logs.push(l) });
+  try {
+    const started = await mgr.start({ cwd: workCwd });
+    assert.ok(started.id.startsWith("c-"));
+    assert.equal(started.paneId, `acp:${started.id}`);
+    assert.equal(started.status, "idle");
+
+    const sub = collectFrames(mgr, started.id);
+    const secretPrompt = "SECRETO_USUARIO_NO_LOGUEAR";
+    await mgr.prompt(started.id, secretPrompt);
+    await waitFor(() => sub.events.some((e) => e.type === "turn" && e.state === "ended"));
+
+    // Ninguna línea de log debe contener el texto del usuario; solo id y tamaño en bytes
+    assert.equal(logs.some((l) => l.includes(secretPrompt)), false);
+    assert.ok(logs.some((l) => l.includes(`acp-prompt · ${started.id} · ${Buffer.byteLength(secretPrompt)}B`)));
+
+    const toolEvents = sub.events.filter((e) => e.type === "tool" && e.id === "tool-1");
+    const lastTool = toolEvents[toolEvents.length - 1];
+    assert.equal(lastTool.status, "completed");
+    assert.equal(lastTool.title, "date");
+    assert.equal(lastTool.kind, "execute");
+    assert.equal(lastTool.command, "date");
+    assert.equal(lastTool.output, "FAKE_OUT\n");
+
+    const rows = mgr.applyTo([
+      { id: "claude", name: "Claude", online: true, running: false, panes: [] },
+      { id: "opencode", name: "OpenCode", online: true, running: false, panes: [] },
+    ]);
+    assert.equal(rows[0].panes.length, 0);
+    assert.equal(rows[1].acpChat, true);
+    assert.equal(rows[1].panes[0].statusSource, "acp");
+
+    const persistedRaw = await fs.readFile(dataFile, "utf8");
+    assert.equal(persistedRaw.includes(secretPrompt), false);
+    sub.unsubscribe();
+  } finally {
+    mgr.closeAll();
+  }
+});
+
+test("permiso: bloqueado sin auto-aprobar, rechaza opciones inválidas/vacías y permiso obsoleto tras resume → 409", async () => {
+  const dataFile = path.join(tmpDir, "chats-perm.json");
+  const mgr = makeManager({ mode: "permission", dataFile });
+  try {
+    const started = await mgr.start({ cwd: workCwd });
+    const sub = collectFrames(mgr, started.id);
+    await mgr.prompt(started.id, "necesita permiso");
+    await waitFor(() => sub.events.some((e) => e.type === "ask"));
+    const ask1 = sub.events.find((e) => e.type === "ask");
+    assert.ok(ask1.id.startsWith(`${started.id}-g`));
+
+    assert.equal(mgr.get(started.id).status, "blocked");
+    assert.throws(() => mgr.answerPermission(started.id, ask1.id, "invented"), (e) => e.status === 400);
+
+    // Simular cierre del hijo y reanudación: id desconocido → 404
+    mgr.closeAll();
+    const mgr2 = makeManager({ mode: "full", dataFile });
+    try {
+      await mgr2.resume(started.id);
+      assert.throws(() => mgr2.answerPermission(started.id, "perm-unknown", "allow_once"), (e) => e.status === 404);
+      // Id público antiguo perteneciente a este chat sigue dando 409 tras reinicio
+      assert.throws(() => mgr2.answerPermission(started.id, ask1.id, "allow_once"), (e) => e.status === 409);
+    } finally {
+      mgr2.closeAll();
+    }
+    sub.unsubscribe();
+  } finally {
+    mgr.closeAll();
+  }
+
+  // Secuencia exacta del revisor (Item A):
+  // request 1 (rpcId=9001, requestId="perm-1") → hijo sale → resume → nuevo hijo reutiliza MISMO rpcId=9001 y opción →
+  // responder con el id viejo devuelve 409 y el permiso nuevo sigue abierto hasta responder con el id nuevo.
+  const mgrReuse = makeManager({ mode: "permission" });
+  try {
+    const s = await mgrReuse.start({ cwd: workCwd });
+    const sub1 = collectFrames(mgrReuse, s.id);
+    await mgrReuse.prompt(s.id, "pide 1");
+    await waitFor(() => sub1.events.some((e) => e.type === "ask"));
+    const oldAsk = sub1.events.find((e) => e.type === "ask");
+    sub1.unsubscribe();
+
+    // Hijo 1 muere y se reanuda con hijo 2
+    mgrReuse.closeAll();
+    await mgrReuse.resume(s.id);
+    const sub2 = collectFrames(mgrReuse, s.id);
+    await mgrReuse.prompt(s.id, "pide 2");
+    await waitFor(() => sub2.events.some((e) => e.type === "ask"));
+    const newAsk = sub2.events.find((e) => e.type === "ask");
+    assert.notEqual(newAsk.id, oldAsk.id);
+
+    // Responder con el id viejo debe devolver 409 y dejar abierto el nuevo permiso
+    assert.throws(() => mgrReuse.answerPermission(s.id, oldAsk.id, "allow_once"), (e) => e.status === 409);
+    assert.equal(mgrReuse.get(s.id).status, "blocked");
+
+    // Responder con el id nuevo cierra el turno y repetirlo devuelve 409
+    assert.deepEqual(mgrReuse.answerPermission(s.id, newAsk.id, "allow_once"), { ok: true });
+    await waitFor(() => sub2.events.some((e) => e.type === "turn" && e.state === "ended"));
+    assert.throws(() => mgrReuse.answerPermission(s.id, newAsk.id, "allow_once"), (e) => e.status === 409);
+    sub2.unsubscribe();
+  } finally {
+    mgrReuse.closeAll();
+  }
+
+  // Lista de opciones vacía → rechaza cualquier optionId con 400
+  const mgrEmpty = makeManager({ mode: "empty-perm" });
+  try {
+    const s = await mgrEmpty.start({ cwd: workCwd });
+    const sub = collectFrames(mgrEmpty, s.id);
+    await mgrEmpty.prompt(s.id, "empty");
+    await waitFor(() => sub.events.some((e) => e.type === "ask"));
+    const emptyAsk = sub.events.find((e) => e.type === "ask");
+    assert.throws(() => mgrEmpty.answerPermission(s.id, emptyAsk.id, "anything"), (e) => e.status === 400);
+    sub.unsubscribe();
+  } finally {
+    mgrEmpty.closeAll();
+  }
+});
+
+test("ciclo de vida: prompt durante load → 409; close durante start y resume no deja hijos ni filas; resume concurrente comparte promesa", async () => {
+  // 1. close durante start (getEnv retenido)
+  let releaseEnv;
+  let spawnCount = 0;
+  const mgrStartClose = createAcpChatManager({
+    findBin: () => process.execPath,
+    binArgs: [fakeAgentPath],
+    idGenerator: () => "c-during-start",
+    getEnv: () => new Promise((r) => { releaseEnv = () => r(sanitizeChildEnv({ ...process.env, FAKE_ACP_MODE: "full" })); }),
+    spawnFn: (...args) => {
+      spawnCount += 1;
+      return spawn(...args);
+    },
+  });
+  const startP = mgrStartClose.start({ cwd: workCwd });
+  await waitFor(() => typeof releaseEnv === "function");
+  assert.equal(mgrStartClose.list().length, 0);
+  assert.equal(mgrStartClose.close("c-during-start"), true);
+  releaseEnv();
+  await assert.rejects(() => startP, (e) => e.status === 409);
+  assert.equal(spawnCount, 0);
+  assert.equal(mgrStartClose.list().length, 0);
+
+  // 2. close durante initialize (hijo ya spawneado → debe morir y no quedar listado)
+  const spawnedPids = [];
+  const mgrInitClose = createAcpChatManager({
+    findBin: () => process.execPath,
+    binArgs: [fakeAgentPath],
+    idGenerator: () => "c-during-init",
+    getEnv: async () => sanitizeChildEnv({ ...process.env, FAKE_ACP_MODE: "slow-init" }),
+    spawnFn: (...args) => {
+      const ch = spawn(...args);
+      spawnedPids.push(ch.pid);
+      return ch;
+    },
+  });
+  const initP = mgrInitClose.start({ cwd: workCwd });
+  await waitFor(() => spawnedPids.length === 1);
+  assert.equal(mgrInitClose.close("c-during-init"), true);
+  await assert.rejects(() => initP);
+  await waitFor(() => !isPidAlive(spawnedPids[0]), 2000);
+  assert.equal(mgrInitClose.list().length, 0);
+
+  // 3. prompt/config durante load → 409, resume concurrente comparte promesa, y close durante load limpia todo
+  const dataFile = path.join(tmpDir, "chats-load-race.json");
+  const m1 = makeManager({ mode: "full", dataFile });
+  const created = await m1.start({ cwd: workCwd });
+  m1.closeAll();
+
+  let loadSpawns = 0;
+  const loadPids = [];
+  const m2 = createAcpChatManager({
+    findBin: () => process.execPath,
+    binArgs: [fakeAgentPath],
+    dataFile,
+    getEnv: async () => sanitizeChildEnv({ ...process.env, FAKE_ACP_MODE: "slow-load" }),
+    spawnFn: (...args) => {
+      loadSpawns += 1;
+      const ch = spawn(...args);
+      loadPids.push(ch.pid);
+      return ch;
+    },
+  });
+  try {
+    const r1 = m2.resume(created.id);
+    const r2 = m2.resume(created.id);
+    assert.equal(r1, r2);
+    await waitFor(() => loadSpawns === 1);
+    await assert.rejects(() => m2.prompt(created.id, "antes de tiempo"), (e) => e.status === 409);
+    await assert.rejects(() => m2.setConfig(created.id, "mode", "plan"), (e) => e.status === 409);
+    await r1;
+    assert.equal(loadSpawns, 1);
+    assert.equal(m2.get(created.id).phase, "ready");
+  } finally {
+    m2.closeAll();
+  }
+
+  // 4. close durante resume con getEnv retenido → sin hijo ni chat listado
+  let releaseResumeEnv;
+  let closeResumeSpawns = 0;
+  const m3 = createAcpChatManager({
+    findBin: () => process.execPath,
+    binArgs: [fakeAgentPath],
+    dataFile,
+    getEnv: () => new Promise((r) => { releaseResumeEnv = () => r(sanitizeChildEnv({ ...process.env, FAKE_ACP_MODE: "full" })); }),
+    spawnFn: (...args) => {
+      closeResumeSpawns += 1;
+      return spawn(...args);
+    },
+  });
+  const resP = m3.resume(created.id);
+  await waitFor(() => typeof releaseResumeEnv === "function");
+  assert.equal(m3.close(created.id), true);
+  releaseResumeEnv();
+  await assert.rejects(() => resP, (e) => e.status === 409);
+  assert.equal(closeResumeSpawns, 0);
+  assert.equal(m3.list().length, 0);
+});
+
+test("límites de recursos: maxLiveChats 429, línea excesiva, salida de tool truncada, tope permisos, SSE lento y config serializada", async () => {
+  // maxLiveChats → 429
+  const mgrCap = makeManager({ mode: "full", maxLiveChats: 1 });
+  try {
+    await mgrCap.start({ cwd: workCwd });
+    await assert.rejects(() => mgrCap.start({ cwd: workCwd }), (e) => e.status === 429);
+  } finally {
+    mgrCap.closeAll();
+  }
+
+  // Línea excesiva (> maxLineBytes) termina solo ese chat con error
+  const mgrLine = makeManager({ mode: "oversized-line", maxLineBytes: 2048 });
+  try {
+    const s = await mgrLine.start({ cwd: workCwd });
+    const sub = collectFrames(mgrLine, s.id);
+    await mgrLine.prompt(s.id, "overflow");
+    await waitFor(() => sub.events.some((e) => e.type === "agent-exit"));
+    assert.ok(sub.events.some((e) => e.type === "turn" && e.state === "failed" && e.message.includes("límite de línea")));
+    assert.equal(mgrLine.get(s.id).status, "done");
+    sub.unsubscribe();
+  } finally {
+    mgrLine.closeAll();
+  }
+
+  // Salida de tool truncada con marcador
+  const mgrTool = makeManager({ mode: "big-tool", maxToolOutputBytes: 200 });
+  try {
+    const s = await mgrTool.start({ cwd: workCwd });
+    const sub = collectFrames(mgrTool, s.id);
+    await mgrTool.prompt(s.id, "big");
+    await waitFor(() => sub.events.some((e) => e.type === "turn" && e.state === "ended"));
+    const tool = sub.events.find((e) => e.type === "tool" && e.id === "big-1");
+    assert.ok(tool.output.includes("salida truncada"));
+    assert.ok(Buffer.byteLength(tool.output, "utf8") <= 220);
+    sub.unsubscribe();
+  } finally {
+    mgrTool.closeAll();
+  }
+
+  // Tope de permisos abiertos falla cerrado
+  const mgrPerms = makeManager({ mode: "many-perms", maxOpenPermissions: 2 });
+  try {
+    const s = await mgrPerms.start({ cwd: workCwd });
+    const sub = collectFrames(mgrPerms, s.id);
+    await mgrPerms.prompt(s.id, "spam");
+    await waitFor(() => sub.events.filter((e) => e.type === "ask").length === 2);
+    await new Promise((r) => setTimeout(r, 120));
+    assert.equal(sub.events.filter((e) => e.type === "ask").length, 2);
+    sub.unsubscribe();
+  } finally {
+    mgrPerms.closeAll();
+  }
+
+  // Suscriptor SSE lento es expulsado
+  const mgrSlow = makeManager({ mode: "full" });
+  try {
+    const s = await mgrSlow.start({ cwd: workCwd });
+    let slow = false;
+    const sub = collectFrames(mgrSlow, s.id, { isSlow: () => slow });
+    slow = true;
+    await mgrSlow.prompt(s.id, "trigger");
+    await waitFor(() => sub.isClosed());
+    assert.equal(sub.isClosed(), true);
+  } finally {
+    mgrSlow.closeAll();
+  }
+
+  // setConfig rechaza valor no anunciado y serializa llamadas concurrentes
+  const mgrCfg = makeManager({ mode: "slow-config" });
+  try {
+    const s = await mgrCfg.start({ cwd: workCwd });
+    await assert.rejects(() => mgrCfg.setConfig(s.id, "mode", "desconocido"), (e) => e.status === 400);
+    const p1 = mgrCfg.setConfig(s.id, "mode", "plan");
+    const p2 = mgrCfg.setConfig(s.id, "mode", "build");
+    const [r1, r2] = await Promise.all([p1, p2]);
+    assert.equal(r1.mode, "plan");
+    assert.equal(r2.mode, "build");
+    assert.equal(mgrCfg.get(s.id).mode, "build");
+  } finally {
+    mgrCfg.closeAll();
+  }
+});
+
+test("limpieza de grupo de procesos mata procesos nietos al cerrar y en closeAll", async () => {
+  if (process.platform === "win32") return;
+  const mgr = makeManager({ mode: "grandchild" });
+  try {
+    const s = await mgr.start({ cwd: workCwd });
+    const sub = collectFrames(mgr, s.id);
+    await mgr.prompt(s.id, "spawn grandchild");
+    await waitFor(() => sub.events.some((e) => e.type === "turn" && e.state === "ended"));
+    const msg = sub.events.filter((e) => e.type === "message-delta").map((m) => m.text).join("");
+    const gcPid = Number(msg.replace("GC_PID=", "").trim());
+    assert.ok(Number.isInteger(gcPid) && gcPid > 0);
+    assert.equal(isPidAlive(gcPid), true);
+
+    mgr.closeAll();
+    await waitFor(() => !isPidAlive(gcPid), 2000);
+    assert.equal(isPidAlive(gcPid), false);
+    sub.unsubscribe();
+  } finally {
+    mgr.closeAll();
+  }
+});
+
+test("sobres JSON-RPC inválidos y fallo de transporte en stdin solo terminan ese chat", async () => {
+  // Sobres inválidos ignorados sin romper el chat
+  const mgrEnv = makeManager({ mode: "bad-envelopes" });
+  try {
+    const s = await mgrEnv.start({ cwd: workCwd });
+    const sub = collectFrames(mgrEnv, s.id);
+    await mgrEnv.prompt(s.id, "go");
+    await waitFor(() => sub.events.some((e) => e.type === "turn" && e.state === "ended"));
+    assert.ok(sub.events.some((e) => e.type === "message-delta" && e.text === "survived"));
+    sub.unsubscribe();
+  } finally {
+    mgrEnv.closeAll();
+  }
+
+  // Error asíncrono en stdin termina solo el chat afectado sin excepción no capturada
+  let fakeChild;
+  const mgrStream = createAcpChatManager({
+    findBin: () => "/bin/fake",
+    getEnv: async () => ({}),
+    spawnFn: () => {
+      const ch = new EventEmitter();
+      ch.pid = 0;
+      ch.stdin = new PassThrough();
+      ch.stdout = new PassThrough();
+      ch.stderr = new PassThrough();
+      ch.kill = () => {};
+      ch.stdin.on("data", (buf) => {
+        for (const line of buf.toString("utf8").split("\n").filter(Boolean)) {
+          const m = JSON.parse(line);
+          if (m.method === "initialize") {
+            ch.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: m.id, result: { protocolVersion: 1, agentInfo: { name: "F", version: "1" } } }) + "\n");
+          } else if (m.method === "session/new") {
+            ch.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: m.id, result: { sessionId: "s1", configOptions: [] } }) + "\n");
+          }
+        }
+      });
+      fakeChild = ch;
+      return ch;
+    },
+  });
+  const started = await mgrStream.start({ cwd: workCwd });
+  const sub = collectFrames(mgrStream, started.id);
+  fakeChild.stdin.emit("error", new Error("EPIPE simulated"));
+  await waitFor(() => sub.events.some((e) => e.type === "agent-exit"));
+  assert.equal(mgrStream.get(started.id).status, "done");
+  sub.unsubscribe();
+});
+
+test("revocación de dispositivo emparejado corta el stream SSE /api/chat-events", async () => {
+  const devFile = path.join(tmpDir, "devices-revoke.json");
+  const devices = createDevices({ store: createFileStore(devFile) });
+  const offer = devices.createPairing({ scopes: ["read"], label: "phone" });
+  const { deviceId } = devices.redeem(offer.code, "phone", "127.0.0.1");
+
+  const deviceStreams = new Map();
+  devices.onRevoked((id) => {
+    for (const res of deviceStreams.get(id) ?? []) res.destroy();
+  });
+
+  const mgr = makeManager({ mode: "full" });
+  try {
+    const started = await mgr.start({ cwd: workCwd });
+    let destroyed = false;
+    let cleanupCalled = false;
+    const fakeRes = new EventEmitter();
+    fakeRes.destroy = () => {
+      destroyed = true;
+      fakeRes.emit("close");
+    };
+    const open = new Set([fakeRes]);
+    deviceStreams.set(deviceId, open);
+    fakeRes.once("close", () => open.delete(fakeRes));
+
+    mgr.subscribe(started.id, {
+      write: () => !destroyed,
+      end: () => {},
+      onClose: (cb) => fakeRes.once("close", () => { cleanupCalled = true; cb(); }),
+    });
+
+    devices.revoke(deviceId);
+    assert.equal(destroyed, true);
+    assert.equal(cleanupCalled, true);
+    assert.equal(open.size, 0);
+  } finally {
+    mgr.closeAll();
+  }
+});
+
+test("tope del historial entrega snapshot autoritativo con turnInProgress al final del replay", async () => {
+  const mgr = makeManager({ mode: "burst", maxEventsPerChat: 10 });
+  try {
+    const started = await mgr.start({ cwd: workCwd });
+    await mgr.prompt(started.id, "ráfaga");
+    await waitFor(() => mgr.get(started.id).status === "idle");
+
+    const late = collectFrames(mgr, started.id);
+    assert.equal(late.events[0].type, "session");
+    const lastEv = late.events[late.events.length - 1];
+    assert.equal(lastEv.type, "session");
+    assert.equal(lastEv.turnInProgress, false);
+    late.unsubscribe();
+  } finally {
+    mgr.closeAll();
+  }
+});
+
+test("traduce eventos reales del spike (merge tool_call + thought + message + usage + title)", () => {
+  const emitted = [];
+  const toolState = new Map();
+  const ctx = {
+    toolState,
+    setTitle: () => {},
+    setUsage: () => {},
+    applyConfigOptions: () => {},
+    applySingleConfigValue: () => {},
+    buildSessionEvent: () => ({ type: "session" }),
+    fallbackMessageId: () => "turn-1",
+  };
+  const spikeUpdates = [
+    { sessionUpdate: "session_info_update", title: "Run the date command" },
+    { sessionUpdate: "tool_call", toolCallId: "call_1", name: "shell", title: "shell", kind: "execute", status: "pending", rawInput: { cwd: "/tmp" } },
+    { sessionUpdate: "tool_call_update", toolCallId: "call_1", status: "in_progress", kind: "execute", title: "date", rawInput: { command: "date", cwd: "/tmp" } },
+    { sessionUpdate: "tool_call_update", toolCallId: "call_1", status: "completed", content: [{ type: "content", content: { type: "text", text: "Sun Dec 13 17:08:05 AST 2026\n" } }] },
+    { sessionUpdate: "agent_thought_chunk", messageId: "m1:reasoning:0", content: { type: "text", text: "Simple task" } },
+    { sessionUpdate: "agent_message_chunk", messageId: "m1", content: { type: "text", text: "It printed `Sun Dec 13 17:08:05 AST 2026`" } },
+    { sessionUpdate: "usage_update", used: 24024, size: 1000000 },
+  ];
+  for (const u of spikeUpdates) translateAcpUpdate(u, ctx, (e) => emitted.push(e));
+  const finalTool = emitted.filter((e) => e.type === "tool").pop();
+  assert.equal(finalTool.title, "date");
+  assert.equal(finalTool.kind, "execute");
+  assert.equal(finalTool.command, "date");
+  assert.equal(finalTool.status, "completed");
+  assert.equal(finalTool.output, "Sun Dec 13 17:08:05 AST 2026\n");
+});
+
+test("sin opencode instalado responde limpio (400) y reporta acpChat=false", async () => {
+  const mgr = makeManager({ available: false });
+  assert.equal(mgr.isAvailable(), false);
+  await assert.rejects(() => mgr.start({ cwd: workCwd }), (err) => err.status === 400);
+  const rows = mgr.applyTo([{ id: "opencode", name: "OpenCode", online: false, running: false, panes: [] }]);
+  assert.equal(rows[0].acpChat, false);
+});
+
+// Helper para simular un agente en memoria con RPCs diferibles y control de EOF/señales
+function makeMockSpawnHarness() {
+  const children = [];
+  let nextPid = 900000;
+  let holdConfig = false;
+  let rejectConfig = false;
+  let holdPrompt = false;
+  const heldConfigs = [];
+  const sentMethods = [];
+
+  const spawnFn = () => {
+    const ch = new EventEmitter();
+    ch.pid = ++nextPid;
+    ch.exitCode = null;
+    ch.signalCode = null;
+    ch.stdin = new PassThrough();
+    ch.stdout = new PassThrough();
+    ch.stderr = new PassThrough();
+    ch.received = [];
+    ch.kill = () => {};
+    const send = (obj) => ch.stdout.write(JSON.stringify(obj) + "\n");
+    ch.stdin.on("data", (buf) => {
+      for (const line of buf.toString("utf8").split("\n").filter(Boolean)) {
+        const m = JSON.parse(line);
+        ch.received.push(m);
+        if (m.method) sentMethods.push(m.method);
+        if (m.method === "initialize") {
+          send({ jsonrpc: "2.0", id: m.id, result: { protocolVersion: 1, agentInfo: { name: "Mock", version: "1" } } });
+        } else if (m.method === "session/new" || m.method === "session/load") {
+          send({
+            jsonrpc: "2.0",
+            id: m.id,
+            result: {
+              sessionId: "ses_mock",
+              configOptions: [
+                { id: "mode", name: "Mode", currentValue: "build", options: [{ value: "build", name: "Build" }, { value: "plan", name: "Plan" }] },
+              ],
+            },
+          });
+        } else if (m.method === "session/set_config_option") {
+          const finish = () => {
+            if (rejectConfig) {
+              send({ jsonrpc: "2.0", id: m.id, error: { code: -32000, message: "config rejected" } });
+            } else {
+              send({
+                jsonrpc: "2.0",
+                id: m.id,
+                result: {
+                  configOptions: [
+                    { id: "mode", name: "Mode", currentValue: m.params.value, options: [{ value: "build", name: "Build" }, { value: "plan", name: "Plan" }] },
+                  ],
+                },
+              });
+            }
+          };
+          if (holdConfig) heldConfigs.push(finish);
+          else finish();
+        } else if (m.method === "session/prompt") {
+          if (!holdPrompt) {
+            send({ jsonrpc: "2.0", id: m.id, result: { stopReason: "end_turn", usage: {} } });
+          }
+        }
+      }
+    });
+    children.push(ch);
+    return ch;
+  };
+
+  return {
+    spawnFn,
+    children,
+    sentMethods,
+    heldConfigs,
+    setHoldConfig: (v) => { holdConfig = v; },
+    setRejectConfig: (v) => { rejectConfig = v; },
+    setHoldPrompt: (v) => { holdPrompt = v; },
+  };
+}
+
+test("Item B: solapamiento prompt vs config (diferido y rechazado) y config durante turno → 409", async () => {
+  const h = makeMockSpawnHarness();
+  const mgr = createAcpChatManager({
+    findBin: () => "/bin/mock",
+    getEnv: async () => ({}),
+    spawnFn: h.spawnFn,
+    killFn: () => {},
+  });
+  const s = await mgr.start({ cwd: workCwd });
+
+  // 1. Config diferido bloquea prompt con 409 hasta resolver
+  h.setHoldConfig(true);
+  const cfgOk = mgr.setConfig(s.id, "mode", "plan");
+  await waitFor(() => h.heldConfigs.length === 1);
+  await assert.rejects(() => mgr.prompt(s.id, "hola"), (e) => e.status === 409);
+  h.heldConfigs.shift()();
+  await cfgOk;
+  assert.equal(mgr.get(s.id).mode, "plan");
+
+  // 2. Config rechazado bloquea prompt con 409 y libera al fallar
+  h.setRejectConfig(true);
+  const cfgFail = mgr.setConfig(s.id, "mode", "build");
+  await waitFor(() => h.heldConfigs.length === 1);
+  await assert.rejects(() => mgr.prompt(s.id, "durante rechazo"), (e) => e.status === 409);
+  h.heldConfigs.shift()();
+  await assert.rejects(() => cfgFail, /config rejected/);
+  // Tras el rechazo, el chat vuelve a aceptar prompt
+  h.setHoldConfig(false);
+  h.setRejectConfig(false);
+  h.setHoldPrompt(true);
+  const p = await mgr.prompt(s.id, "ahora sí");
+  assert.equal(p.ok, true);
+
+  // 3. Config durante turno activo → 409
+  await assert.rejects(() => mgr.setConfig(s.id, "mode", "build"), (e) => e.status === 409);
+  mgr.closeAll();
+});
+
+test("Item C: registro de grupos de procesos pendientes recibe SIGKILL en closeAll tras exit → resume → close", async () => {
+  if (process.platform === "win32") return;
+  const h = makeMockSpawnHarness();
+  const signals = [];
+  const aliveGroups = new Set();
+  const killFn = (pid, sig) => {
+    const pgid = Math.abs(pid);
+    if (sig === 0) {
+      if (!aliveGroups.has(pgid)) {
+        const err = new Error("ESRCH");
+        err.code = "ESRCH";
+        throw err;
+      }
+      return;
+    }
+    signals.push([pid, sig]);
+    if (sig === "SIGKILL") aliveGroups.delete(pgid);
+  };
+
+  const mgr = createAcpChatManager({
+    findBin: () => "/bin/mock",
+    getEnv: async () => ({}),
+    spawnFn: () => {
+      const ch = h.spawnFn();
+      aliveGroups.add(ch.pid);
+      return ch;
+    },
+    killFn,
+    killGraceMs: 5000,
+  });
+
+  const s = await mgr.start({ cwd: workCwd });
+  const pgid1 = h.children[0].pid;
+  // Líder 1 sale pero el grupo (descendiente) sigue vivo
+  h.children[0].emit("exit", 0, null);
+  await mgr.resume(s.id);
+  const pgid2 = h.children[1].pid;
+  mgr.close(s.id);
+  // Apagado inmediato durante el periodo de gracia: ambos grupos deben recibir SIGKILL síncrono
+  mgr.closeAll();
+
+  assert.ok(signals.some(([p, sig]) => p === -pgid1 && sig === "SIGTERM"));
+  assert.ok(signals.some(([p, sig]) => p === -pgid2 && sig === "SIGTERM"));
+  assert.ok(signals.some(([p, sig]) => p === -pgid1 && sig === "SIGKILL"));
+  assert.ok(signals.some(([p, sig]) => p === -pgid2 && sig === "SIGKILL"));
+});
+
+test("Item D: EOF definitivo en stdout con líder vivo termina el chat y rechaza RPC pendiente (idempotente)", async () => {
+  const h = makeMockSpawnHarness();
+  const signals = [];
+  const mgr = createAcpChatManager({
+    findBin: () => "/bin/mock",
+    getEnv: async () => ({}),
+    spawnFn: h.spawnFn,
+    killFn: (pid, sig) => {
+      if (sig === 0) { const e = new Error("ESRCH"); e.code = "ESRCH"; throw e; }
+      signals.push([pid, sig]);
+    },
+  });
+  const s = await mgr.start({ cwd: workCwd });
+  const sub = collectFrames(mgr, s.id);
+  h.setHoldPrompt(true);
+  await mgr.prompt(s.id, "en vuelo");
+  assert.equal(mgr.get(s.id).status, "working");
+
+  // EOF definitivo en stdout sin exit del proceso líder
+  h.children[0].stdout.end();
+  await waitFor(() => sub.events.some((e) => e.type === "agent-exit"));
+  assert.equal(mgr.get(s.id).status, "done");
+  assert.equal(mgr.get(s.id).phase, "ended");
+  assert.ok(sub.events.some((e) => e.type === "turn" && e.state === "failed" && e.message.includes("EOF")));
+  assert.ok(signals.some(([p, sig]) => p === -h.children[0].pid && sig === "SIGTERM"));
+
+  // Exit posterior es idempotente (no emite segundo agent-exit)
+  const exitsBefore = sub.events.filter((e) => e.type === "agent-exit").length;
+  h.children[0].emit("exit", 1, null);
+  assert.equal(sub.events.filter((e) => e.type === "agent-exit").length, exitsBefore);
+  sub.unsubscribe();
+  mgr.closeAll();
+});
+
+test("Item G: tope de cola de config (429), presupuesto de bytes de historial, poda al terminar y set acotado de permisos expirados", async () => {
+  const h = makeMockSpawnHarness();
+  const mgr = createAcpChatManager({
+    findBin: () => "/bin/mock",
+    getEnv: async () => ({}),
+    spawnFn: h.spawnFn,
+    killFn: () => { const e = new Error("ESRCH"); e.code = "ESRCH"; throw e; },
+    maxPendingConfigs: 2,
+    maxHistoryBytes: 600,
+    endedHistoryTail: 3,
+    maxExpiredPermissions: 2,
+  });
+  const s = await mgr.start({ cwd: workCwd });
+
+  // Cola de config acotada → 3.er cambio devuelve 429 inmediatamente
+  h.setHoldConfig(true);
+  const c1 = mgr.setConfig(s.id, "mode", "plan");
+  const c2 = mgr.setConfig(s.id, "mode", "build");
+  await assert.rejects(() => mgr.setConfig(s.id, "mode", "plan"), (e) => e.status === 429);
+  while (h.heldConfigs.length) h.heldConfigs.shift()();
+  await c1;
+  await waitFor(() => h.heldConfigs.length === 1);
+  h.heldConfigs.shift()();
+  await c2;
+  h.setHoldConfig(false);
+
+  // Presupuesto de bytes en historial expulsa eventos antiguos aunque haya pocos
+  for (let i = 0; i < 6; i++) {
+    h.children[0].stdout.write(
+      JSON.stringify({
+        jsonrpc: "2.0",
+        method: "session/update",
+        params: {
+          sessionId: "ses_mock",
+          update: { sessionUpdate: "agent_message_chunk", messageId: `m-${i}`, content: { type: "text", text: "Z".repeat(180) } },
+        },
+      }) + "\n",
+    );
+  }
+  await new Promise((r) => setTimeout(r, 40));
+  const late = collectFrames(mgr, s.id);
+  const replayedMsgs = late.events.filter((e) => e.type === "message-delta");
+  assert.ok(replayedMsgs.length < 6, `esperaba recorte por bytes, obtuvo ${replayedMsgs.length}`);
+  late.unsubscribe();
+
+  // Set acotado de permisos expirados: aunque expiren 4 > maxExpiredPermissions=2, TODOS los ids viejos devuelven 409
+  const emittedIds = [];
+  const subP = collectFrames(mgr, s.id);
+  for (let i = 1; i <= 4; i++) {
+    h.children[0].stdout.write(
+      JSON.stringify({
+        jsonrpc: "2.0",
+        id: 7000 + i,
+        method: "session/request_permission",
+        params: { sessionId: "ses_mock", title: `P${i}`, options: [{ optionId: "ok", name: "OK" }] },
+      }) + "\n",
+    );
+  }
+  await waitFor(() => subP.events.filter((e) => e.type === "ask").length === 4);
+  for (const ev of subP.events.filter((e) => e.type === "ask")) emittedIds.push(ev.id);
+  for (const id of emittedIds) mgr.answerPermission(s.id, id, "ok");
+  for (const id of emittedIds) {
+    assert.throws(() => mgr.answerPermission(s.id, id, "ok"), (e) => e.status === 409);
+  }
+  subP.unsubscribe();
+
+  // Al terminar, poda la cola pesada del historial
+  h.children[0].emit("exit", 0, null);
+  const afterEnd = collectFrames(mgr, s.id);
+  const nonSessionAfterEnd = afterEnd.events.filter((e) => e.type !== "session");
+  assert.ok(nonSessionAfterEnd.length <= 4);
+  afterEnd.unsubscribe();
+  mgr.closeAll();
+});
+
+test("Round 4 (Item A): ids públicos de permiso no se repiten entre reinicios del gestor (dos instancias sobre el mismo JSON)", async () => {
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), "acp-r4-"));
+  const dataFile = path.join(dir, "acp-chats.json");
+  const cwd = await fs.mkdtemp(path.join(os.tmpdir(), "acp-r4-cwd-"));
+  const h1 = makeMockSpawnHarness();
+  const mgr1 = createAcpChatManager({
+    findBin: () => "/fake/opencode",
+    getEnv: async () => ({ PATH: process.env.PATH || "/usr/bin:/bin" }),
+    spawnFn: h1.spawnFn,
+    killFn: () => {},
+    dataFile,
+    log: () => {},
+  });
+
+  const started = await mgr1.start({ cwd });
+  const sub1 = collectFrames(mgr1, started.id);
+  h1.children[0].stdout.write(
+    JSON.stringify({
+      jsonrpc: "2.0",
+      id: 1,
+      method: "session/request_permission",
+      params: {
+        sessionId: "ses_mock",
+        title: "primera",
+        options: [{ optionId: "reject", name: "Rechazar" }],
+      },
+    }) + "\n",
+  );
+  await waitFor(() => sub1.events.some((e) => e.type === "ask" && e.title === "primera"));
+  const oldId = sub1.events.find((e) => e.type === "ask" && e.title === "primera").id;
+  assert.ok(oldId.startsWith(`${started.id}-g`));
+  sub1.unsubscribe();
+  mgr1.closeAll();
+
+  const h2 = makeMockSpawnHarness();
+  const mgr2 = createAcpChatManager({
+    findBin: () => "/fake/opencode",
+    getEnv: async () => ({ PATH: process.env.PATH || "/usr/bin:/bin" }),
+    spawnFn: h2.spawnFn,
+    killFn: () => {},
+    dataFile,
+    log: () => {},
+  });
+
+  await mgr2.resume(started.id);
+  const sub2 = collectFrames(mgr2, started.id);
+  h2.children[0].stdout.write(
+    JSON.stringify({
+      jsonrpc: "2.0",
+      id: 2,
+      method: "session/request_permission",
+      params: {
+        sessionId: "ses_mock",
+        title: "segunda",
+        options: [{ optionId: "reject", name: "Rechazar" }],
+      },
+    }) + "\n",
+  );
+  await waitFor(() => sub2.events.some((e) => e.type === "ask" && e.title === "segunda"));
+  const newId = sub2.events.find((e) => e.type === "ask" && e.title === "segunda").id;
+
+  assert.ok(newId.startsWith(`${started.id}-g`));
+  assert.notEqual(oldId, newId);
+
+  // Responder con el id de la sesión anterior del gestor debe fallar con 409 y dejar el chat bloqueado
+  assert.throws(() => mgr2.answerPermission(started.id, oldId, "reject"), (e) => e.status === 409);
+  assert.equal(mgr2.list().find((c) => c.id === started.id)?.status, "blocked");
+  assert.equal(h2.children[0].received.filter((m) => m.id === 2 && m.result).length, 0);
+
+  // Responder con el id nuevo sí resuelve el permiso y devuelve el chat a idle
+  const okRes = mgr2.answerPermission(started.id, newId, "reject");
+  assert.deepEqual(okRes, { ok: true });
+  assert.equal(mgr2.list().find((c) => c.id === started.id)?.status, "idle");
+  const reply = h2.children[0].received.find((m) => m.id === 2 && m.result);
+  assert.deepEqual(reply?.result, { outcome: { outcome: "selected", optionId: "reject" } });
+
+  sub2.unsubscribe();
+  mgr2.closeAll();
+  await fs.rm(dir, { recursive: true, force: true });
+  await fs.rm(cwd, { recursive: true, force: true });
+});

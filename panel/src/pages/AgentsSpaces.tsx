@@ -25,7 +25,10 @@ import { paneStatus, statusLabel, statusTone } from "../lib/pane-status";
 import { DESKTOP_QUERY, useMediaQuery } from "../lib/use-media-query";
 import { neighborIndex, useSwipeNav } from "../lib/use-swipe-nav";
 import AgentLogo, { AgentAvatar, AgentLogoStack } from "../components/AgentLogo";
+import { ChatBadge } from "../components/ChatBadge";
+import ChatView from "../components/ChatView";
 import PaneTile from "../components/PaneTile";
+import { isAcpPane } from "../lib/acp-chat";
 import { SearchIcon, CloseIcon } from "../components/icons";
 import type { Session } from "../lib/mosaic-presets";
 
@@ -266,6 +269,7 @@ function SpacesSidebar({ waitingOnly, hostGroups, statusGroups, selected, nowMs,
                         <span className="flex min-w-0 flex-1 flex-col">
                           <span className="flex min-w-0 items-baseline gap-1.5">
                             <span className="min-w-0 flex-1 truncate font-mono text-[11px] font-medium text-white">{name}</span>
+                            {isAcpPane(s.pane) && <ChatBadge />}
                             <span className="max-w-[35%] truncate rounded border border-sky-400/25 px-1 font-mono text-[11px] text-sky-300/80">{hostKeyOf(s.agent)}</span>
                             {ago && <span className="shrink-0 font-mono text-[11px] tabular-nums text-white/60">{ago}</span>}
                           </span>
@@ -437,7 +441,7 @@ export default function AgentsSpaces({ agents, onOpen, onOpenPane, onToast, onOp
     return next;
   });
 
-  const launchable = useMemo(() => agents.filter((a) => a.online && (a.launchable || (a.panes?.length ?? 0) > 0)), [agents]);
+  const launchable = useMemo(() => agents.filter((a) => a.online && (a.launchable || (a.panes?.length ?? 0) > 0 || (!a.host && a.id === "opencode" && a.acpChat === true))), [agents]);
 
   // teclas sueltas (flechas, esc, tab, ⇧tab) a la sesión visible
   const pressKey = async (k: string) => {
@@ -540,6 +544,7 @@ export default function AgentsSpaces({ agents, onOpen, onOpenPane, onToast, onOp
                     dotClassName={`${DOT_CLS[statusTone(st)]} ${st === "working" ? "motion-safe:animate-pulse" : ""}`}
                   />
                   <span className={`max-w-[112px] truncate font-mono text-[11px] ${active ? "text-white" : "text-white/70"}`}>{sessionDisplayName(s)}</span>
+                  {isAcpPane(s.pane) && <ChatBadge />}
                   {s.agent.host && <span className="max-w-24 truncate text-[11px] text-sky-200">{s.agent.host}</span>}
                   <span className="sr-only">{statusLabel(st)}</span>
                 </button>
@@ -577,6 +582,17 @@ export default function AgentsSpaces({ agents, onOpen, onOpenPane, onToast, onOp
 
         <div ref={swipeRef} className="flex min-h-0 min-w-0 flex-1 flex-col">
           {sessionForTile ? (
+            isAcpPane(sessionForTile.pane) ? (
+              <div className="flex h-full min-h-0 flex-1 flex-col overflow-hidden px-2 pb-2 sm:px-3 sm:pt-1">
+                <ChatView
+                  key={selectedKey}
+                  agent={sessionForTile.agent}
+                  pane={sessionForTile.pane}
+                  onExpand={() => onOpenPane(sessionForTile.agent, sessionForTile.pane.paneId)}
+                  onToast={onToast}
+                />
+              </div>
+            ) : (
             <>
               <div className="flex min-h-0 flex-1 flex-col px-2 pb-2 sm:px-3 sm:pt-1"
                 onDragOver={(e) => { if (e.dataTransfer.types.includes("Files")) e.preventDefault(); }}
@@ -640,6 +656,7 @@ export default function AgentsSpaces({ agents, onOpen, onOpenPane, onToast, onOp
                 </div>
               </div>
             </>
+            )
           ) : (
             <div className="flex flex-1 flex-col items-center justify-center gap-3 px-6 text-center">
               <p className="font-mono text-[11px] text-white/65">{sessions.length ? "Elige una sesión para continuar" : "Sin sesiones en este ámbito"}</p>

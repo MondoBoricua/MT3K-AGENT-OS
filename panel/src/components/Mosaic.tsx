@@ -1,7 +1,9 @@
 import { hostKeyOf, sessionDisplayName } from "../lib/agents-spaces";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { agentKey, sendKey, sendToPane, type AgentRow } from "../lib/api";
+import { isAcpPane } from "../lib/acp-chat";
 import { isHerdrPane } from "../lib/herdr-pane";
+import { ChatBadge } from "./ChatBadge";
 import { HerdrBadge } from "./HerdrBadge";
 import {
   MOSAIC_SLOTS,
@@ -234,7 +236,7 @@ function MosaicBody({ sessions, onClose, onExpand, onToast, onOpenPath }: Props)
   };
 
   const send = async () => {
-    if (!focusedSession || !text.trim() || sending) return;
+    if (!focusedSession || isAcpPane(focusedSession.pane) || !text.trim() || sending) return;
     setSending(true);
     const { agent, pane } = focusedSession;
     const r = await sendToPane(pane.paneId, text, true, agent.host);
@@ -370,6 +372,7 @@ function MosaicBody({ sessions, onClose, onExpand, onToast, onOpenPath }: Props)
                             </span>
                           )}
                           {isHerdrPane(s.pane) && <HerdrBadge />}
+                          {isAcpPane(s.pane) && <ChatBadge />}
                           {s.pane.name && <span className="shrink-0 font-semibold text-accent">{s.pane.name}</span>}
                           <span className="truncate text-[11px] text-white/50">{s.pane.cwd}</span>
                         </div>
@@ -389,60 +392,81 @@ function MosaicBody({ sessions, onClose, onExpand, onToast, onOpenPath }: Props)
       <footer
         className="glass-chrome rounded-2xl shrink-0 p-3"
       >
-        <KeyStrip className="mb-2" disabled={!focusedSession} onKey={(k) => void key(k)} />
+        {focusedSession && isAcpPane(focusedSession.pane) ? (
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="min-w-0">
+              <div className="truncate font-mono text-[11px] text-sky-200" title={sendTarget}>{sendTarget}</div>
+              <p className="font-mono text-xs text-white/70">
+                Chat ACP de solo lectura en el mosaico — abre la vista completa para escribir o responder permisos.
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={() => onExpand(focusedSession.agent, focusedSession.pane.paneId)}
+              aria-label="Abrir chat completo"
+              className="agent-send shrink-0 px-4 py-1.5 font-mono text-xs font-medium"
+            >
+              Abrir chat completo ⤢
+            </button>
+          </div>
+        ) : (
+          <>
+            <KeyStrip className="mb-2" disabled={!focusedSession} onKey={(k) => void key(k)} />
 
-        <label className="mosaic-message min-w-0">
-          <span className="mosaic-focus block truncate px-2 font-mono text-[11px] text-sky-200" title={sendTarget}>{sendTarget}</span>
-          <textarea
-            ref={inputRef}
-            aria-label={focusedSession ? `Mensaje a ${sendTarget}` : sendTarget}
-            value={text}
-            disabled={!focusedSession}
-            onChange={(e) => setText(e.target.value)}
-            onKeyDown={(e) => {
-              if ((e.metaKey || e.ctrlKey) && e.key === "Enter") {
-                e.preventDefault();
-                void send();
-              } else if (e.key === "Enter" && !e.shiftKey && !e.altKey && enterSends && !e.nativeEvent.isComposing) {
-                e.preventDefault();
-                void send();
-              }
-            }}
-            rows={compact ? 1 : 2}
-            placeholder="Mensaje…"
-            className="glass-field w-full resize-none px-3 py-2 font-mono text-sm text-white placeholder:text-white/60 focus:border-accent/50 focus:outline-none disabled:opacity-40"
-          />
-        </label>
-
-        <div className="mt-2 flex items-center justify-between gap-3">
-          <div className="flex items-center gap-3">
-            <label className="flex cursor-pointer items-center gap-2 font-mono text-[11px] text-white/55">
-              <input
-                type="checkbox"
-                aria-label="Enviar al pulsar Enter"
-                checked={enterSends}
-                onChange={(e) => {
-                  setEnterSends(e.target.checked);
-                  try {
-                    localStorage.setItem("mt3k.enterSends", String(e.target.checked));
-                  } catch {
-                    /* private mode */
+            <label className="mosaic-message min-w-0">
+              <span className="mosaic-focus block truncate px-2 font-mono text-[11px] text-sky-200" title={sendTarget}>{sendTarget}</span>
+              <textarea
+                ref={inputRef}
+                aria-label={focusedSession ? `Mensaje a ${sendTarget}` : sendTarget}
+                value={text}
+                disabled={!focusedSession}
+                onChange={(e) => setText(e.target.value)}
+                onKeyDown={(e) => {
+                  if ((e.metaKey || e.ctrlKey) && e.key === "Enter") {
+                    e.preventDefault();
+                    void send();
+                  } else if (e.key === "Enter" && !e.shiftKey && !e.altKey && enterSends && !e.nativeEvent.isComposing) {
+                    e.preventDefault();
+                    void send();
                   }
                 }}
-                className="accent-[oklch(62%_0.23_25)]"
+                rows={compact ? 1 : 2}
+                placeholder="Mensaje…"
+                className="glass-field w-full resize-none px-3 py-2 font-mono text-sm text-white placeholder:text-white/60 focus:border-accent/50 focus:outline-none disabled:opacity-40"
               />
-              ↵ enviar
             </label>
-          </div>
-          <button
-            type="button"
-            onClick={() => void send()}
-            disabled={!focusedSession || !text.trim() || sending}
-            className="agent-send px-4 py-1.5 font-mono text-sm font-medium transition hover:bg-accent/30 disabled:opacity-40"
-          >
-            {sending ? "enviando…" : "enviar"}
-          </button>
-        </div>
+
+            <div className="mt-2 flex items-center justify-between gap-3">
+              <div className="flex items-center gap-3">
+                <label className="flex cursor-pointer items-center gap-2 font-mono text-[11px] text-white/55">
+                  <input
+                    type="checkbox"
+                    aria-label="Enviar al pulsar Enter"
+                    checked={enterSends}
+                    onChange={(e) => {
+                      setEnterSends(e.target.checked);
+                      try {
+                        localStorage.setItem("mt3k.enterSends", String(e.target.checked));
+                      } catch {
+                        /* private mode */
+                      }
+                    }}
+                    className="accent-[oklch(62%_0.23_25)]"
+                  />
+                  ↵ enviar
+                </label>
+              </div>
+              <button
+                type="button"
+                onClick={() => void send()}
+                disabled={!focusedSession || !text.trim() || sending}
+                className="agent-send px-4 py-1.5 font-mono text-sm font-medium transition hover:bg-accent/30 disabled:opacity-40"
+              >
+                {sending ? "enviando…" : "enviar"}
+              </button>
+            </div>
+          </>
+        )}
       </footer>
     </div>
   );

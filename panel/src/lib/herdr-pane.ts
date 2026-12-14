@@ -7,6 +7,7 @@ export const isHerdrPaneId = (id?: string | null): boolean => typeof id === "str
 export const KILL_CONFIRM_TMUX = "¿Matar esta sesión de tmux? El agente que corre ahí se cierra.";
 export const KILL_CONFIRM_HERDR_OWNED = "¿Cerrar esta terminal de Herdr? El agente que corre ahí se cierra.";
 export const KILL_CONFIRM_HERDR_FOREIGN = "Esta terminal la abriste tú en Herdr, no el panel. ¿Cerrarla de todos modos?";
+export const KILL_CONFIRM_ACP = "¿Cerrar este chat de OpenCode? Se detendrá el agente y se quitará de la lista.";
 
 type KillablePane = { backend?: string; paneId?: string; killable?: boolean } | null | undefined;
 
@@ -15,6 +16,9 @@ type KillablePane = { backend?: string; paneId?: string; killable?: boolean } | 
  * confirmación normal, sin `force`. Los demás de Herdr: confirmación aparte y SOLO entonces `force: true`.
  */
 export function killPlan(p: KillablePane): { confirm: string; force: boolean; title: string } {
+  if (p?.backend === "acp" || (typeof p?.paneId === "string" && p.paneId.startsWith("acp:"))) {
+    return { confirm: KILL_CONFIRM_ACP, force: false, title: "cerrar este chat de OpenCode" };
+  }
   if (!isHerdrPane(p)) return { confirm: KILL_CONFIRM_TMUX, force: false, title: "matar esta sesión de tmux" };
   if (p?.killable === true) return { confirm: KILL_CONFIRM_HERDR_OWNED, force: false, title: "cerrar esta terminal de Herdr" };
   return { confirm: KILL_CONFIRM_HERDR_FOREIGN, force: true, title: "cerrar esta terminal de Herdr (no la abrió el panel)" };

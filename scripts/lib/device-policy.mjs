@@ -18,6 +18,14 @@ const routes = new Map([
   ["GET /api/resumable", "terminal"],
   ["POST /api/launch", "terminal"],
   ["POST /api/pane-resize", "terminal"],
+  ["GET /api/chats", "read"],
+  ["GET /api/chat-events", "read"],
+  ["POST /api/chat-prompt", "run"],
+  ["POST /api/chat-cancel", "run"],
+  ["POST /api/chat-permission", "run"],
+  ["POST /api/chat-config", "run"],
+  ["POST /api/chat-start", "terminal"],
+  ["POST /api/chat-resume", "terminal"],
 ]);
 
 export function requiredScope(method, pathname, searchParams) {

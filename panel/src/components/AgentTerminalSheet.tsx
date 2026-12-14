@@ -1,9 +1,12 @@
 import { lazy, Suspense, useEffect, useMemo, useRef, useState } from "react";
 import type { AgentRow, PaneRef, PaneEvent } from "../lib/api";
-import { sendToPane, sendKey, launchAgent, resumableFor, killPane, getToken, isDeviceToken, getMacros, getHosts, uploadFile, UPLOAD_MAX_MB, paneResize, setPaneLabel, webStart, webRestart, webStop, agentKey, type FedHost } from "../lib/api";
+import { sendToPane, sendKey, launchAgent, startAcpChat, sendAcpPrompt, resumableFor, killPane, getToken, isDeviceToken, getMacros, getHosts, uploadFile, UPLOAD_MAX_MB, paneResize, setPaneLabel, webStart, webRestart, webStop, agentKey, type FedHost } from "../lib/api";
 import { applyPaneEvent } from "../lib/pane-stream";
 import { HERDR_UNAVAILABLE_TITLE, KILL_CONFIRM_HERDR_FOREIGN, isHerdrPane, isHerdrPaneId, killPlan, needsForceRetry } from "../lib/herdr-pane";
+import { isAcpPane, isAcpPaneId, resolveChatLaunchTarget } from "../lib/acp-chat";
 import { HerdrBadge } from "./HerdrBadge";
+import { ChatBadge } from "./ChatBadge";
+import ChatView from "./ChatView";
 import { usePaneStream } from "../lib/use-pane-stream";
 import { attachKind, attachUploadName } from "../lib/attach-kind";
 import { paneStatus, statusLabel, statusTone } from "../lib/pane-status";
@@ -67,6 +70,7 @@ export default function AgentTerminalSheet({ agent, initialPaneId, projects = []
   const [launching, setLaunching] = useState(false);
   const [launchProject, setLaunchProject] = useState<string>("");
   const [launchCwd, setLaunchCwd] = useState("~");
+  const [launchMode, setLaunchMode] = useState<"terminal" | "chat">("terminal");
   const [resumable, setResumable] = useState<boolean | null>(null);
   const resumeRequest = useRef(0);
   const resumeTarget = useRef<string | null>(null);
@@ -132,14 +136,22 @@ export default function AgentTerminalSheet({ agent, initialPaneId, projects = []
     } catch { /* corrupt/absent → defaults */ }
     // Focus mode wins over the remembered target: new sessions land in the focused project
     if (!agent?.host && focusProjectId && projects.some((p) => p.id === focusProjectId)) proj = focusProjectId;
-    setLaunched(null); setLaunching(false); setLaunchProject(proj); setLaunchCwd(cwd); setMissingDir(false); setShowLaunch(false); setKilled([]); setLabelOverrides({}); setFirstPrompt("");
+    setLaunched(null); setLaunching(false); setLaunchProject(proj); setLaunchCwd(cwd); setLaunchMode("terminal"); setMissingDir(false); setShowLaunch(false); setKilled([]); setLabelOverrides({}); setFirstPrompt("");
   }, [aKey, initialPaneId]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  const launchVisible = !!agent?.launchable && !fullscreen && (showLaunch || panes.length === 0);
+  const canChatLaunch = !host && agent?.id === "opencode" && agent?.acpChat === true;
+  const canLaunch = Boolean(agent?.launchable || canChatLaunch);
+  const effectiveLaunchMode: "terminal" | "chat" = canChatLaunch ? (agent?.launchable ? launchMode : "chat") : "terminal";
+  const chatTargetMissing = effectiveLaunchMode === "chat" && resolveChatLaunchTarget(launchProject, launchCwd) === null;
+  const isActiveAcp = isAcpPane(activePane);
+  const launchVisible = canLaunch && !fullscreen && (showLaunch || panes.length === 0);
   const agentId = agent?.id;
   useEffect(() => {
     const request = ++resumeRequest.current;
-    if (!launchVisible || !agentId) return;
+    if (!launchVisible || !agentId || effectiveLaunchMode === "chat") {
+      setResumable(null);
+      return;
+    }
     const targetKey = `${aKey}|${host ?? ""}|${launchProject}|${launchCwd.trim()}`;
     if (resumeTarget.current !== targetKey) {
       resumeTarget.current = targetKey;
@@ -155,7 +167,7 @@ export default function AgentTerminalSheet({ agent, initialPaneId, projects = []
       }
     }, 300);
     return () => { clearTimeout(timer); ++resumeRequest.current; };
-  }, [launchProject, launchCwd, aKey, host, launchVisible]);
+  }, [launchProject, launchCwd, aKey, host, launchVisible, effectiveLaunchMode]);
 
   // live view while fullscreen: SSE first (server pushes only when the screen changes),
   // hold live updates while the user is selecting text in the terminal — every re-render
@@ -233,7 +245,7 @@ export default function AgentTerminalSheet({ agent, initialPaneId, projects = []
   usePaneStream({
     paneId: paneToWatch ?? null,
     host,
-    enabled: !!(paneToWatch && fullscreen),
+    enabled: !!(paneToWatch && fullscreen && !isActiveAcp),
     onEvent: applyTerm,
     onAlt: (alt, sgr) => {
       if (alt !== null) setAltPane(alt);
@@ -294,7 +306,7 @@ export default function AgentTerminalSheet({ agent, initialPaneId, projects = []
       paneResizeTimer.current = null;
       const pane = paneToWatch;
       const el = renderer === "xterm" ? previewRef.current : termRef.current;
-      if (!pane || isHerdrPaneId(pane) || !el || !fullscreen || el.clientWidth < 900) return; // Herdr: sin /api/pane-resize
+      if (!pane || isHerdrPaneId(pane) || isAcpPaneId(pane) || !el || !fullscreen || el.clientWidth < 900) return; // Herdr/ACP: sin /api/pane-resize
       if (selectionInTerm() || xtermCopyRef.current?.hasSelection() || touchDown.current) return;
       const font = termFontLive.current;
       const h = hostLive.current;
@@ -504,6 +516,45 @@ export default function AgentTerminalSheet({ agent, initialPaneId, projects = []
     setLaunching(true);
     const proj = projOverride ?? launchProject;
     const fp = firstPrompt.trim() ? { firstPrompt: firstPrompt.trim() } : {};
+    if (effectiveLaunchMode === "chat") {
+      const target = resolveChatLaunchTarget(proj, launchCwd);
+      if (!target) {
+        setLaunching(false);
+        return;
+      }
+      const initialMsg = firstPrompt.trim();
+      const r = await startAcpChat({ ...target, create });
+      setLaunching(false);
+      if (r?.ok && r.chat) {
+        const chatId = r.chat.id;
+        const pane: PaneRef = {
+          paneId: r.chat.paneId,
+          label: r.chat.label,
+          window: "acp",
+          cwd: r.chat.cwd,
+          title: r.chat.title,
+          status: r.chat.status,
+          statusSource: "acp",
+          backend: "acp",
+          killable: true,
+        };
+        setLaunched(pane); setPaneId(pane.paneId); setFullscreen(true); setMissingDir(false); setShowLaunch(false); setFirstPrompt("");
+        try { localStorage.setItem(`mt3k.launch.${agentKey(agent)}`, JSON.stringify(target)); } catch { /* private mode */ }
+        window.dispatchEvent(new Event("mt3k:refresh-change"));
+        onToast?.(`${agent.name} chat abierto · ${pane.cwd}`, true);
+        if (initialMsg) {
+          void sendAcpPrompt(chatId, initialMsg).then((pr) => {
+            if (!pr?.ok) onToast?.(pr?.err ? `error al enviar mensaje inicial: ${pr.err}` : "no se pudo enviar el mensaje inicial", false);
+          });
+        }
+      } else if (r?.missingDir) {
+        setMissingDir(true);
+      } else {
+        setMissingDir(false);
+        onToast?.(r?.err ? `error: ${r.err}` : `no se pudo abrir chat de ${agent.name}`, false);
+      }
+      return;
+    }
     const opts = proj ? { projectId: proj, create, host, ...fp } : { cwd: launchCwd.trim() || "~", create, host, ...fp };
     const r = await launchAgent(agent.id, { ...opts, ...options });
     setLaunching(false);
@@ -615,6 +666,49 @@ export default function AgentTerminalSheet({ agent, initialPaneId, projects = []
     ? (() => { try { return fed ? new URL(fed.url).hostname : undefined; } catch { return undefined; } })()
     : window.location.hostname;
   const webUrl = `${agent.webTls ? "https" : "http"}://${webHostname}:${agent.webPort}/${!agent.host && getToken() && !isDeviceToken() ? `?t=${encodeURIComponent(getToken())}` : ""}`;
+
+  // Fullscreen chat ACP: sin xterm ni KeyStrip
+  if (fullscreen && activePane && isActiveAcp) {
+    return (
+      <div className="terminal-sheet fixed inset-0 z-[60] flex flex-col bg-ink-900"
+        style={{ paddingTop: "env(safe-area-inset-top)", paddingBottom: "env(safe-area-inset-bottom)" }}>
+        <div aria-hidden className="mx-auto my-1 h-1 w-10 shrink-0 rounded-full bg-white/25 sm:hidden" />
+        <header className="glass-pop glass-solid flex shrink-0 items-center justify-between gap-2 rounded-2xl px-3 py-1.5"
+          style={{ paddingLeft: "calc(0.75rem + env(safe-area-inset-left))", paddingRight: "calc(0.75rem + env(safe-area-inset-right))" }}>
+          <div className="flex min-w-0 items-center gap-2">
+            <AgentLogo id={agent.id} online={agent.online} className="h-5 w-5 shrink-0" />
+            <div className="min-w-0">
+              <div className="flex items-center gap-1.5 truncate font-mono text-xs font-semibold">
+                <span className="truncate">{agent.name}</span>
+                <ChatBadge />
+                <span className="max-w-[45%] shrink-0 truncate font-normal text-sky-200">{host ?? "local"}</span>
+              </div>
+              <div className="truncate font-mono text-[11px] text-white/65">{activePane.cwd}</div>
+            </div>
+          </div>
+          <div className="flex shrink-0 items-center gap-1.5">
+            {canLaunch && (
+              <button type="button" onClick={() => { setFullscreen(false); setPaneId(null); setShowLaunch(true); }} title="abrir otra sesión"
+                className="rounded-lg border border-ink-line px-2.5 py-1 font-mono text-[11px] text-white/65 transition hover:border-accent/50 hover:text-accent">
+                ＋ nueva
+              </button>
+            )}
+            <button type="button" onClick={() => kill(activePane)} title={killPlan(activePane).title} aria-label="Cerrar chat"
+              className="rounded-lg border border-red-400/25 px-2.5 py-1 font-mono text-[11px] text-red-300/80 transition hover:border-red-400/60 hover:bg-red-400/10 hover:text-red-200">
+              ⏻ cerrar
+            </button>
+            <button type="button" onClick={exitFullscreen}
+              className="rounded-lg border border-ink-line px-2.5 py-1 font-mono text-[11px] text-white/65 transition hover:text-white">
+              {panes.length > 1 ? "← sesiones" : "✕ salir"}
+            </button>
+          </div>
+        </header>
+        <div className="flex min-h-0 flex-1 flex-col px-2 pb-2 pt-1.5 sm:px-3">
+          <ChatView agent={agent} pane={activePane} hideCloseAction onToast={onToast} />
+        </div>
+      </div>
+    );
+  }
 
   // Fullscreen terminal: big live view + docked compose bar so you can watch and type comfortably (mobile-first).
   if (fullscreen && activePane) {
@@ -812,7 +906,7 @@ export default function AgentTerminalSheet({ agent, initialPaneId, projects = []
           <button onClick={onClose} className="rounded-lg border border-ink-line px-2.5 py-1 font-mono text-xs text-white/55 transition hover:text-white">cerrar</button>
         </header>
 
-        {agent.launchable && (showLaunch || panes.length === 0) ? (
+        {canLaunch && (showLaunch || panes.length === 0) ? (
             // launch form: no live pane, or "＋ nueva sesión" was tapped with sessions running
             <div className="flex flex-col gap-2">
               <div className="mb-1 flex items-center justify-between">
@@ -822,6 +916,32 @@ export default function AgentTerminalSheet({ agent, initialPaneId, projects = []
                 )}
               </div>
 
+              {canChatLaunch && (
+                <div role="group" aria-label="Modo de sesión de OpenCode" className="grid grid-cols-2 gap-1.5 rounded-xl border border-ink-line bg-ink-850/60 p-1 font-mono text-xs">
+                  <button
+                    type="button"
+                    disabled={!agent.launchable}
+                    aria-pressed={effectiveLaunchMode === "terminal"}
+                    onClick={() => setLaunchMode("terminal")}
+                    className={`rounded-lg px-3 py-1.5 transition disabled:opacity-40 ${
+                      effectiveLaunchMode === "terminal" ? "bg-accent/20 text-white border border-accent/50" : "text-white/65 hover:text-white"
+                    }`}
+                  >
+                    Terminal
+                  </button>
+                  <button
+                    type="button"
+                    aria-pressed={effectiveLaunchMode === "chat"}
+                    onClick={() => setLaunchMode("chat")}
+                    className={`rounded-lg px-3 py-1.5 transition ${
+                      effectiveLaunchMode === "chat" ? "bg-violet-500/25 text-white border border-violet-400/50" : "text-white/65 hover:text-white"
+                    }`}
+                  >
+                    Chat
+                  </button>
+                </div>
+              )}
+
               <button onClick={() => { setLaunchProject(""); setMissingDir(false); }}
                 className={`flex items-center justify-between rounded-xl border px-3 py-2.5 text-left font-mono text-xs transition ${launchProject === "" ? "border-accent/60 bg-accent/15 text-white" : "border-ink-line bg-ink-850/50 text-white/70 hover:border-accent/40"}`}>
                 <span>📁 Ruta específica</span>
@@ -829,8 +949,8 @@ export default function AgentTerminalSheet({ agent, initialPaneId, projects = []
               </button>
               {launchProject === "" && (
                 <>
-                  <input value={launchCwd} onChange={(e) => { setLaunchCwd(e.target.value); setMissingDir(false); }} placeholder="~" spellCheck={false} autoCapitalize="off"
-                    onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); launch(); } }}
+                  <input aria-label="Carpeta de trabajo para la nueva sesión" value={launchCwd} onChange={(e) => { setLaunchCwd(e.target.value); setMissingDir(false); }} placeholder={effectiveLaunchMode === "chat" ? "Carpeta explícita (ej. ~/Developer/mi-repo)" : "~"} spellCheck={false} autoCapitalize="off"
+                    onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); if (!chatTargetMissing) launch(); } }}
                     className="rounded-lg border border-ink-line bg-ink-850/60 px-3 py-2 font-mono text-base text-white placeholder:text-white/60 focus:border-accent/50 focus:outline-none sm:text-sm" />
                   {/* quick-picks: one tap instead of typing a path on the phone */}
                   <div className="flex flex-wrap gap-1.5">
@@ -872,7 +992,7 @@ export default function AgentTerminalSheet({ agent, initialPaneId, projects = []
 
               {/* sticky CTA that says WHERE it will open — always reachable without scrolling back */}
               <div className="sticky bottom-0 -mx-1 mt-1 bg-ink-900/95 px-1 pb-1 pt-2">
-                {resumable === true ? (
+                {resumable === true && effectiveLaunchMode !== "chat" ? (
                   <div className="flex gap-2">
                     <button onClick={() => launch()} disabled={launching}
                       className="min-w-0 flex-1 rounded-lg bg-accent/20 px-4 py-2.5 text-sm font-medium text-accent transition hover:bg-accent/30 disabled:opacity-40">
@@ -884,10 +1004,21 @@ export default function AgentTerminalSheet({ agent, initialPaneId, projects = []
                     </button>
                   </div>
                 ) : (
-                <button onClick={() => launch()} disabled={launching}
-                  className="w-full rounded-lg bg-accent/20 px-4 py-2.5 text-sm font-medium text-accent transition hover:bg-accent/30 disabled:opacity-40">
-                  {launching ? "abriendo…" : `▶ abrir en ${launchProject ? (projects.find((p) => p.id === launchProject)?.name ?? launchProject) : (launchCwd.trim() || "~")}`}
-                </button>
+                  <>
+                    <button onClick={() => launch()} disabled={launching || chatTargetMissing}
+                      className="w-full rounded-lg bg-accent/20 px-4 py-2.5 text-sm font-medium text-accent transition hover:bg-accent/30 disabled:opacity-40">
+                      {launching
+                        ? "abriendo…"
+                        : chatTargetMissing
+                          ? "💬 indica una carpeta o elige un proyecto"
+                          : `${effectiveLaunchMode === "chat" ? "💬 abrir chat en" : "▶ abrir en"} ${launchProject ? (projects.find((p) => p.id === launchProject)?.name ?? launchProject) : (launchCwd.trim() || "~")}`}
+                    </button>
+                    {chatTargetMissing && (
+                      <p className="mt-1 text-center font-mono text-[11px] text-amber-200/85">
+                        Para abrir un chat, escribe una carpeta explícita o elige un proyecto trackeado.
+                      </p>
+                    )}
+                  </>
                 )}
               </div>
             </div>
@@ -956,6 +1087,7 @@ export default function AgentTerminalSheet({ agent, initialPaneId, projects = []
                     <div className="min-w-0 flex-1 truncate font-mono text-xs text-white">
                       {p.name && <span className="mr-1.5 font-semibold text-accent">{p.name}</span>}
                       {isHerdrPane(p) && <span className="mr-1.5"><HerdrBadge /></span>}
+                      {isAcpPane(p) && <span className="mr-1.5"><ChatBadge /></span>}
                       <span>{p.cwd}</span>
                     </div>
                     {/* same state pill as the mosaic tiles: trabajando / esperando input / terminó / idle */}
@@ -964,18 +1096,18 @@ export default function AgentTerminalSheet({ agent, initialPaneId, projects = []
                   <div className="font-mono text-[11px] text-white/65">{p.label} · {p.paneId}</div>
                 </button>
                 {/* rename from the picker too: on the phone this list is where sessions are chosen */}
-                <button onClick={() => renamePane(p)} disabled={isHerdrPane(p)} title={isHerdrPane(p) ? HERDR_UNAVAILABLE_TITLE : p.name ? "cambiar el nombre de la sesión" : "ponerle nombre a la sesión"}
+                <button onClick={() => renamePane(p)} disabled={isHerdrPane(p) || isAcpPane(p)} title={isHerdrPane(p) ? HERDR_UNAVAILABLE_TITLE : isAcpPane(p) ? "no disponible para sesiones de chat ACP" : p.name ? "cambiar el nombre de la sesión" : "ponerle nombre a la sesión"}
                   className="shrink-0 rounded-xl border border-ink-line px-3 font-mono text-xs text-white/55 transition hover:border-accent/50 hover:text-accent disabled:cursor-not-allowed disabled:opacity-40 disabled:hover:border-ink-line disabled:hover:text-white/55">
                   ✎
                 </button>
-                <button onClick={() => kill(p)} title={isHerdrPane(p) ? killPlan(p).title : "matar esta sesión"}
+                <button onClick={() => kill(p)} title={isHerdrPane(p) || isAcpPane(p) ? killPlan(p).title : "matar esta sesión"}
                   className="shrink-0 rounded-xl border border-red-400/25 px-3 font-mono text-xs text-red-300/70 transition hover:border-red-400/60 hover:bg-red-400/10 hover:text-red-200 disabled:cursor-not-allowed disabled:opacity-40 disabled:hover:border-red-400/25 disabled:hover:bg-transparent disabled:hover:text-red-300/70">
                   ✕
                 </button>
               </div>
               );
             })}
-            {agent.launchable && (
+            {canLaunch && (
               <button onClick={() => setShowLaunch(true)}
                 className="rounded-xl border border-dashed border-ink-line px-3 py-2.5 text-left font-mono text-xs text-white/50 transition hover:border-accent/50 hover:text-accent">
                 ＋ abrir otra sesión

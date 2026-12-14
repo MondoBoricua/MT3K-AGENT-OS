@@ -5,7 +5,9 @@ import type { AgentRow, RestoreMissingItem, RestoreState } from "../lib/api";
 import { getLogs, broadcast, agentKey, getRestore, restoreSessions } from "../lib/api";
 import { paneStatus, statusTone } from "../lib/pane-status";
 import AgentLogo from "../components/AgentLogo";
+import { ChatBadge } from "../components/ChatBadge";
 import { HerdrBadge } from "../components/HerdrBadge";
+import { isAcpPane } from "../lib/acp-chat";
 import { isHerdrPane } from "../lib/herdr-pane";
 import UsageBar from "../components/UsageBar";
 import { useUsage } from "../lib/use-usage";
@@ -238,6 +240,7 @@ function AgentsViewClassic({ agents, onOpen, onOpenPane, onOpenMosaic, onToast, 
                   <AgentLogo id={a.id} logo={a.logo} online className="h-3 w-3" />
                   {a.host && <span className="text-sky-300">{a.host}·</span>}
                   {isHerdrPane(p) && <HerdrBadge />}
+                  {isAcpPane(p) && <ChatBadge />}
                   {p.name && <span className="font-semibold text-accent">{p.name}</span>}
                   <span title={p.cwd} className="max-w-[160px] truncate" dir="rtl"><bdi>{p.cwd}</bdi></span>
                   {st === "blocked" && <span>⏳</span>}

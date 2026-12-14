@@ -7,7 +7,10 @@ import { paneStatus, statusLabel, statusTone } from "../lib/pane-status";
 import { applyPaneEvent } from "../lib/pane-stream";
 import { usePaneStream } from "../lib/use-pane-stream";
 import AgentLogo from "./AgentLogo";
+import { ChatBadge } from "./ChatBadge";
 import { HerdrBadge } from "./HerdrBadge";
+import { acpChatIdFromPaneId, chatDisplayState, isAcpPane } from "../lib/acp-chat";
+import { useAcpChatStream } from "../lib/use-acp-chat";
 import { HERDR_UNAVAILABLE_TITLE, isHerdrPane } from "../lib/herdr-pane";
 import { TerminalLine } from "./TerminalLines";
 import { useTerminalLinks } from "../lib/use-terminal-links";
@@ -49,7 +52,98 @@ const TONE_CLS = {
 
 const TILE_FONT_PX = 12;
 
-export default function PaneTile({ slotNumber, session, focused, tickMs, onFocus, onExpand, onRemove, onToast, onOpenPath, hideRemove, hideHeaderExpand, fillHeight, fontPx = TILE_FONT_PX }: Props) {
+/** Vista compacta de solo lectura para un chat ACP dentro del Mosaico (sin xterm ni pane-stream). */
+function AcpCompactTile({ slotNumber, session, focused, onFocus, onExpand, onRemove, hideRemove, hideHeaderExpand, fillHeight }: Props) {
+  const { agent, pane } = session;
+  const chatId = acpChatIdFromPaneId(pane.paneId);
+  const { state, connected } = useAcpChatStream({ chatId, host: agent.host, enabled: true });
+  const st = paneStatus(pane);
+  const tone = statusTone(st);
+  const badge = chatDisplayState(state, connected);
+  const lastMsg = [...state.items].reverse().find((it) => it.kind === "message" || it.kind === "user" || it.kind === "tool");
+
+  return (
+    <div
+      onClick={onFocus}
+      className={`mosaic-tile glass-well hud-frame hud-frame--${st} flex min-h-0 min-w-0 flex-col overflow-hidden rounded-xl border ${
+        fillHeight ? "h-full min-h-0 flex-1" : ""
+      } ${focused ? "hud-focused" : ""}`}
+    >
+      <header className="hud-bar flex shrink-0 items-center justify-between gap-2 border-b px-2.5 py-1.5">
+        <div className="flex min-w-0 items-center gap-1.5">
+          {slotNumber && <b className="text-xs text-white/70">{slotNumber}</b>}
+          <AgentLogo id={agent.id} logo={agent.logo} online={agent.online} className="h-4 w-4 shrink-0" />
+          <strong className="truncate text-xs" title={agent.name + " · " + pane.cwd}>
+            {state.title || pane.name || basenamePath(pane.cwd) || agent.name}
+          </strong>
+          <small className="max-w-[34%] shrink-0 truncate font-mono text-[11px] text-sky-200">{agent.host ?? "local"}</small>
+          <ChatBadge />
+        </div>
+        <div className="flex shrink-0 items-center gap-1.5">
+          <span title={pane.statusRule || statusLabel(st)} className={`rounded-full border px-2 py-0.5 font-mono text-[11px] ${TONE_CLS[tone]}`}>
+            <span className="pane-state">{statusLabel(st)}</span>
+            <span aria-hidden className="pane-symbol">{statusLabel(st).split(" ")[0]}</span>
+          </span>
+          {!hideHeaderExpand && (
+            <button
+              type="button"
+              onClick={(e) => { e.stopPropagation(); onExpand(); }}
+              title="abrir chat completo"
+              aria-label="abrir chat completo"
+              className="rounded border border-ink-line px-1.5 py-0.5 font-mono text-xs text-white/60 transition hover:border-accent/50 hover:text-accent"
+            >
+              ⤢
+            </button>
+          )}
+          {!hideRemove && onRemove && (
+            <button
+              type="button"
+              onClick={(e) => { e.stopPropagation(); onRemove(); }}
+              title="quitar del mosaico"
+              aria-label="quitar del mosaico"
+              className="rounded border border-ink-line px-1.5 py-0.5 font-mono text-xs text-white/60 transition hover:border-red-400/50 hover:text-red-300"
+            >
+              ✕
+            </button>
+          )}
+        </div>
+      </header>
+      <div className="flex min-h-0 flex-1 flex-col gap-2 overflow-y-auto p-3 text-xs text-white/80">
+        <div className="flex flex-wrap items-center gap-1.5 font-mono text-[11px] text-white/55">
+          <span>{state.model}</span>
+          {state.mode !== "—" && <span>· {state.mode}</span>}
+          <span>· {badge.label}</span>
+        </div>
+        {state.openAsks > 0 && (
+          <div className="rounded-lg border border-amber-400/40 bg-amber-400/15 px-2.5 py-1.5 font-mono text-[11px] text-amber-100">
+            ⏳ Hay {state.openAsks} permiso{state.openAsks === 1 ? "" : "s"} pendiente{state.openAsks === 1 ? "" : "s"} — amplía para responder.
+          </div>
+        )}
+        <div className="glass flex-1 rounded-xl p-2.5 text-xs leading-relaxed text-white/85 whitespace-pre-wrap break-words">
+          {lastMsg
+            ? lastMsg.kind === "tool"
+              ? `🔧 ${lastMsg.title} (${lastMsg.status})${lastMsg.command ? ` · ${lastMsg.command}` : ""}`
+              : lastMsg.text.slice(-500)
+            : state.lastPreview || "Sin mensajes todavía."}
+        </div>
+        <button
+          type="button"
+          onClick={(e) => { e.stopPropagation(); onExpand(); }}
+          className="self-start rounded-lg border border-accent/45 bg-accent/15 px-2.5 py-1 font-mono text-[11px] text-accent transition hover:bg-accent/25"
+        >
+          Abrir chat completo ⤢
+        </button>
+      </div>
+    </div>
+  );
+}
+
+export default function PaneTile(props: Props) {
+  if (isAcpPane(props.session.pane)) return <AcpCompactTile {...props} />;
+  return <TerminalPaneTile {...props} />;
+}
+
+function TerminalPaneTile({ slotNumber, session, focused, tickMs, onFocus, onExpand, onRemove, onToast, onOpenPath, hideRemove, hideHeaderExpand, fillHeight, fontPx = TILE_FONT_PX }: Props) {
   const { agent, pane } = session;
   const host = agent.host;
   const links = useTerminalLinks({ cwd: pane.cwd, host, onOpenPath });

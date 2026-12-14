@@ -108,6 +108,15 @@ import { containsHerdrId, createHerdrMulti, createHerdrMultiLauncher, isHerdrId 
 import { LAUNCH_BACKENDS, resolveLaunchBackend } from "./lib/launch-backend.mjs";
 import { NETWORK_SCOPES, isLoopbackAddress, networkUrls, resolveExistingNetworkScope, resolveNetworkScope } from "./lib/network-scope.mjs";
 import { createRelistenQueue, listenOptionsForScope, relistenServer, trackSockets } from "./lib/network-relisten.mjs";
+import {
+  ACP_MAX_PROMPT_BYTES,
+  ACP_MAX_SSE_BACKLOG_BYTES,
+  checkChatOrigin,
+  createAcpChatManager,
+  isAcpPaneId,
+  readStrictJsonBody,
+  sanitizeChildEnv,
+} from "./lib/acp-chat.mjs";
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
 const DIST = join(ROOT, "panel", "dist");
@@ -117,6 +126,7 @@ const SNAPSHOT_FILE = join(ROOT, "data", "session-snapshot.json");
 const RESTORE_CFG_FILE = join(ROOT, "data", "restore.json");
 const LAUNCH_BACKEND_FILE = join(ROOT, "data", "launch-backend.json");
 const NETWORK_FILE = join(ROOT, "data", "network.json");
+const ACP_CHATS_FILE = join(ROOT, "data", "acp-chats.json");
 const SKILLS_DIR = join(homedir(), ".agents", "skills");
 const GRAPHIFY = [join(homedir(), ".local/bin/graphify"), "graphify"].find((p) => p === "graphify" || existsSync(p));
 const PORT = Number(process.env.MT3K_PORT) || 4288;
@@ -401,6 +411,15 @@ const herdr9Panes = createHerdr9Panes({ enabled: process.env.MT3K_HERDR !== "0" 
 const herdrPanes = createHerdrMulti({ hcPanes, h9Panes: herdr9Panes });
 // el único `hc connect` (vistas en color) no sobrevive al servidor
 process.on("exit", () => herdrPanes.close());
+// Sesiones de chat ACP (solo OpenCode). Los hijos mueren al salir el servidor; data/acp-chats.json guarda solo metadatos mínimos.
+const acpChats = createAcpChatManager({
+  findBin: () => absBin("opencode"),
+  getEnv: async () => sanitizeChildEnv(process.env, await agentPath()),
+  dataFile: ACP_CHATS_FILE,
+  tildify,
+  log: (line) => logEvent(line),
+});
+process.on("exit", () => acpChats.closeAll());
 const herdrLauncher = createHerdrMultiLauncher({
   hcLauncher: createHerdrLauncher({ getHerdr: () => hcPanes.hc() }),
   h9Launcher: createHerdr9Launcher({ getHerdr9: () => herdr9Panes.herdr9() }),
@@ -412,6 +431,21 @@ const denyHerdrId = (res, paneId) => {
   sendJSON(res, 400, herdrUnavailableBody());
   return true;
 };
+/** 400 uniforme para endpoints de terminal llamados con un id de chat ACP; true = ya respondió. */
+const denyAcpId = (res, paneId, err = "no disponible para sesiones de chat ACP") => {
+  if (!isAcpPaneId(paneId)) return false;
+  sendJSON(res, 400, { ok: false, err });
+  return true;
+};
+/** Respuesta JSON para rutas de chat ACP: nunca emite access-control-allow-origin: *. */
+function sendChatJSON(res, code, obj) {
+  res.writeHead(code, {
+    "content-type": "application/json",
+    "cache-control": "no-store",
+    "x-content-type-options": "nosniff",
+  });
+  res.end(JSON.stringify(obj));
+}
 
 let tmuxHooksVerified = false;
 let tmuxHooksPending = null;
@@ -735,8 +769,11 @@ function readHostsAll() {
 function readHosts() {
   return readHostsAll().filter((h) => !h.disabled);
 }
+async function localAgents() {
+  return acpChats.applyTo(await herdrPanes.applyTo(await detectAgents()));
+}
 async function federatedAgents() {
-  const local = await herdrPanes.applyTo(await detectAgents());
+  const local = await localAgents();
   const remote = await Promise.all(readHosts().map(async (h) => {
     try {
       const r = await fetch(`${h.url.replace(/\/$/, "")}/api/agents?flat=1`, {
@@ -1584,7 +1621,7 @@ async function api(req, res, path) {
     const flat = new URL(req.url, "http://x").searchParams.get("flat");
     // a paired device sees this host only: its token is never spent on federated panels
     const localOnly = flat || req.auth?.kind === "device";
-    return sendJSON(res, 200, { agents: localOnly ? await herdrPanes.applyTo(await detectAgents()) : await federatedAgents() });
+    return sendJSON(res, 200, { agents: localOnly ? await localAgents() : await federatedAgents() });
   }
   if (path === "/api/discover") return sendJSON(res, 200, { repos: discover() });
 
@@ -1611,7 +1648,7 @@ async function api(req, res, path) {
   if (path === "/api/status") {
     const mf = join(ROOT, "panel", "public", "data", "manifest.json");
     return sendJSON(res, 200, {
-      agents: req.auth?.kind === "device" ? await herdrPanes.applyTo(await detectAgents()) : await federatedAgents(),
+      agents: req.auth?.kind === "device" ? await localAgents() : await federatedAgents(),
       uptimeMs: Date.now() - START,
       graphify: await graphifyVersion(),
       skills: readSkills().length,
@@ -1671,6 +1708,7 @@ async function api(req, res, path) {
   // live read of an agent's tmux pane — capture the rendered screen (with ANSI colors) for the terminal viewer
   if (path === "/api/pane") {
     const paneId = new URL(req.url, "http://x").searchParams.get("id") || "";
+    if (denyAcpId(res, paneId, "sesión de chat ACP: usa /api/chat-events")) return;
     if (isHerdrId(paneId)) {
       if (denyUnlessCap(res, SHELL_DEF, "view")) return;
       if (!(await herdrPanes.has(paneId))) return sendJSON(res, 404, { ok: false, err: "ese pane ya no existe" });
@@ -1696,6 +1734,22 @@ async function api(req, res, path) {
   // explain why a pane has its current state (manifest rule/region/matched vs stillness heuristic)
   if (path === "/api/pane-explain" && req.method === "GET") {
     const paneId = new URL(req.url, "http://x").searchParams.get("id") || "";
+    if (isAcpPaneId(paneId)) {
+      const chat = acpChats.get(paneId);
+      if (!chat) return sendJSON(res, 404, { ok: false, err: "ese chat ya no existe" });
+      return sendJSON(res, 200, {
+        ok: true,
+        paneId,
+        agent: "opencode",
+        source: "acp",
+        state: chat.status,
+        ruleId: chat.ended ? "acp_ended_resumable" : `acp_${chat.status}`,
+        region: null,
+        matched: null,
+        title: chat.title,
+        tail: [],
+      });
+    }
     if (isHerdrId(paneId)) {
       if (denyUnlessCap(res, SHELL_DEF, "view")) return;
       if (!(await herdrPanes.has(paneId))) return sendJSON(res, 404, { ok: false, err: "ese pane ya no existe" });
@@ -1768,6 +1822,7 @@ async function api(req, res, path) {
   // with a real client attached (kitty/ssh): that client owns the size.
   if (path === "/api/pane-resize" && req.method === "POST") {
     const { paneId, cols, rows } = await body(req);
+    if (denyAcpId(res, paneId, "no aplica a sesiones de chat ACP")) return;
     if (denyHerdrId(res, paneId)) return;
     const paneCheck = validatePaneId(paneId);
     if (!paneCheck.ok) return sendJSON(res, 400, { ok: false, err: paneCheck.err });
@@ -1797,6 +1852,7 @@ async function api(req, res, path) {
   // send text to an agent's tmux pane (tmux-only, LAN-only). text is untrusted input → no shell, literal paste.
   if (path === "/api/send" && req.method === "POST") {
     const { paneId, text, enter = true } = await body(req);
+    if (denyAcpId(res, paneId, "sesión de chat ACP: usa /api/chat-prompt")) return;
     if (isHerdrId(paneId)) {
       if (typeof text !== "string" || !text.trim()) return sendJSON(res, 400, { ok: false, err: "texto vacío" });
       if (enter === false) return sendJSON(res, 400, { ok: false, err: "enviar sin Enter: " + herdrUnavailableBody().err }); // hc send siempre pulsa Enter
@@ -1831,6 +1887,7 @@ async function api(req, res, path) {
   if (path === "/api/wait" && req.method === "GET") {
     const params = new URL(req.url, "http://x").searchParams;
     let paneId = params.get("id") || "";
+    if (denyAcpId(res, paneId)) return;
     if (!isHerdrId(paneId) && !validatePaneId(paneId).ok) {
       const rawId = req.url.match(/[?&]id=(%[0-9]+)(?:&|$)/)?.[1];
       if (rawId) paneId = rawId;
@@ -1861,6 +1918,7 @@ async function api(req, res, path) {
   // send a prompt like /api/send then wait like /api/wait (only after manifest working is seen or 10 s elapsed)
   if (path === "/api/prompt-wait" && req.method === "POST") {
     const { paneId, text, enter = true, until: rawUntil, timeout: rawTimeout, baseline: rawBaseline } = await body(req);
+    if (denyAcpId(res, paneId)) return;
     const herdrTarget = isHerdrId(paneId);
     const paneCheck = herdrTarget ? { ok: true } : validatePaneId(paneId);
     if (!paneCheck.ok) return sendJSON(res, 400, { ok: false, err: paneCheck.err });
@@ -1911,6 +1969,7 @@ async function api(req, res, path) {
   // set or clear a session's free-text label (persisted in data/pane-labels.json)
   if (path === "/api/pane-label" && req.method === "POST") {
     const { paneId, name } = await body(req);
+    if (denyAcpId(res, paneId, "no aplica a sesiones de chat ACP")) return;
     if (denyHerdrId(res, paneId)) return;
     const paneCheck = validatePaneId(paneId);
     if (!paneCheck.ok) return sendJSON(res, 400, { ok: false, err: paneCheck.err });
@@ -2419,6 +2478,7 @@ async function api(req, res, path) {
   // allowlisted to tmux key names only → never raw shell, never arbitrary keystrokes
   if (path === "/api/key" && req.method === "POST") {
     const { paneId, key } = await body(req);
+    if (denyAcpId(res, paneId, "no aplica a sesiones de chat ACP")) return;
     if (isHerdrId(paneId)) {
       if (!herdrKeyArgs(key)) return sendJSON(res, 400, { ok: false, err: "tecla no permitida" });
       if (denyUnlessCap(res, SHELL_DEF, "keys")) return;
@@ -2480,6 +2540,12 @@ async function api(req, res, path) {
   // kill an agent's tmux pane (its dedicated session dies with its last pane)
   if (path === "/api/kill" && req.method === "POST") {
     const { paneId, force } = await body(req);
+    if (isAcpPaneId(paneId)) {
+      const closed = acpChats.close(paneId);
+      if (!closed) return sendJSON(res, 404, { ok: false, err: "ese chat ya no existe" });
+      logEvent(`kill · ${paneId} · acp`);
+      return sendJSON(res, 200, { ok: true, paneId, ledger: "no-aplica" });
+    }
     if (isHerdrId(paneId)) {
       // los del panel se cierran; los ajenos solo con force === true. "Del panel" se relee al cerrar: en hc es la etiqueta mt3k.panel=1;
       // en herdr 0.9 (sin etiquetas) es pestaña con nombre mt3k-… Y terminal creado por este proceso (memoria, se pierde al reiniciar)
@@ -2559,6 +2625,7 @@ async function api(req, res, path) {
   if (path === "/api/pane-stream") {
     const params = new URL(req.url, "http://x").searchParams;
     const paneId = params.get("id") || "";
+    if (denyAcpId(res, paneId, "sesión de chat ACP: usa /api/chat-events")) return;
     const tickMs = clampTick(params.get("tick"));
     // Opt-in diffs preserve full strings for old bundles and mixed-version federation.
     const lineDiffs = params.get("fmt") === "lines";
@@ -2623,6 +2690,126 @@ async function api(req, res, path) {
     req.on("close", end);
     tick();
     return; // keep the connection open
+  }
+
+  // --- ACP chat sessions (OpenCode only, local-only, no wildcard CORS) ---
+  if (CHAT_API(path)) {
+    if (!checkChatOrigin(req, res, sendChatJSON)) return;
+
+    if (path === "/api/chats" && req.method === "GET") {
+      return sendChatJSON(res, 200, { ok: true, available: acpChats.isAvailable(), chats: acpChats.list() });
+    }
+
+    if (path === "/api/chat-start" && req.method === "POST") {
+      const input = await readStrictJsonBody(req, res, { maxBytes: SMALL_BODY_MAX, send: sendChatJSON });
+      if (!input) return;
+      const fromDevice = req.auth?.kind === "device";
+      if (fromDevice && input.create) return sendChatJSON(res, 403, { ok: false, err: "este dispositivo no puede crear carpetas", code: "scope_required", need: "owner" });
+      if (!acpChats.isAvailable()) return sendChatJSON(res, 400, { ok: false, err: "OpenCode no está instalado en este host" });
+      const hasProject = typeof input.projectId === "string" && input.projectId.trim().length > 0;
+      const hasCwd = typeof input.cwd === "string" && input.cwd.trim().length > 0;
+      if (!hasProject && !hasCwd) return sendChatJSON(res, 400, { ok: false, err: "cwd o projectId requerido" });
+      const target = await resolveLaunchCwd({ projectId: hasProject ? input.projectId : undefined, cwd: hasCwd ? input.cwd : undefined });
+      if (target.err && !(target.missingDir && input.create)) {
+        const { status, cwd: _cwd, ...error } = target;
+        return sendChatJSON(res, status || 400, { ok: false, ...error });
+      }
+      if (target.missingDir) {
+        try { mkdirSync(target.cwd, { recursive: true }); } catch { return sendChatJSON(res, 500, { ok: false, err: "no se pudo crear la carpeta" }); }
+      }
+      try {
+        const chat = await acpChats.start({ cwd: target.cwd });
+        return sendChatJSON(res, 200, { ok: true, chat });
+      } catch (e) {
+        return sendChatJSON(res, e?.status || 500, { ok: false, err: e?.message || "no se pudo iniciar el chat" });
+      }
+    }
+
+    if (path === "/api/chat-resume" && req.method === "POST") {
+      const input = await readStrictJsonBody(req, res, { maxBytes: SMALL_BODY_MAX, send: sendChatJSON });
+      if (!input) return;
+      try {
+        const resumed = await acpChats.resume(input.id);
+        return sendChatJSON(res, 200, { ok: true, ...resumed });
+      } catch (e) {
+        return sendChatJSON(res, e?.status || 500, { ok: false, err: e?.message || "no se pudo reanudar el chat" });
+      }
+    }
+
+    if (path === "/api/chat-events" && req.method === "GET") {
+      const id = new URL(req.url, "http://x").searchParams.get("id") || "";
+      if (!id || !acpChats.has(id)) return sendChatJSON(res, 404, { ok: false, err: "chat no encontrado" });
+      res.writeHead(200, {
+        "content-type": "text/event-stream",
+        "cache-control": "no-cache",
+        connection: "keep-alive",
+        "x-content-type-options": "nosniff",
+      });
+      acpChats.subscribe(id, {
+        write: (chunk) => (res.writableEnded || res.destroyed ? false : res.write(chunk)),
+        end: () => { try { res.end(); } catch { /* gone */ } },
+        isSlow: () =>
+          res.destroyed ||
+          res.writableLength > ACP_MAX_SSE_BACKLOG_BYTES ||
+          (res.socket?.writableLength ?? 0) > ACP_MAX_SSE_BACKLOG_BYTES,
+        onClose: (cb) => {
+          req.once("close", cb);
+          res.once("close", cb);
+        },
+      });
+      return;
+    }
+
+    if (path === "/api/chat-prompt" && req.method === "POST") {
+      const input = await readStrictJsonBody(req, res, { maxBytes: ACP_MAX_PROMPT_BYTES + 4096, send: sendChatJSON });
+      if (!input) return;
+      try {
+        const out = await acpChats.prompt(input.id, input.text);
+        return sendChatJSON(res, 202, out);
+      } catch (e) {
+        return sendChatJSON(res, e?.status || 500, { ok: false, err: e?.message || "no se pudo enviar el mensaje" });
+      }
+    }
+
+    if (path === "/api/chat-cancel" && req.method === "POST") {
+      const input = await readStrictJsonBody(req, res, { maxBytes: SMALL_BODY_MAX, send: sendChatJSON });
+      if (!input) return;
+      try {
+        return sendChatJSON(res, 200, acpChats.cancel(input.id));
+      } catch (e) {
+        return sendChatJSON(res, e?.status || 500, { ok: false, err: e?.message || "no se pudo cancelar" });
+      }
+    }
+
+    if (path === "/api/chat-permission" && req.method === "POST") {
+      const input = await readStrictJsonBody(req, res, { maxBytes: SMALL_BODY_MAX, send: sendChatJSON });
+      if (!input) return;
+      try {
+        return sendChatJSON(res, 200, acpChats.answerPermission(input.id, input.requestId ?? input.askId, input.optionId));
+      } catch (e) {
+        return sendChatJSON(res, e?.status || 500, { ok: false, err: e?.message || "no se pudo responder el permiso" });
+      }
+    }
+
+    if (path === "/api/chat-config" && req.method === "POST") {
+      const input = await readStrictJsonBody(req, res, { maxBytes: SMALL_BODY_MAX, send: sendChatJSON });
+      if (!input) return;
+      try {
+        return sendChatJSON(res, 200, await acpChats.setConfig(input.id, input.configId, input.value));
+      } catch (e) {
+        return sendChatJSON(res, e?.status || 500, { ok: false, err: e?.message || "no se pudo actualizar la configuración" });
+      }
+    }
+
+    if (path === "/api/chat-close" && req.method === "POST") {
+      const input = await readStrictJsonBody(req, res, { maxBytes: SMALL_BODY_MAX, send: sendChatJSON });
+      if (!input) return;
+      const closed = acpChats.close(input.id);
+      if (!closed) return sendChatJSON(res, 404, { ok: false, err: "chat no encontrado" });
+      return sendChatJSON(res, 200, { ok: true });
+    }
+
+    return sendChatJSON(res, 404, { ok: false, err: "ruta de chat no encontrada" });
   }
 
   if (path === "/api/query" && req.method === "POST") {
@@ -3045,6 +3232,8 @@ const gateState = () => ({ required: deviceGateRequired, tokenSet: Boolean(TOKEN
 
 const DEVICE_TOKEN_RE = /^mt3k_dev_[a-f0-9]{64}$/;
 const DEVICE_STREAM_PATH = "/api/pane-stream";
+const TRACKED_STREAM_PATHS = new Set([DEVICE_STREAM_PATH, "/api/chat-events"]);
+const CHAT_API = (p) => p === "/api/chats" || p.startsWith("/api/chat-");
 const bearerOf = (req) => /^Bearer (.+)$/.exec(req.headers.authorization || "")?.[1] ?? null;
 // the machine's own browser: loopback socket AND a literal Host (see the DNS-rebinding note above)
 const isLocalRequest = (req) => LOOPBACK_RE.test(req.socket?.remoteAddress || "") && fromTrustedNet(req);
@@ -3099,9 +3288,9 @@ const DEVICE_ERRORS = {
   not_found: [404, "no existe"],
   store_unavailable: [503, "el almacén de dispositivos no está disponible"],
 };
-function sendDeviceError(res, error) {
+function sendDeviceError(res, error, send = sendJSON) {
   const [status, err] = DEVICE_ERRORS[error?.code] ?? [500, "error de dispositivos"];
-  return sendJSON(res, status, { ok: false, err, code: error?.code ?? "error" });
+  return send(res, status, { ok: false, err, code: error?.code ?? "error" });
 }
 const FORWARDABLE_PATH_RE = /^\/api(\/[a-z0-9-]+)+$/;
 const DEVICE_API = (path) => path === "/api/pair" || path === "/api/ticket" || path === "/api/whoami" || path === "/api/devices" || path.startsWith("/api/devices/");
@@ -3207,7 +3396,19 @@ const mainServer = createServer(async (req, res) => {
   let path;
   try { path = decodeURIComponent(new URL(req.url, "http://x").pathname); }
   catch { res.writeHead(400, { "content-type": "text/plain" }); return res.end("bad request"); }
-  if (req.method === "OPTIONS") { res.writeHead(204, { "access-control-allow-origin": "*", "access-control-allow-headers": "content-type,authorization", "access-control-allow-methods": "GET,POST,OPTIONS" }); return res.end(); }
+  const isChat = CHAT_API(path);
+  const replyJSON = isChat ? sendChatJSON : sendJSON;
+  if (isChat) {
+    if (new URL(req.url, "http://x").searchParams.has("host")) {
+      return sendChatJSON(res, 400, { ok: false, err: "los chats ACP solo están disponibles en este host", code: "local_only" });
+    }
+    if (!checkChatOrigin(req, res, sendChatJSON)) return;
+  }
+  if (req.method === "OPTIONS") {
+    if (isChat) { res.writeHead(204, { "cache-control": "no-store", "x-content-type-options": "nosniff" }); return res.end(); }
+    res.writeHead(204, { "access-control-allow-origin": "*", "access-control-allow-headers": "content-type,authorization", "access-control-allow-methods": "GET,POST,OPTIONS" });
+    return res.end();
+  }
   try {
     if (path.startsWith("/api/")) {
       const url = new URL(req.url, "http://x");
@@ -3221,19 +3422,19 @@ const mainServer = createServer(async (req, res) => {
       if (targetHost && !FORWARDABLE_PATH_RE.test(path)) return sendJSON(res, 400, { ok: false, err: "ruta ambigua" });
       // another site's page must not drive this panel through the owner's browser: loopback and trusted
       // subnets authenticate the socket, not the page. Tools and federating panels send no Origin.
-      if (!sameOrigin(req) && (req.method !== "GET" || gateEffective())) return sendJSON(res, 403, { ok: false, err: "origen no permitido", code: "origin_denied" });
+      if (!sameOrigin(req) && (req.method !== "GET" || gateEffective())) return replyJSON(res, 403, { ok: false, err: "origen no permitido", code: "origin_denied" });
       // redeeming a code is the one call a not-yet-paired device can make; the code is the credential
       if (path === "/api/pair" && req.method === "POST") return await redeemPairing(req, res);
       let auth;
-      try { auth = authContext(req); } catch (error) { return sendDeviceError(res, error); }
-      if (!auth) return sendJSON(res, 401, { ok: false, err: "token requerido", code: "auth_required" });
+      try { auth = authContext(req); } catch (error) { return sendDeviceError(res, error, replyJSON); }
+      if (!auth) return replyJSON(res, 401, { ok: false, err: "token requerido", code: "auth_required" });
       if (auth.kind === "device") {
         // a device holds only what its row says; anything the policy does not list is owner-only
         const need = path === "/api/whoami" ? null : path === "/api/ticket" ? "read" : requiredScope(req.method, path, url.searchParams);
-        if (url.searchParams.has("host")) return sendJSON(res, 403, { ok: false, err: "los dispositivos no se reenvían a otro host", code: "not_federated" });
-        if (need && !auth.device.scopes.includes(need)) return sendJSON(res, 403, { ok: false, err: "este dispositivo no tiene permiso para eso", code: "scope_required", need });
-        if (path === DEVICE_STREAM_PATH && !trackDeviceStream(auth.device.id, res)) return sendJSON(res, 429, { ok: false, err: "demasiados streams abiertos en este dispositivo", code: "rate_limited" });
-      } else if (path === DEVICE_STREAM_PATH && auth.kind === "open") {
+        if (url.searchParams.has("host")) return replyJSON(res, 403, { ok: false, err: "los dispositivos no se reenvían a otro host", code: "not_federated" });
+        if (need && !auth.device.scopes.includes(need)) return replyJSON(res, 403, { ok: false, err: "este dispositivo no tiene permiso para eso", code: "scope_required", need });
+        if (TRACKED_STREAM_PATHS.has(path) && !trackDeviceStream(auth.device.id, res)) return replyJSON(res, 429, { ok: false, err: "demasiados streams abiertos en este dispositivo", code: "rate_limited" });
+      } else if (TRACKED_STREAM_PATHS.has(path) && auth.kind === "open") {
         trackAnonymousStream(res);
       }
       req.auth = auth;
@@ -3258,7 +3459,7 @@ const mainServer = createServer(async (req, res) => {
     }
     return serveStatic(req, res, path);
   } catch (e) {
-    sendJSON(res, 500, { ok: false, err: String(e) });
+    replyJSON(res, 500, { ok: false, err: String(e) });
   }
 });
 {

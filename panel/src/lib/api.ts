@@ -15,9 +15,10 @@ export interface PaneRef {
   turn?: number; // contador de turnos (solo terminales de Herdr)
   parentPaneId?: string; // terminal padre en Herdr (`hc:…`); mismo espacio de ids que paneId
   statusRule?: string;
-  statusSource?: "manifest" | "heuristic" | "herdr";
-  backend?: "herdr"; // ausente = tmux
-  killable?: boolean; // solo terminales de Herdr que abrió el panel (etiqueta mt3k.panel=1)
+  statusSource?: "manifest" | "heuristic" | "herdr" | "acp";
+  backend?: "herdr" | "acp"; // ausente = tmux
+  killable?: boolean; // terminales de Herdr que abrió el panel o chats ACP
+  resumable?: boolean; // chat ACP terminado que se puede reanudar con session/load
 }
 export type PaneEvent = string | { from: number; lines: string[] };
 export type AdapterCapability = { supported: boolean; reason?: string };
@@ -29,6 +30,7 @@ export interface AgentRow {
   id: string; name: string; online: boolean; running: boolean; launchable?: boolean; waiting?: boolean; host?: string;
   panes?: PaneRef[]; webPort?: number; webTls?: boolean; webOff?: boolean; url?: string; logo?: string;
   adapter?: string; adapterVersion?: number; capabilities?: AgentAdapterCapabilities;
+  acpChat?: boolean;
 }
 // unique key for an agent across federated hosts (same CLI can exist on several machines)
 export const agentKey = (a: Pick<AgentRow, "id" | "host">) => `${a.host ?? "local"}:${a.id}`;
@@ -272,3 +274,55 @@ export const fsDelete = (path: string, host?: string) =>
   jpost<{ ok: boolean; err?: string }>(`/api/fs/delete${hostQ(host)}`, { path });
 // read-only branch list for a pane's repo; null on any failure (the viewer then just has no branch links)
 export const getGitRefs = (cwd: string, host?: string) => jget<GitRefs>(`/api/git/refs?cwd=${encodeURIComponent(cwd)}${hostAmp(host)}`);
+
+// --- ACP chat sessions (OpenCode only) ---
+export interface AcpChatSummary {
+  id: string;
+  paneId: string;
+  backend: "acp";
+  cwd: string;
+  title: string;
+  label: string;
+  status: "working" | "blocked" | "idle" | "done";
+  statusSource: "acp";
+  ended: boolean;
+  resumable: boolean;
+  model: string;
+  mode: string;
+  effort: string;
+  createdAt: number;
+  updatedAt: number;
+  endedAt?: number;
+}
+
+export const listAcpChats = (host?: string) =>
+  jget<{ ok: boolean; available: boolean; chats: AcpChatSummary[] }>(`/api/chats${hostQ(host)}`);
+
+export const startAcpChat = (opts: { projectId?: string; cwd?: string; create?: boolean; host?: string }) => {
+  const { host, ...rest } = opts;
+  return jpost<{ ok: boolean; chat?: AcpChatSummary; err?: string; missingDir?: boolean }>(`/api/chat-start${hostQ(host)}`, rest);
+};
+
+export const resumeAcpChat = (id: string, host?: string) =>
+  jpost<{ ok: boolean; resumed?: boolean; alreadyLive?: boolean; chat?: AcpChatSummary; err?: string }>(`/api/chat-resume${hostQ(host)}`, { id });
+
+export const sendAcpPrompt = (id: string, text: string, host?: string) =>
+  jpost<{ ok: boolean; id?: string; err?: string }>(`/api/chat-prompt${hostQ(host)}`, { id, text });
+
+export const cancelAcpChat = (id: string, host?: string) =>
+  jpost<{ ok: boolean; active?: boolean; err?: string }>(`/api/chat-cancel${hostQ(host)}`, { id });
+
+export const answerAcpPermission = (id: string, requestId: string, optionId: string, host?: string) =>
+  jpost<{ ok: boolean; err?: string }>(`/api/chat-permission${hostQ(host)}`, { id, requestId, optionId });
+
+export const setAcpConfig = (id: string, configId: "model" | "mode" | "effort", value: string, host?: string) =>
+  jpost<{ ok: boolean; model?: string; mode?: string; effort?: string; err?: string }>(`/api/chat-config${hostQ(host)}`, { id, configId, value });
+
+export const closeAcpChat = (id: string, host?: string) =>
+  jpost<{ ok: boolean; err?: string }>(`/api/chat-close${hostQ(host)}`, { id });
+
+export const acpEventsUrl = (id: string, host?: string) => {
+  const t = getToken();
+  const tokenQ = t && !isDeviceToken(t) ? `&t=${encodeURIComponent(t)}` : "";
+  return `/api/chat-events?id=${encodeURIComponent(id)}${hostAmp(host)}${tokenQ}`;
+};

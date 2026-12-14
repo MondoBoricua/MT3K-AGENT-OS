@@ -1,0 +1,27 @@
+{
+  "description": "Pared-down translated event sequence derived from a real OpenCode v2.4.5 ACP turn (date command).",
+  "events": [
+    {
+      "type": "session",
+      "name": "OpenCode",
+      "version": "2.4.5",
+      "model": "zai-coding-plan/glm-5.3-flash",
+      "mode": "build",
+      "effort": "default",
+      "cwd": "/tmp/acp-spike-cwd",
+      "turnInProgress": false
+    },
+    { "type": "user", "text": "Run the shell command date and say what it printed" },
+    { "type": "turn", "state": "started" },
+    { "type": "title", "title": "Run the date command" },
+    { "type": "tool", "id": "call_292597a60b3341539932bd7f", "title": "shell", "kind": "execute", "status": "pending" },
+    { "type": "tool", "id": "call_292597a60b3341539932bd7f", "title": "date", "kind": "execute", "status": "in_progress", "command": "date" },
+    { "type": "tool", "id": "call_292597a60b3341539932bd7f", "status": "completed", "output": "Sun Dec 13 17:08:05 AST 2026\n" },
+    { "type": "thought-delta", "messageId": "msg_2713bf79f001kJV9qZ22cWK3e9:reasoning:0", "text": "Simple task - just report what date" },
+    { "type": "thought-delta", "messageId": "msg_2713bf79f001kJV9qZ22cWK3e9:reasoning:0", "text": " printed in one short sentence." },
+    { "type": "message-delta", "messageId": "msg_2713bf79f001kJV9qZ22cWK3e9", "text": "It printed `Sun Dec 13 17:08:05 AST 2026` —" },
+    { "type": "message-delta", "messageId": "msg_2713bf79f001kJV9qZ22cWK3e9", "text": " the current date and time." },
+    { "type": "usage", "used": 48085, "size": 1000000 },
+    { "type": "turn", "state": "ended", "stopReason": "end_turn" }
+  ]
+}
