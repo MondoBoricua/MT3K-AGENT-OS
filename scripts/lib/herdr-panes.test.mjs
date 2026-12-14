@@ -154,6 +154,58 @@ test("send/keys pasan por el adaptador; tecla no soportada no lo toca", async ()
   assert.equal(calls.keys.length, 1);
 });
 
+test("keys/send exitosos nudgan el SSE del mismo id; fallo de tecla no", async () => {
+  const { herdr, calls } = fakeHerdr({ sendResult: { ok: true } });
+  const p = createHerdrPanes({ findHc: () => "/x/hc", createHerdr: () => herdr, color: false });
+  await p.refresh();
+  const s = p.startStream({
+    id: "hc:t9",
+    tickMs: 5000,
+    minTickMs: 5000,
+    lineDiffs: false,
+    write: () => {},
+    end: () => {},
+  });
+  await new Promise((r) => setTimeout(r, 30));
+  const afterStart = calls.read.length;
+  await p.keys("hc:t9", "PageDown");
+  await new Promise((r) => setTimeout(r, 120));
+  assert.ok(calls.read.length > afterStart, "keys ok → lecturas nudgadas");
+  const beforeFail = calls.read.length;
+  await p.keys("hc:t9", "WheelUp");
+  await new Promise((r) => setTimeout(r, 80));
+  assert.equal(calls.read.length, beforeFail, "tecla inválida no nudge");
+  await p.send("hc:t9", "hola");
+  await new Promise((r) => setTimeout(r, 120));
+  assert.ok(calls.read.length > beforeFail, "send ok → nudge");
+  s.stop();
+  const frozen = calls.read.length;
+  await p.keys("hc:t9", "Escape");
+  await new Promise((r) => setTimeout(r, 400));
+  assert.equal(calls.read.length, frozen, "tras stop no queda stream en el registro");
+});
+
+test("nudge de keys no toca el stream de otro terminal", async () => {
+  const { herdr, calls } = fakeHerdr();
+  const p = createHerdrPanes({ findHc: () => "/x/hc", createHerdr: () => herdr, color: false });
+  await p.refresh();
+  const s = p.startStream({
+    id: "hc:t9",
+    tickMs: 8000,
+    minTickMs: 8000,
+    lineDiffs: false,
+    write: () => {},
+    end: () => {},
+  });
+  await new Promise((r) => setTimeout(r, 30));
+  const readsForStream = () => calls.read.filter(([id]) => id === "hc:t9").length;
+  const base = readsForStream();
+  await p.keys("hc:t4", "PageDown");
+  await new Promise((r) => setTimeout(r, 400));
+  assert.equal(readsForStream(), base, "otro id no nudga este SSE");
+  s.stop();
+});
+
 test("failure: bloqueado → 409, otro error → 500", () => {
   const p = createHerdrPanes({ enabled: false });
   assert.deepEqual(p.failure({ ok: false, err: "bloqueado: requiere a la persona" }), { status: 409, body: { ok: false, err: "bloqueado: requiere a la persona" } });

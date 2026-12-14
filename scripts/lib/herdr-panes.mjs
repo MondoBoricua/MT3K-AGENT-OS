@@ -5,7 +5,7 @@ import { createHerdrConn as realCreateConn } from "./herdr-conn.mjs";
 import { refineAgent } from "./herdr-agent.mjs";
 import { paintToAnsiLines } from "./herdr-paint.mjs";
 import { runWait } from "./wait-loop.mjs";
-import { startHerdrStream } from "./herdr-stream.mjs";
+import { createHerdrStreamRegistry, startHerdrStream } from "./herdr-stream.mjs";
 
 export { streamFrame, HERDR_STREAM_MIN_TICK_MS } from "./herdr-stream.mjs";
 
@@ -159,6 +159,7 @@ export function createHerdrPanes({
   let cache = { at: -Infinity, rows: [] };
   let loop = null; // el ÚNICO ciclo de consulta en curso (una sola `hc ls` a la vez); lo comparten todos los refresh()
   let generation = 0; // sube con cada invalidate(): una consulta de una generación anterior no escribe nada compartido
+  const streamRegistry = createHerdrStreamRegistry(); // SSE activos por id → nudge tras keys/send
 
   // Con MT3K_HERDR=0 ni se busca hc. Con hc ausente tampoco hay trabajo (se reintenta cada 30 s).
   function client() {
@@ -430,13 +431,17 @@ export function createHerdrPanes({
     },
     async send(id, text) {
       const h = client();
-      return h ? h.send(id, text) : { ok: false, err: "hc no disponible" };
+      const r = h ? await h.send(id, text) : { ok: false, err: "hc no disponible" };
+      if (r.ok) streamRegistry.nudge(id);
+      return r;
     },
     async keys(id, panelKey) {
       const args = herdrKeyArgs(panelKey);
       if (!args) return { ok: false, err: "tecla no permitida", status: 400 };
       const h = client();
-      return h ? h.keys(id, args) : { ok: false, err: "hc no disponible" };
+      const r = h ? await h.keys(id, args) : { ok: false, err: "hc no disponible" };
+      if (r.ok) streamRegistry.nudge(id);
+      return r;
     },
     async explain(id) {
       const row = find(id);
@@ -475,7 +480,7 @@ export function createHerdrPanes({
         now,
       });
     },
-    /** SSE: lee a ≥ 1 s; `gone` si el terminal desaparece de la lista o la lectura falla dos veces. */
-    startStream: (opts) => startHerdrStream({ has, view, ...opts }),
+      /** SSE: lee a ≥ 1 s; `gone` si el terminal desaparece de la lista o la lectura falla dos veces. */
+    startStream: (opts) => streamRegistry.wrap(opts.id, (onClose) => startHerdrStream({ has, view, onClose, ...opts })),
   };
 }

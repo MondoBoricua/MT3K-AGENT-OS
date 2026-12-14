@@ -3,7 +3,7 @@
 import { createHerdr9 as realCreateHerdr9 } from "./herdr9.mjs";
 import { findHerdrCli } from "./herdr.mjs";
 import { HERDR_LIST_TTL_MS, herdrFailure, mergeHerdrPanes } from "./herdr-panes.mjs";
-import { startHerdrStream } from "./herdr-stream.mjs";
+import { createHerdrStreamRegistry, startHerdrStream } from "./herdr-stream.mjs";
 import { runWait } from "./wait-loop.mjs";
 
 const FORCE_MIN_MS = 500;
@@ -43,6 +43,7 @@ export function createHerdr9Panes({
   let cache = { at: -Infinity, rows: [] };
   let loop = null;
   let generation = 0;
+  const streamRegistry = createHerdrStreamRegistry();
 
   // Con MT3K_HERDR=0 / MT3K_HERDR9=0 ni se busca la CLI; ausente se reintenta cada 30 s.
   function client() {
@@ -151,13 +152,17 @@ export function createHerdr9Panes({
     },
     async send(id, text) {
       const h = client();
-      return h ? h.send(id, text) : { ok: false, err: NA };
+      const r = h ? await h.send(id, text) : { ok: false, err: NA };
+      if (r.ok) streamRegistry.nudge(id);
+      return r;
     },
     async keys(id, panelKey) {
       const args = herdr9KeyArgs(panelKey);
       if (!args) return { ok: false, err: "tecla no permitida", status: 400 };
       const h = client();
-      return h ? h.keys(id, args) : { ok: false, err: NA };
+      const r = h ? await h.keys(id, args) : { ok: false, err: NA };
+      if (r.ok) streamRegistry.nudge(id);
+      return r;
     },
     async killTerminal(id, opts) {
       const h = client();
@@ -187,6 +192,6 @@ export function createHerdr9Panes({
         now,
       });
     },
-    startStream: (opts) => startHerdrStream({ has, view, ...opts }),
+    startStream: (opts) => streamRegistry.wrap(opts.id, (onClose) => startHerdrStream({ has, view, onClose, ...opts })),
   };
 }
