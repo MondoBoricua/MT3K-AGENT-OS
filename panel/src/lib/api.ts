@@ -329,10 +329,11 @@ export const acpEventsUrl = (id: string, host?: string) => {
 };
 
 // --- Herdr Core live terminal stream (local hc:<addr> only) ---
-export const paneLiveUrl = (paneId: string, mode: "observe" | "interactive") => {
+export const paneLiveUrl = (paneId: string, mode: "observe" | "interactive", images = false) => {
   const t = getToken();
   const tokenQ = t && !isDeviceToken(t) ? `&t=${encodeURIComponent(t)}` : "";
-  return `/api/pane-live?id=${encodeURIComponent(paneId)}&mode=${encodeURIComponent(mode)}${tokenQ}`;
+  const imagesQ = images ? "&images=1" : "";
+  return `/api/pane-live?id=${encodeURIComponent(paneId)}&mode=${encodeURIComponent(mode)}${imagesQ}${tokenQ}`;
 };
 
 export const sendLiveInput = (sid: string, dataB64: string) =>

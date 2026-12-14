@@ -24,7 +24,7 @@ import { useTerminalLinks } from "../lib/use-terminal-links";
 import { usePathPreview } from "../lib/use-path-preview";
 import { PathPreviewCard } from "./PathPreviewCard";
 
-import { useTermRenderer, useHerdrLive, TerminalBoundary, type TermRenderer } from "../lib/term-renderer";
+import { useTermRenderer, useHerdrLive, useKittyImages, TerminalBoundary, type TermRenderer } from "../lib/term-renderer";
 import { LIVE_SCROLLBACK, isLiveViewActive, shouldShowLiveFallback, shouldUseHerdrLive } from "../lib/pane-live";
 import { usePaneLive } from "../lib/use-pane-live";
 import type { XtermViewHandle } from "./XtermView";
@@ -90,6 +90,7 @@ export default function AgentTerminalSheet({ agent, initialPaneId, projects = []
   const fileRef = useRef<HTMLInputElement>(null); // hidden file input behind the 📎 button
   const [preference, setRenderer] = useTermRenderer();
   const [herdrLivePref] = useHerdrLive();
+  const [kittyImagesPref] = useKittyImages();
   const [failed, setFailed] = useState(false);
   const renderer: TermRenderer = failed ? "html" : preference;
   const previewRef = useRef<HTMLDivElement>(null);
@@ -265,6 +266,7 @@ export default function AgentTerminalSheet({ agent, initialPaneId, projects = []
     paneId: paneToWatch ?? null,
     enabled: liveEligible,
     canType,
+    images: kittyImagesPref && herdrLivePref,
   });
   const liveActive = isLiveViewActive(liveEligible, live.state);
   const showLiveFallback = shouldShowLiveFallback(liveEligible, live.state);

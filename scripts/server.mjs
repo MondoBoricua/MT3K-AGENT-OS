@@ -102,6 +102,7 @@ import { createKillTombstones } from "./lib/kill-tombstones.mjs";
 import { createLedgerStore } from "./lib/ledger-store.mjs";
 import { findHc, isHerdrId as isHcId } from "./lib/herdr.mjs";
 import { isHerdr9Id } from "./lib/herdr9.mjs";
+import { KITTY_FILTER_MODE } from "./lib/kitty-filter.mjs";
 import {
   LIVE_INPUT_MAX_BYTES,
   LIVE_MAX_SSE_BACKLOG_BYTES,
@@ -2727,10 +2728,19 @@ async function api(req, res, path) {
       const params = new URL(req.url, "http://x").searchParams;
       const paneId = params.get("id") || "";
       const mode = params.get("mode") || "observe";
+      const imagesParams = params.getAll("images");
+      if (imagesParams.length > 1) {
+        return sendChatJSON(res, 400, { ok: false, err: "images inválido (0 | 1)" });
+      }
+      const imagesParam = imagesParams.length === 1 ? imagesParams[0] : null;
       if (isAcpPaneId(paneId)) return sendChatJSON(res, 400, { ok: false, err: "sesión de chat ACP: usa /api/chat-events" });
       if (isHerdr9Id(paneId)) return sendChatJSON(res, 400, { ok: false, err: "terminal en vivo solo disponible para Herdr Core (hc:)" });
       if (!isHcId(paneId)) return sendChatJSON(res, 400, { ok: false, err: "terminal en vivo solo disponible para terminales locales hc:" });
       if (mode !== "observe" && mode !== "interactive") return sendChatJSON(res, 400, { ok: false, err: "mode inválido (observe | interactive)" });
+      if (imagesParam !== null && imagesParam !== "" && imagesParam !== "0" && imagesParam !== "1") {
+        return sendChatJSON(res, 400, { ok: false, err: "images inválido (0 | 1)" });
+      }
+      const kittyMode = imagesParam === "1" ? KITTY_FILTER_MODE.IMAGES : KITTY_FILTER_MODE.STRIP;
 
       const viewCap = requireCapability(SHELL_DEF, adapterEnv(), "view");
       if (!viewCap.ok) return sendChatJSON(res, viewCap.status, { ok: false, err: viewCap.err });
@@ -2760,6 +2770,7 @@ async function api(req, res, path) {
       const opened = await herdrAttach.openViewer({
         id: paneId,
         mode,
+        kittyMode,
         ownerKey,
         isAborted: () => clientGone || req.destroyed || res.writableEnded || res.destroyed,
         isSlow: () =>
@@ -2769,14 +2780,14 @@ async function api(req, res, path) {
         write: (chunk) => (res.writableEnded || res.destroyed ? false : res.write(chunk)),
         end: () => { try { res.end(); } catch { /* gone */ } },
         destroy: () => { try { res.destroy(); } catch { /* gone */ } },
-        onOpen: ({ sid, cols, rows, mode: m }) => {
+        onOpen: ({ sid, cols, rows, mode: m, images: imgs }) => {
           res.writeHead(200, {
             "content-type": "text/event-stream",
             "cache-control": "no-cache",
             connection: "keep-alive",
             "x-content-type-options": "nosniff",
           });
-          res.write(formatSseEvent("open", { sid, cols, rows, mode: m }));
+          res.write(formatSseEvent("open", { sid, cols, rows, mode: m, images: Boolean(imgs) }));
         },
       });
       if (!opened.ok) {

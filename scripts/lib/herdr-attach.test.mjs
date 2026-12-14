@@ -3,6 +3,8 @@ import assert from "node:assert/strict";
 import { EventEmitter } from "node:events";
 import { mkdtempSync, rmSync } from "node:fs";
 import { createServer as createNetServer } from "node:net";
+import { deflateSync } from "node:zlib";
+import { KITTY_FILTER_MODE } from "./kitty-filter.mjs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
@@ -943,4 +945,79 @@ test("Round 2 Security-2 follow-ups: timed-out expiry drops conn, atomic grid & 
   assert.equal(mgr.stats().connected, false, "expired unresolved timed-out attach must drop uncertain connection");
   assert.equal(mgr.stats().viewers, 0);
   void delayed;
+});
+
+test("herdr-attach images mode emits SSE image events (with dedupe) and rejects invalid kittyMode", async (t) => {
+  let attached = null;
+  const core = createFakeCore({
+    terminals: { t1: { cols: 80, rows: 24, state: "live" } },
+    initialData: Buffer.alloc(0),
+    onAttach: (a) => { attached = a; },
+  });
+  const mgr = createHerdrAttachManager({
+    connect: core.connect,
+    coalesceMs: 0,
+    keepaliveMs: 0,
+  });
+  t.after(() => mgr.closeAll());
+
+  const bad = await mgr.openViewer({
+    id: "hc:t1",
+    mode: "observe",
+    kittyMode: "bogus",
+    write: () => true,
+    end: () => {},
+  });
+  assert.equal(bad.ok, false);
+  assert.equal(bad.status, 400);
+
+  const chunks = [];
+  let openInfo = null;
+  const v = await mgr.openViewer({
+    id: "hc:t1",
+    mode: "observe",
+    kittyMode: KITTY_FILTER_MODE.IMAGES,
+    write: (s) => { chunks.push(s); return true; },
+    end: () => {},
+    onOpen: (info) => { openInfo = info; chunks.push(`event: open\ndata: ${JSON.stringify(info)}\n\n`); },
+  });
+  assert.equal(v.ok, true);
+  assert.equal(openInfo.images, true);
+
+  // Minimal 1x1 RGBA PNG
+  const ihdr = Buffer.from([0, 0, 0, 1, 0, 0, 0, 1, 8, 6, 0, 0, 0]);
+  const idat = deflateSync(Buffer.from([0, 255, 0, 0, 255]));
+  const chunk = (type, data) => {
+    const len = Buffer.alloc(4); len.writeUInt32BE(data.length, 0);
+    return Buffer.concat([len, Buffer.from(type, "ascii"), data, Buffer.alloc(4)]);
+  };
+  const png = Buffer.concat([
+    Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]),
+    chunk("IHDR", ihdr),
+    chunk("IDAT", idat),
+    chunk("IEND", Buffer.alloc(0)),
+  ]);
+  const b64 = png.toString("base64");
+  const payload = Buffer.from(
+    `\x1b_Ga=T,U=1,q=2,f=100,i=77,c=6,r=4,m=0;${b64}\x1b\\\x1b[38;2;0;0;77m\u{10EEEE}\u0305\u0305\x1b[39m`,
+    "utf8",
+  );
+  attached.pushToClient(encodeFrame(attached.channel, FRAME_KIND.DATA, payload));
+  attached.pushToClient(encodeFrame(attached.channel, FRAME_KIND.DATA, Buffer.from(`\x1b_Ga=T,U=1,q=2,f=100,i=77,c=6,r=4,m=0;${b64}\x1b\\`)));
+
+  const evs = parseSseChunks(chunks);
+  const imgEvs = evs.filter((e) => e.event === "image");
+  const dataEvs = evs.filter((e) => e.event === "data");
+  assert.equal(imgEvs.length, 2);
+  assert.equal(imgEvs[0].data.id, 77);
+  assert.equal(imgEvs[0].data.cols, 6);
+  assert.equal(imgEvs[0].data.rows, 4);
+  assert.equal(imgEvs[0].data.pngB64, b64);
+  assert.equal("pngB64" in imgEvs[1].data, false, "second identical frame must be deduped");
+  assert.equal(imgEvs[1].data.hash, imgEvs[0].data.hash);
+
+  const decodedText = dataEvs.map((e) => Buffer.from(e.data.b64, "base64").toString("utf8")).join("");
+  assert.equal(decodedText.includes("\x1b_G"), false, "APC must be stripped");
+  assert.equal(decodedText.includes("\u{10EEEE}\u0305\u0305"), true, "placeholder must be preserved in images mode");
+  v.detach();
 });

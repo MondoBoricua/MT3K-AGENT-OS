@@ -8,6 +8,7 @@
  * - cola acotada de bytes + resize (con coalescencia de resizes antes de montar)
  */
 import { KITTY_PLACEHOLDER_BLANK, createKittyPlaceholderFilter } from "./kitty-placeholder.ts";
+import type { KittyImageEvent } from "./kitty-images.ts";
 
 export const LIVE_SCROLLBACK = 5000;
 export const LIVE_QUEUE_MAX_BYTES = 4 * 1024 * 1024;
@@ -381,16 +382,20 @@ export type LiveByteSink = {
   write: (bytes: Uint8Array) => void;
   resize: (cols: number, rows: number) => void;
   reset: () => void;
+  image?: (ev: KittyImageEvent) => void;
 };
 
 type QueuedOp =
   | { kind: "data"; bytes: Uint8Array }
   | { kind: "resize"; cols: number; rows: number }
+  | { kind: "image"; ev: KittyImageEvent; bytes: number }
   | { kind: "reset" };
 
 export type LiveByteChannel = {
   pushRaw: (bytes: Uint8Array) => void;
   pushResize: (cols: number, rows: number) => void;
+  pushImage: (ev: KittyImageEvent) => void;
+  setBlankPlaceholders: (blank: boolean) => void;
   reset: () => void;
   attach: (sink: LiveByteSink) => () => void;
   size: () => { cols: number; rows: number };
@@ -406,7 +411,8 @@ export function createLiveByteChannel(opts?: {
   blankKittyPlaceholders?: boolean;
 }): LiveByteChannel {
   const maxQueuedBytes = opts?.maxQueuedBytes ?? LIVE_QUEUE_MAX_BYTES;
-  const filter = createKittyPlaceholderFilter({ enabled: opts?.blankKittyPlaceholders ?? KITTY_PLACEHOLDER_BLANK });
+  let blankEnabled = opts?.blankKittyPlaceholders ?? KITTY_PLACEHOLDER_BLANK;
+  let filter = createKittyPlaceholderFilter({ enabled: blankEnabled });
   let sink: LiveByteSink | null = null;
   let queue: QueuedOp[] = [];
   let queuedBytes = 0;
@@ -417,6 +423,7 @@ export function createLiveByteChannel(opts?: {
     while (queuedBytes > maxQueuedBytes && queue.length > 0) {
       const dropped = queue.shift();
       if (dropped?.kind === "data") queuedBytes -= dropped.bytes.length;
+      else if (dropped?.kind === "image") queuedBytes -= dropped.bytes;
     }
   }
 
@@ -448,6 +455,21 @@ export function createLiveByteChannel(opts?: {
         queue.push({ kind: "resize", cols, rows });
       }
     },
+    pushImage(ev: KittyImageEvent) {
+      if (sink) {
+        sink.image?.(ev);
+        return;
+      }
+      const bytes = !ev.paused && !("clear" in ev && ev.clear) && ev.pngB64 ? ev.pngB64.length : 64;
+      queue.push({ kind: "image", ev, bytes });
+      queuedBytes += bytes;
+      trimQueue();
+    },
+    setBlankPlaceholders(blank: boolean) {
+      if (blank === blankEnabled) return;
+      blankEnabled = blank;
+      filter = createKittyPlaceholderFilter({ enabled: blankEnabled });
+    },
     reset() {
       filter.reset();
       queue = [];
@@ -469,6 +491,7 @@ export function createLiveByteChannel(opts?: {
       for (const op of pending) {
         if (op.kind === "reset") nextSink.reset();
         else if (op.kind === "resize") nextSink.resize(op.cols, op.rows);
+        else if (op.kind === "image") nextSink.image?.(op.ev);
         else nextSink.write(op.bytes);
       }
       return () => {

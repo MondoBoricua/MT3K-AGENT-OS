@@ -590,10 +590,14 @@ export function createHerdrAttachManager({
 
     if (notifyReason !== null && !saturated && !viewerIsSlow(viewer)) {
       if (viewer.kittyFilter) {
-        const tail = viewer.kittyFilter.flush();
-        if (tail.length > 0) {
-          viewer.pendingChunks.push(tail);
-          viewer.pendingBytes += tail.length;
+        try {
+          const tail = viewer.kittyFilter.flush();
+          if (tail.length > 0) {
+            viewer.pendingChunks.push(tail);
+            viewer.pendingBytes += tail.length;
+          }
+        } catch {
+          callbackErrors += 1;
         }
       }
       flushViewerData(viewer, true);
@@ -663,8 +667,18 @@ export function createHerdrAttachManager({
       }
     }
 
-    const filtered = viewer.kittyFilter ? viewer.kittyFilter.push(payload) : payload;
-    if (filtered.length === 0) return;
+    let filtered = payload;
+    if (viewer.kittyFilter) {
+      try {
+        filtered = viewer.kittyFilter.push(payload);
+      } catch (err) {
+        callbackErrors += 1;
+        safeLog(`herdr-live-filter-error · ${viewer.id} · ${err?.message || "filter_error"}`);
+        cleanupViewer(viewer, { notifyReason: "filter_error", sendCoreClose: true });
+        return;
+      }
+    }
+    if (viewer.closed || filtered.length === 0) return;
 
     viewer.pendingChunks.push(filtered);
     viewer.pendingBytes += filtered.length;
@@ -1093,6 +1107,13 @@ export function createHerdrAttachManager({
     if (mode !== "observe" && mode !== "interactive") {
       return { ok: false, status: 400, err: "mode inválido (observe | interactive)" };
     }
+    if (
+      kittyMode !== KITTY_FILTER_MODE.STRIP &&
+      kittyMode !== KITTY_FILTER_MODE.IMAGES &&
+      kittyMode !== KITTY_FILTER_MODE.PASSTHROUGH
+    ) {
+      return { ok: false, status: 400, err: "kittyMode inválido (strip | images | passthrough)" };
+    }
     const address = addressOf(id);
     if (!address || !ADDRESS_RE.test(address)) {
       return { ok: false, status: 400, err: "terminal inválido" };
@@ -1177,16 +1198,29 @@ export function createHerdrAttachManager({
           isSlow,
           pendingChunks: [],
           pendingBytes: 0,
-          kittyFilter: createKittyFilter({ mode: kittyMode }),
+          kittyMode,
+          kittyFilter: null,
           flushTimer: null,
           keepaliveTimer: null,
           closed: false,
           inputHits: [],
         };
+        viewer.kittyFilter = createKittyFilter({
+          mode: kittyMode,
+          now,
+          onError: (stage) => safeLog(`herdr-live-kitty-fallback · ${viewer.id} · ${stage}`),
+          onImage:
+            kittyMode === KITTY_FILTER_MODE.IMAGES
+              ? (img) => {
+                  if (!viewer || viewer.closed) return;
+                  writeViewerEvent(viewer, "image", img);
+                }
+              : null,
+        });
         viewers.set(sid, viewer);
         c.channels.set(channel, viewer);
         // Emite cabeceras SSE y evento `open` síncronamente antes del primer DATA del mismo chunk.
-        onOpen?.({ sid, cols, rows, mode });
+        onOpen?.({ sid, cols, rows, mode, images: kittyMode === KITTY_FILTER_MODE.IMAGES });
         if (keepaliveMs > 0) {
           viewer.keepaliveTimer = trackTimer(
             setInterval(() => {

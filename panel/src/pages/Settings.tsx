@@ -6,7 +6,7 @@ import { fmt } from "../lib/ui";
 import { loadSoundSettings, saveSoundSettings, type SoundSettings } from "../lib/alert-sounds";
 import { playAlertSequence, unlockAudio } from "../lib/alert-audio";
 import { GLASS_MODES, getGlassMode, setGlassMode, type GlassMode } from "../lib/glass";
-import { useHerdrLive, useTermRenderer } from "../lib/term-renderer";
+import { useHerdrLive, useKittyImages, useTermRenderer } from "../lib/term-renderer";
 import { Devices } from "../components/Devices";
 
 const REFRESH_KEY = "mt3k.refreshMs";
@@ -28,6 +28,7 @@ export default function Settings({ manifest, onChanged }: { manifest: Manifest |
   const pickGlass = (mode: GlassMode) => { setGlassMode(mode); setGlass(mode); };
   const [termRenderer, setTermRenderer] = useTermRenderer();
   const [herdrLive, setHerdrLive] = useHerdrLive();
+  const [kittyImages, setKittyImages] = useKittyImages();
   const [refreshMs, setRefreshMs] = useState<number>(() => Number(localStorage.getItem(REFRESH_KEY) ?? 10000));
 
   // avisos sonoros (por dispositivo, se guardan al cambiar)
@@ -384,8 +385,18 @@ export default function Settings({ manifest, onChanged }: { manifest: Manifest |
               />
               <span>Terminal en vivo (Herdr)</span>
             </label>
+            <label className="mt-2.5 flex cursor-pointer items-center gap-2.5 text-sm text-white/85">
+              <input
+                type="checkbox"
+                checked={kittyImages}
+                disabled={!herdrLive}
+                onChange={(e) => setKittyImages(e.target.checked)}
+                className="accent-[oklch(62%_0.23_25)] disabled:opacity-40"
+              />
+              <span className={herdrLive ? "" : "opacity-50"}>Imágenes en el terminal</span>
+            </label>
             <p className="mt-1.5 text-xs text-white/45">
-              Conecta directo al stream de Herdr Core local en Espacios y pantalla completa. Si no está disponible o eliges html, vuelve a instantáneas.
+              Conecta directo al stream de Herdr Core local en Espacios y pantalla completa (incluyendo gráficos Kitty si están activos). Si no está disponible o eliges html, vuelve a instantáneas.
             </p>
           </div>
 

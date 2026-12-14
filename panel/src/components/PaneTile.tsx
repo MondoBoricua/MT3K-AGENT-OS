@@ -17,7 +17,7 @@ import { useTerminalLinks } from "../lib/use-terminal-links";
 import { usePathPreview } from "../lib/use-path-preview";
 import { PathPreviewCard } from "./PathPreviewCard";
 
-import { useTermRenderer, useHerdrLive, TerminalBoundary, type TermRenderer } from "../lib/term-renderer";
+import { useTermRenderer, useHerdrLive, useKittyImages, TerminalBoundary, type TermRenderer } from "../lib/term-renderer";
 import { LIVE_SCROLLBACK, isLiveViewActive, shouldShowLiveFallback, shouldUseHerdrLive } from "../lib/pane-live";
 import { usePaneLive } from "../lib/use-pane-live";
 import type { XtermViewHandle } from "./XtermView";
@@ -161,6 +161,7 @@ function TerminalPaneTile({ slotNumber, session, focused, tickMs, onFocus, onExp
   const termRef = useRef<HTMLPreElement>(null);
   const [preference] = useTermRenderer();
   const [herdrLivePref] = useHerdrLive();
+  const [kittyImagesPref] = useKittyImages();
   const [failed, setFailed] = useState(false);
   const renderer: TermRenderer = failed ? "html" : preference;
   const previewRef = useRef<HTMLDivElement>(null);
@@ -224,6 +225,7 @@ function TerminalPaneTile({ slotNumber, session, focused, tickMs, onFocus, onExp
     paneId: pane.paneId,
     enabled: liveEligible,
     canType,
+    images: kittyImagesPref && herdrLivePref,
   });
   const liveActive = isLiveViewActive(liveEligible, live.state);
   const showLiveFallback = shouldShowLiveFallback(liveEligible, live.state);

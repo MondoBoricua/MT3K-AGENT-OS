@@ -22,8 +22,9 @@ export function usePaneLive(opts: {
   paneId: string | null;
   enabled: boolean;
   canType: boolean;
+  images?: boolean;
 }) {
-  const { paneId, enabled, canType } = opts;
+  const { paneId, enabled, canType, images = false } = opts;
   const [state, dispatch] = useReducer(reduceLiveState, undefined, initialLiveState);
   const [retryNonce, setRetryNonce] = useState(0);
   const channelRef = useRef<LiveByteChannel | null>(null);
@@ -74,6 +75,7 @@ export function usePaneLive(opts: {
       sidRef.current = null;
       modeRef.current = "observe";
       cancelPendingInput();
+      channel.setBlankPlaceholders(true);
       channel.reset();
       dispatch({ type: "reset" });
       return;
@@ -89,6 +91,7 @@ export function usePaneLive(opts: {
     sidRef.current = null;
     modeRef.current = initialMode;
     cancelPendingInput();
+    channel.setBlankPlaceholders(!images);
     channel.reset();
     dispatch({ type: "start", mode: initialMode });
 
@@ -124,6 +127,26 @@ export function usePaneLive(opts: {
           channel.pushResize(cols, rows);
           dispatch({ type: "resize", cols, rows });
         }
+      } else if (event === "image") {
+        if (!images) return;
+        if (parsed.paused === true) {
+          channel.pushImage({ paused: true });
+          return;
+        }
+        const id = parsed.id;
+        if (typeof id === "number" && Number.isInteger(id) && id > 0 && id <= 0xffffffff) {
+          if (parsed.clear === true) {
+            channel.pushImage({ id, clear: true });
+            return;
+          }
+          const hash = parsed.hash;
+          if (typeof hash === "string" && hash.length > 0 && hash.length <= 64) {
+            const cols = typeof parsed.cols === "number" && Number.isInteger(parsed.cols) && parsed.cols >= 0 ? parsed.cols : 0;
+            const rows = typeof parsed.rows === "number" && Number.isInteger(parsed.rows) && parsed.rows >= 0 ? parsed.rows : 0;
+            const pngB64 = typeof parsed.pngB64 === "string" && parsed.pngB64.length > 0 ? parsed.pngB64 : undefined;
+            channel.pushImage(pngB64 ? { id, hash, cols, rows, pngB64 } : { id, hash, cols, rows });
+          }
+        }
       } else if (event === "close") {
         closedByServer = true;
         sidRef.current = null;
@@ -138,7 +161,7 @@ export function usePaneLive(opts: {
 
     const connectEventSource = (mode: LiveMode) => {
       if (!alive) return;
-      const src = new EventSource(paneLiveUrl(paneId, mode));
+      const src = new EventSource(paneLiveUrl(paneId, mode, images));
       es = src;
       src.addEventListener("open", (ev) => {
         if (ev instanceof MessageEvent && typeof ev.data === "string") {
@@ -153,6 +176,11 @@ export function usePaneLive(opts: {
       src.addEventListener("resize", (ev) => {
         if (ev instanceof MessageEvent && typeof ev.data === "string") {
           handleEvent("resize", ev.data);
+        }
+      });
+      src.addEventListener("image", (ev) => {
+        if (ev instanceof MessageEvent && typeof ev.data === "string") {
+          handleEvent("image", ev.data);
         }
       });
       src.addEventListener("close", (ev) => {
@@ -175,7 +203,7 @@ export function usePaneLive(opts: {
       const ac = new AbortController();
       abortCtrl = ac;
       try {
-        const res = await fetch(paneLiveUrl(paneId, mode), {
+        const res = await fetch(paneLiveUrl(paneId, mode, images), {
           headers: { ...authHeaders(), accept: "text/event-stream" },
           signal: ac.signal,
         });
@@ -246,7 +274,7 @@ export function usePaneLive(opts: {
       cancelPendingInput();
       channel.reset();
     };
-  }, [paneId, enabled, canType, retryNonce]);
+  }, [paneId, enabled, canType, images, retryNonce]);
 
   return {
     state,

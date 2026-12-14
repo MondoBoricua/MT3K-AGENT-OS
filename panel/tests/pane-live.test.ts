@@ -164,6 +164,33 @@ test("createLiveByteChannel coalesces consecutive queued resizes without flicker
   detach();
 });
 
+test("createLiveByteChannel queues image events before attach and toggles placeholder blanking dynamically", () => {
+  const ch = createLiveByteChannel({ maxQueuedBytes: 4096, blankKittyPlaceholders: true });
+  const enc = new TextEncoder();
+  const dec = new TextDecoder();
+
+  ch.setBlankPlaceholders(false);
+  ch.pushImage({ id: 7, hash: "abc", cols: 6, rows: 4, pngB64: "AAAA" });
+  ch.pushRaw(enc.encode("X\u{10EEEE}\u0305\u0305Y"));
+
+  const ops: string[] = [];
+  const detach = ch.attach({
+    write: (b) => ops.push(`W:${dec.decode(b)}`),
+    resize: (c, r) => ops.push(`R:${c}x${r}`),
+    image: (ev) => ops.push(ev.paused ? "IMG:PAUSED" : `IMG:${ev.id}:${ev.hash}`),
+    reset: () => ops.push("RESET"),
+  });
+  assert.deepEqual(ops, ["R:80x24", "IMG:7:abc", "W:X\u{10EEEE}\u0305\u0305Y"]);
+
+  ch.pushImage({ paused: true });
+  assert.equal(ops[ops.length - 1], "IMG:PAUSED");
+
+  ch.setBlankPlaceholders(true);
+  ch.pushRaw(enc.encode("Z\u{10EEEE}\u0305W"));
+  assert.equal(ops[ops.length - 1], "W:Z W");
+  detach();
+});
+
 test("computeLiveFontSize fits cols×rows in both axes, caps at A−/A+ maxFontPx, and floors at 8px desktop / 7px mobile", () => {
   assert.equal(liveMinFontPx(1440), LIVE_MIN_FONT_DESKTOP);
   assert.equal(liveMinFontPx(640), LIVE_MIN_FONT_DESKTOP);

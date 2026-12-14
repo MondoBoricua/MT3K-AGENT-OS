@@ -51,6 +51,31 @@ export function useHerdrLive() {
   return [useSyncExternalStore(subscribeHerdrLive, readHerdrLive, () => true), setHerdrLive] as const;
 }
 
+export const KITTY_IMAGES_PREF = "mt3k.kittyImages";
+const KITTY_IMAGES_CHANGE = "mt3k:kitty-images";
+export const parseKittyImages = (value: string | null): boolean => value !== "0" && value !== "false";
+let kittyImagesMemory: boolean | undefined;
+function readKittyImages(): boolean {
+  try { return kittyImagesMemory ?? parseKittyImages(localStorage.getItem(KITTY_IMAGES_PREF)); }
+  catch { return kittyImagesMemory ?? true; }
+}
+export function setKittyImages(enabled: boolean) {
+  try { localStorage.setItem(KITTY_IMAGES_PREF, enabled ? "1" : "0"); kittyImagesMemory = undefined; }
+  catch { kittyImagesMemory = enabled; }
+  window.dispatchEvent(new Event(KITTY_IMAGES_CHANGE));
+}
+function subscribeKittyImages(notify: () => void) {
+  const storage = (event: StorageEvent) => {
+    if (event.key === KITTY_IMAGES_PREF || event.key === null) { kittyImagesMemory = undefined; notify(); }
+  };
+  window.addEventListener(KITTY_IMAGES_CHANGE, notify);
+  window.addEventListener("storage", storage);
+  return () => { window.removeEventListener(KITTY_IMAGES_CHANGE, notify); window.removeEventListener("storage", storage); };
+}
+export function useKittyImages() {
+  return [useSyncExternalStore(subscribeKittyImages, readKittyImages, () => true), setKittyImages] as const;
+}
+
 /** Failure is local to this view; never overwrite the user's preference. */
 export class TerminalBoundary extends Component<{ children: ReactNode; onFailure: () => void }, { failed: boolean }> {
   state = { failed: false };

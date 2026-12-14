@@ -18,6 +18,19 @@ import {
   type LiveByteChannel,
   type ObserveLiveTouchMoveResult,
 } from "../lib/pane-live";
+import {
+  KITTY_CLIENT_IMAGE_CACHE_MAX,
+  KITTY_CLIENT_IMAGE_MAX_BYTES,
+  KITTY_CLIENT_IMAGE_MAX_DIM,
+  KITTY_CLIENT_IMAGE_META_MAX,
+  KITTY_CLIENT_MAX_DECODE_QUEUE,
+  KITTY_CLIENT_MAX_INFLIGHT_DECODES,
+  KITTY_PLACEHOLDER_STR,
+  createKittyClientStore,
+  isPureKittyPlaceholderText,
+  scanKittyPlaceholders,
+  type KittyPlacement,
+} from "../lib/kitty-images";
 import { snapshotLine, snapshotCols, trimTrailingSnapshotBlankLines, xtermFrame } from "../lib/xterm-frame";
 
 /** Imperativo pa'l botón 📋: selección de xterm o pantalla visible. */
@@ -87,12 +100,12 @@ const XtermView = forwardRef<XtermViewHandle, Props>(function XtermView(props, r
       const term = termApi.current;
       if (!term) return "";
       const picked = term.getSelection();
-      if (picked) return picked;
+      if (picked) return picked.replace(/\u{10EEEE}\p{M}*/gu, " ");
       const { viewportY } = term.buffer.active;
       const rows: string[] = [];
       for (let row = 0; row < term.rows; row++) {
         const bufLine = term.buffer.active.getLine(viewportY + row);
-        if (bufLine) rows.push(bufLine.translateToString(true).replace(/\s+$/g, ""));
+        if (bufLine) rows.push(bufLine.translateToString(true).replace(/\u{10EEEE}\p{M}*/gu, " ").replace(/\s+$/g, ""));
       }
       return rows.join("\n").replace(/\s+$/g, "");
     },
@@ -247,6 +260,7 @@ const XtermView = forwardRef<XtermViewHandle, Props>(function XtermView(props, r
             touchRowRemainder -= whole * rh;
             term.scrollLines(whole);
             publishViewportY();
+            scheduleOverlaySync(true);
           }
         };
         const onTouchEnd = () => {
@@ -276,6 +290,240 @@ const XtermView = forwardRef<XtermViewHandle, Props>(function XtermView(props, r
         let lastFitCols = -1;
         let lastFitRows = -1;
         let lastFitMax = -1;
+
+        // --- Capa de gráficos Kitty (solo modo en vivo) ---
+        type OverlayEntry = {
+          canvas: HTMLCanvasElement;
+          lastCss: string;
+          lastPixW: number;
+          lastPixH: number;
+          lastDpr: number;
+          lastHash: string | null;
+          lastBg: string;
+          lastOriginKey: string;
+        };
+        let overlayRoot: HTMLDivElement | null = null;
+        let overlayRaf = 0;
+        let overlayNeedsLayout = false;
+        let lastPlacements: KittyPlacement[] = [];
+        const overlayCanvases = new Map<string, OverlayEntry>();
+
+        const clearOverlays = () => {
+          lastPlacements = [];
+          for (const rec of overlayCanvases.values()) {
+            rec.canvas.remove();
+          }
+          overlayCanvases.clear();
+        };
+
+        const hidePlaceholderSpans = (screenEl: HTMLElement) => {
+          const rowsEl = screenEl.querySelector<HTMLElement>(".xterm-rows");
+          if (!rowsEl) return;
+          for (let r = 0; r < rowsEl.children.length; r++) {
+            const rowEl = rowsEl.children[r] as HTMLElement;
+            if (!rowEl.textContent || !rowEl.textContent.includes(KITTY_PLACEHOLDER_STR)) continue;
+            const spans = rowEl.children;
+            for (let s = 0; s < spans.length; s++) {
+              const span = spans[s] as HTMLElement;
+              const txt = span.textContent;
+              if (txt && isPureKittyPlaceholderText(txt)) {
+                span.style.color = "transparent";
+                span.style.textDecorationColor = "transparent";
+              }
+            }
+          }
+        };
+
+        const scheduleOverlaySync = (rescan = true) => {
+          if (disposed) return;
+          if (rescan) overlayNeedsLayout = true;
+          if (overlayRaf) return;
+          overlayRaf = requestAnimationFrame(() => {
+            overlayRaf = 0;
+            const doRescan = overlayNeedsLayout;
+            overlayNeedsLayout = false;
+            renderOverlays(doRescan);
+          });
+        };
+
+        const kittyStore = createKittyClientStore<ImageBitmap>({
+          maxEntries: KITTY_CLIENT_IMAGE_CACHE_MAX,
+          maxMeta: KITTY_CLIENT_IMAGE_META_MAX,
+          maxImageBytes: KITTY_CLIENT_IMAGE_MAX_BYTES,
+          maxImageDim: KITTY_CLIENT_IMAGE_MAX_DIM,
+          maxInflight: KITTY_CLIENT_MAX_INFLIGHT_DECODES,
+          maxQueue: KITTY_CLIENT_MAX_DECODE_QUEUE,
+          decode: async (bytes) => {
+            if (typeof createImageBitmap !== "function") return null;
+            const bmp = await createImageBitmap(new Blob([bytes.slice()], { type: "image/png" }));
+            if (
+              bmp.width < 1 ||
+              bmp.height < 1 ||
+              bmp.width > KITTY_CLIENT_IMAGE_MAX_DIM ||
+              bmp.height > KITTY_CLIENT_IMAGE_MAX_DIM
+            ) {
+              try { bmp.close(); } catch { /* ya cerrado */ }
+              return null;
+            }
+            return bmp;
+          },
+          onEvict: (bmp) => {
+            try { bmp.close(); } catch { /* ya cerrado */ }
+          },
+          onChange: () => {
+            scheduleOverlaySync(lastPlacements.length === 0);
+          },
+        });
+
+        // `rescan=true` re-escanea term.buffer.active (solo tras onRender/scroll/resize/fuente, nunca a mitad de CSI ?2026h);
+        // `rescan=false` repinta solo los bitmaps en las colocaciones ya comprometidas (frames de animación sin salto).
+        const renderOverlays = (rescan: boolean) => {
+          if (disposed) return;
+          const screenEl = el.querySelector<HTMLElement>(".xterm-screen");
+          if (!screenEl || term.cols <= 0 || term.rows <= 0) return;
+          const screenW = parseFloat(screenEl.style.width) || screenEl.offsetWidth;
+          const screenH = parseFloat(screenEl.style.height) || screenEl.offsetHeight;
+          if (!(screenW > 0) || !(screenH > 0)) return;
+          const cellW = screenW / term.cols;
+          const cellH = screenH / term.rows;
+          if (!(cellW > 0) || !(cellH > 0)) return;
+
+          const metaById = kittyStore.getMetaById();
+          let placements = lastPlacements;
+          if (rescan) {
+            const buf = term.buffer.active;
+            placements = scanKittyPlaceholders(
+              buf,
+              buf.viewportY,
+              term.rows,
+              term.cols,
+              metaById,
+              XTERM_THEME.background,
+            );
+            lastPlacements = placements;
+          }
+          if (placements.length === 0) {
+            if (overlayCanvases.size > 0) clearOverlays();
+            return;
+          }
+
+          hidePlaceholderSpans(screenEl);
+
+          if (!overlayRoot || overlayRoot.parentElement !== screenEl) {
+            overlayRoot?.remove();
+            overlayRoot = document.createElement("div");
+            overlayRoot.className = "mt3k-kitty-overlay";
+            overlayRoot.setAttribute("aria-hidden", "true");
+            Object.assign(overlayRoot.style, {
+              position: "absolute",
+              inset: "0",
+              pointerEvents: "none",
+              userSelect: "none",
+              overflow: "hidden",
+              zIndex: "3",
+            });
+            screenEl.appendChild(overlayRoot);
+          }
+
+          const dpr = Math.min(window.devicePixelRatio || 1, 3);
+          const paused = kittyStore.isPaused();
+          const seen = new Set<string>();
+
+          for (const p of placements) {
+            seen.add(p.key);
+            const visLeft = p.minCol * cellW;
+            const visTop = p.minRow * cellH;
+            const visW = (p.maxCol - p.minCol + 1) * cellW;
+            const visH = (p.maxRow - p.minRow + 1) * cellH;
+            const cssKey = `${visLeft.toFixed(2)},${visTop.toFixed(2)},${visW.toFixed(2)},${visH.toFixed(2)}`;
+
+            let rec = overlayCanvases.get(p.key);
+            if (!rec) {
+              const canvas = document.createElement("canvas");
+              canvas.dataset.kittyImage = String(p.imageId);
+              Object.assign(canvas.style, {
+                position: "absolute",
+                pointerEvents: "none",
+                userSelect: "none",
+                imageRendering: "pixelated",
+                display: "block",
+              });
+              overlayRoot.appendChild(canvas);
+              rec = {
+                canvas,
+                lastCss: "",
+                lastPixW: 0,
+                lastPixH: 0,
+                lastDpr: 0,
+                lastHash: null,
+                lastBg: "",
+                lastOriginKey: "",
+              };
+              overlayCanvases.set(p.key, rec);
+            }
+
+            if (rec.lastCss !== cssKey) {
+              rec.canvas.style.left = `${visLeft}px`;
+              rec.canvas.style.top = `${visTop}px`;
+              rec.canvas.style.width = `${visW}px`;
+              rec.canvas.style.height = `${visH}px`;
+              rec.lastCss = cssKey;
+            }
+
+            const pixW = Math.max(1, Math.round(visW * dpr));
+            const pixH = Math.max(1, Math.round(visH * dpr));
+            const meta = paused ? undefined : metaById.get(p.imageId);
+            const bmp = meta ? kittyStore.peekValue(meta.hash) : undefined;
+            const drawHash = bmp && meta ? meta.hash : null;
+            const originKey = `${p.originCol},${p.originRow},${p.minCol},${p.minRow},${p.totalCols},${p.totalRows}`;
+
+            if (
+              rec.lastPixW === pixW &&
+              rec.lastPixH === pixH &&
+              rec.lastDpr === dpr &&
+              rec.lastHash === drawHash &&
+              rec.lastBg === p.bgColor &&
+              rec.lastOriginKey === originKey
+            ) {
+              continue;
+            }
+
+            if (rec.canvas.width !== pixW) rec.canvas.width = pixW;
+            if (rec.canvas.height !== pixH) rec.canvas.height = pixH;
+            const ctx = rec.canvas.getContext("2d");
+            if (ctx) {
+              ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+              ctx.fillStyle = p.bgColor;
+              ctx.fillRect(0, 0, visW, visH);
+              if (bmp) {
+                const fullW = p.totalCols * cellW;
+                const fullH = p.totalRows * cellH;
+                const fullLeft = p.originCol * cellW;
+                const fullTop = p.originRow * cellH;
+                const scale = Math.min(fullW / bmp.width, fullH / bmp.height);
+                const drawW = bmp.width * scale;
+                const drawH = bmp.height * scale;
+                const offX = (fullW - drawW) / 2;
+                const offY = (fullH - drawH) / 2;
+                ctx.imageSmoothingEnabled = false;
+                ctx.drawImage(bmp, fullLeft - visLeft + offX, fullTop - visTop + offY, drawW, drawH);
+              }
+            }
+            rec.lastPixW = pixW;
+            rec.lastPixH = pixH;
+            rec.lastDpr = dpr;
+            rec.lastHash = drawHash;
+            rec.lastBg = p.bgColor;
+            rec.lastOriginKey = originKey;
+          }
+
+          for (const [k, rec] of overlayCanvases.entries()) {
+            if (!seen.has(k)) {
+              rec.canvas.remove();
+              overlayCanvases.delete(k);
+            }
+          }
+        };
 
         const lastNonEmptyViewportRow = () => {
           const buf = term.buffer.active;
@@ -331,6 +579,7 @@ const XtermView = forwardRef<XtermViewHandle, Props>(function XtermView(props, r
           if (term.options.fontSize !== px) {
             term.options.fontSize = px;
             term.refresh(0, term.rows - 1);
+            scheduleOverlaySync();
           }
           el.dataset.liveFont = String(px);
         };
@@ -405,6 +654,7 @@ const XtermView = forwardRef<XtermViewHandle, Props>(function XtermView(props, r
             const curMin = liveMinFontPx(Math.min(window.innerWidth, wrap.clientWidth));
             clampMeasuredOverflow(curMin);
             if (stickWrap && !term.getSelection()) followBottomInWrap();
+            scheduleOverlaySync();
           });
         };
 
@@ -436,7 +686,13 @@ const XtermView = forwardRef<XtermViewHandle, Props>(function XtermView(props, r
         };
 
         const scroll = term.onScroll(() => {
-          if (!disposed) latest.current.onScrolledUp?.(term.buffer.active.viewportY < term.buffer.active.baseY || isWrapScrolledUp());
+          if (!disposed) {
+            latest.current.onScrolledUp?.(term.buffer.active.viewportY < term.buffer.active.baseY || isWrapScrolledUp());
+            scheduleOverlaySync();
+          }
+        });
+        const renderDisp = term.onRender(() => {
+          if (!disposed) scheduleOverlaySync();
         });
         const dataDisp = term.onData((data) => {
           if (disposed) return;
@@ -468,8 +724,13 @@ const XtermView = forwardRef<XtermViewHandle, Props>(function XtermView(props, r
               syncLiveState();
             });
           },
+          image(ev) {
+            kittyStore.applyEvent(ev);
+          },
           reset() {
             if (disposed) return;
+            kittyStore.clear();
+            clearOverlays();
             term.reset();
             syncLiveState();
           },
@@ -503,6 +764,11 @@ const XtermView = forwardRef<XtermViewHandle, Props>(function XtermView(props, r
         cleanup = () => {
           disposed = true;
           if (fitRaf) cancelAnimationFrame(fitRaf);
+          if (overlayRaf) cancelAnimationFrame(overlayRaf);
+          clearOverlays();
+          overlayRoot?.remove();
+          overlayRoot = null;
+          kittyStore.dispose();
           termApi.current = null;
           liveCursorBottom.current = () => {};
           wrap.removeEventListener("scroll", onWrapScroll);
@@ -514,6 +780,7 @@ const XtermView = forwardRef<XtermViewHandle, Props>(function XtermView(props, r
           detachChannel();
           observer.disconnect();
           scroll.dispose();
+          renderDisp.dispose();
           dataDisp.dispose();
           binDisp.dispose();
           update.current = () => {};
