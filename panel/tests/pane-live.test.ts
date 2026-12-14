@@ -15,7 +15,9 @@ import {
   isLocalHcPaneId,
   isTerminalMouseReport,
   liveMinFontPx,
+  observeLiveTouchMove,
   observeWheelAction,
+  touchPixelsToScrollLines,
   reduceLiveState,
   shouldShowLiveFallback,
   shouldUseHerdrLive,
@@ -210,6 +212,44 @@ test("computeLiveFontSize fits cols×rows in both axes, caps at A−/A+ maxFontP
     computeLiveFontSize({ availW: 366, availH: 560, cols: 120, rows: 40, maxFontPx: 13, minFontPx: LIVE_MIN_FONT_MOBILE }),
     LIVE_MIN_FONT_MOBILE,
   );
+});
+
+test("observeLiveTouchMove prioritizes xterm scrollback over wrapper vertical pan and supports horizontal pan", () => {
+  assert.equal(
+    observeLiveTouchMove({
+      deltaX: 0,
+      deltaY: -18,
+      baseY: 200,
+      viewportY: 120,
+      wrapCanScrollVertically: true,
+      wrapCanScrollHorizontally: false,
+    }),
+    "xterm-scroll",
+  );
+  assert.equal(
+    observeLiveTouchMove({
+      deltaX: 0,
+      deltaY: -18,
+      baseY: 200,
+      viewportY: 0,
+      wrapCanScrollVertically: true,
+      wrapCanScrollHorizontally: false,
+    }),
+    "wrap-vertical",
+  );
+  assert.equal(
+    observeLiveTouchMove({
+      deltaX: -24,
+      deltaY: -4,
+      baseY: 0,
+      viewportY: 0,
+      wrapCanScrollVertically: false,
+      wrapCanScrollHorizontally: true,
+    }),
+    "wrap-horizontal",
+  );
+  assert.equal(touchPixelsToScrollLines(32, 16), 2);
+  assert.equal(touchPixelsToScrollLines(-32, 16), -2);
 });
 
 test("observeWheelAction handles both scrollback (baseY > 0) and alternate screen (baseY === 0) without posting input", () => {

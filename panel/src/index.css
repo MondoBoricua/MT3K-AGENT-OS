@@ -367,6 +367,8 @@ html {
   text-size-adjust: 100%;
 }
 button, [role="button"], a, select, label { touch-action: manipulation; }
+/* Terminal en vivo: pan horizontal nativo del wrapper; vertical lo maneja XtermView (scrollback). */
+.live-term-scroll { touch-action: pan-x pinch-zoom; -webkit-overflow-scrolling: touch; }
 button, [role="button"] { -webkit-user-select: none; user-select: none; }
 /* press snaps in, release eases back on the element's own transition (asymmetric timing) */
 :is(button, [role="button"], a):active { transition-duration: 0ms; }

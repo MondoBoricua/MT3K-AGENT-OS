@@ -12,8 +12,11 @@ import {
   computeLiveFontSize,
   isTerminalMouseReport,
   liveMinFontPx,
+  observeLiveTouchMove,
   observeWheelAction,
+  touchPixelsToScrollLines,
   type LiveByteChannel,
+  type ObserveLiveTouchMoveResult,
 } from "../lib/pane-live";
 import { snapshotLine, snapshotCols, trimTrailingSnapshotBlankLines, xtermFrame } from "../lib/xterm-frame";
 
@@ -177,6 +180,83 @@ const XtermView = forwardRef<XtermViewHandle, Props>(function XtermView(props, r
           if (lines !== 0) term.scrollLines(lines);
         };
         el.addEventListener("wheel", observeWheel, { capture: true, passive: false });
+        // En celular el wrapper con overflow robaba el gesto vertical; aquí enrutamos como la rueda pero con touch.
+        let touchAxis: ObserveLiveTouchMoveResult | null = null;
+        let touchLastX = 0;
+        let touchLastY = 0;
+        let touchRowRemainder = 0;
+        const publishViewportY = () => {
+          wrap.dataset.xtermViewportY = String(term.buffer.active.viewportY);
+          wrap.dataset.xtermBaseY = String(term.buffer.active.baseY);
+        };
+        const touchRowHeightPx = () => {
+          const screenEl = el.querySelector<HTMLElement>(".xterm-screen");
+          const curFont = typeof term.options.fontSize === "number" ? term.options.fontSize : initFont;
+          if (screenEl && term.rows > 0) return screenEl.offsetHeight / term.rows;
+          return curFont * lineRatio;
+        };
+        const onTouchStart = (event: TouchEvent) => {
+          if (event.touches.length !== 1) {
+            touchAxis = null;
+            return;
+          }
+          touchAxis = null;
+          touchRowRemainder = 0;
+          touchLastX = event.touches[0].clientX;
+          touchLastY = event.touches[0].clientY;
+        };
+        const onTouchMove = (event: TouchEvent) => {
+          if (event.touches.length !== 1) return;
+          const point = event.touches[0];
+          const dx = point.clientX - touchLastX;
+          const dy = point.clientY - touchLastY;
+          touchLastX = point.clientX;
+          touchLastY = point.clientY;
+          if (dx === 0 && dy === 0) return;
+          const wrapCanScrollVertically = wrap.scrollHeight > wrap.clientHeight + 2;
+          const wrapCanScrollHorizontally = wrap.scrollWidth > wrap.clientWidth + 2;
+          if (!touchAxis) {
+            touchAxis = observeLiveTouchMove({
+              deltaX: dx,
+              deltaY: dy,
+              baseY: term.buffer.active.baseY,
+              viewportY: term.buffer.active.viewportY,
+              wrapCanScrollVertically,
+              wrapCanScrollHorizontally,
+            });
+            if (touchAxis === "ignore") return;
+          }
+          event.preventDefault();
+          event.stopPropagation();
+          if (touchAxis === "wrap-horizontal") {
+            wrap.scrollLeft -= dx;
+            return;
+          }
+          if (touchAxis === "wrap-vertical") {
+            ignoringWrapScroll = true;
+            wrap.scrollTop -= dy;
+            ignoringWrapScroll = false;
+            onWrapScroll();
+            return;
+          }
+          stickWrap = false;
+          touchRowRemainder += dy;
+          const rh = touchRowHeightPx();
+          const whole = touchPixelsToScrollLines(touchRowRemainder, rh);
+          if (whole !== 0) {
+            touchRowRemainder -= whole * rh;
+            term.scrollLines(whole);
+            publishViewportY();
+          }
+        };
+        const onTouchEnd = () => {
+          touchAxis = null;
+          touchRowRemainder = 0;
+        };
+        wrap.addEventListener("touchstart", onTouchStart, { passive: true });
+        wrap.addEventListener("touchmove", onTouchMove, { passive: false });
+        wrap.addEventListener("touchend", onTouchEnd, { passive: true });
+        wrap.addEventListener("touchcancel", onTouchEnd, { passive: true });
         term.attachCustomWheelEventHandler((event) => {
           if (event.ctrlKey || event.metaKey) return false;
           if (!latest.current.live?.interactive && term.modes.mouseTrackingMode !== "none") return false;
@@ -343,6 +423,7 @@ const XtermView = forwardRef<XtermViewHandle, Props>(function XtermView(props, r
         const syncLiveState = () => {
           if (disposed) return;
           if (stickWrap && !term.getSelection()) followBottomInWrap();
+          publishViewportY();
           latest.current.onScrolledUp?.(term.buffer.active.viewportY < term.buffer.active.baseY || isWrapScrolledUp());
           const mouse = term.modes.mouseTrackingMode !== "none";
           const alt = term.buffer.active.type === "alternate";
@@ -425,6 +506,10 @@ const XtermView = forwardRef<XtermViewHandle, Props>(function XtermView(props, r
           termApi.current = null;
           liveCursorBottom.current = () => {};
           wrap.removeEventListener("scroll", onWrapScroll);
+          wrap.removeEventListener("touchstart", onTouchStart);
+          wrap.removeEventListener("touchmove", onTouchMove);
+          wrap.removeEventListener("touchend", onTouchEnd);
+          wrap.removeEventListener("touchcancel", onTouchEnd);
           el.removeEventListener("wheel", observeWheel, { capture: true });
           detachChannel();
           observer.disconnect();
@@ -665,7 +750,7 @@ const XtermView = forwardRef<XtermViewHandle, Props>(function XtermView(props, r
       ref={wrapper}
       onClick={props.onLinkClick}
       data-live={isLive ? "1" : undefined}
-      className={`flex-1 min-h-0 min-w-0 bg-black px-3 py-2 font-mono ${isLive ? "overflow-auto" : "overflow-x-auto overflow-y-hidden"}`}
+      className={`flex-1 min-h-0 min-w-0 bg-black px-3 py-2 font-mono ${isLive ? "live-term-scroll overflow-x-auto overflow-y-hidden overscroll-contain" : "overflow-x-auto overflow-y-hidden"}`}
     >
       <div ref={container} className={isLive ? "min-h-full min-w-full w-max" : "h-full w-full"} />
     </div>

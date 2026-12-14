@@ -82,6 +82,55 @@ export function observeWheelAction(input: ObserveWheelInput): "passthrough" | "x
   return input.wrapCanScrollVertically ? "wrap-scroll" : "xterm-scroll";
 }
 
+export type ObserveLiveTouchMoveInput = {
+  deltaX: number;
+  deltaY: number;
+  baseY: number;
+  viewportY: number;
+  /** True cuando el wrapper en vivo desborda en vertical (rejilla más alta que el hueco). */
+  wrapCanScrollVertically: boolean;
+  /** True cuando la rejilla escalada es más ancha que el contenedor. */
+  wrapCanScrollHorizontally: boolean;
+};
+
+export type ObserveLiveTouchMoveResult = "ignore" | "xterm-scroll" | "wrap-horizontal" | "wrap-vertical";
+
+const TOUCH_AXIS_DOMINANCE = 1.25;
+
+/**
+ * En móvil, el primer movimiento decide si el gesto mueve el scrollback de xterm
+ * (prioridad cuando hay historial) o desplaza el wrapper (pan horizontal de rejilla ancha,
+ * o vertical solo en el borde del scrollback cuando el wrapper aún puede rodar).
+ */
+export function observeLiveTouchMove(input: ObserveLiveTouchMoveInput): ObserveLiveTouchMoveResult {
+  const ax = Math.abs(input.deltaX);
+  const ay = Math.abs(input.deltaY);
+  if (ax < 2 && ay < 2) return "ignore";
+  if (ax > ay * TOUCH_AXIS_DOMINANCE && input.wrapCanScrollHorizontally) return "wrap-horizontal";
+  if (ay < 2) return "ignore";
+  const wheelLike = observeWheelAction({
+    interactive: false,
+    mouseTracking: true,
+    baseY: input.baseY,
+    viewportY: input.viewportY,
+    deltaY: input.deltaY,
+    wrapCanScrollVertically: input.wrapCanScrollVertically,
+  });
+  if (wheelLike === "xterm-scroll") return "xterm-scroll";
+  if (wheelLike === "wrap-scroll" && input.wrapCanScrollVertically) return "wrap-vertical";
+  if (input.baseY > 0) return "xterm-scroll";
+  return input.wrapCanScrollVertically ? "wrap-vertical" : "ignore";
+}
+
+/** Convierte píxeles verticales del dedo en líneas de scrollback (signo = mismo que deltaPx). */
+export function touchPixelsToScrollLines(deltaPx: number, rowHeightPx: number): number {
+  if (!Number.isFinite(deltaPx) || deltaPx === 0) return 0;
+  const rh = Number.isFinite(rowHeightPx) && rowHeightPx > 0 ? rowHeightPx : 16;
+  const raw = deltaPx / rh;
+  if (Math.abs(raw) < 0.15) return 0;
+  return Math.round(raw);
+}
+
 const HC_LOCAL_ID_RE = /^hc:t[0-9]{1,6}[a-z]?$/;
 
 export function isLocalHcPaneId(paneId?: string | null, host?: string | null): boolean {
