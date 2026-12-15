@@ -396,7 +396,7 @@ export default function Settings({ manifest, onChanged }: { manifest: Manifest |
               <span className={herdrLive ? "" : "opacity-50"}>Imágenes en el terminal</span>
             </label>
             <p className="mt-1.5 text-xs text-white/45">
-              Conecta directo al stream de Herdr Core local en Espacios y pantalla completa (incluyendo gráficos Kitty si están activos). Si no está disponible o eliges html, vuelve a instantáneas.
+              Conecta directo al stream de Herdr Core local en Espacios, Mosaico y pantalla completa (incluyendo gráficos Kitty si están activos). Si no está disponible o eliges html, vuelve a instantáneas.
             </p>
           </div>
 

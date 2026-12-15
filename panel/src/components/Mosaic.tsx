@@ -31,6 +31,8 @@ type Props = {
   onExpand: (agent: AgentRow, paneId: string) => void;
   onToast?: (text: string, live: boolean, ms?: number) => void;
   onOpenPath?: (path: string, host?: string) => void;
+  herdrLive?: boolean;
+  canType?: boolean;
 };
 
 const TONE_CLS = {
@@ -53,7 +55,7 @@ export default function Mosaic(props: Props) {
   return <MosaicBody {...props} />;
 }
 
-function MosaicBody({ sessions, onClose, onExpand, onToast, onOpenPath }: Props) {
+function MosaicBody({ sessions, onClose, onExpand, onToast, onOpenPath, herdrLive = false, canType = true }: Props) {
   const [slots, setSlots] = useState<(Session | null)[]>(() => resolveSlots(loadLastSlots(), sessions));
   const [focus, setFocus] = useState<number | null>(() => {
     const initial = resolveSlots(loadLastSlots(), sessions);
@@ -336,6 +338,9 @@ function MosaicBody({ sessions, onClose, onExpand, onToast, onOpenPath }: Props)
               onRemove={() => removeSlot(idx)}
               onToast={onToast}
               onOpenPath={onOpenPath}
+              allowLive
+              serverLive={herdrLive}
+              canType={canType}
             />
           ) : (
             <div

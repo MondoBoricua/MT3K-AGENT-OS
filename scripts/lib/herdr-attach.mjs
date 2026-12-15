@@ -3,7 +3,7 @@
 // Windows: fallback a `hc connect` hijo con guarda `locateCore`.
 // Nunca envía FOCUS ni FACTS; RESIZE solo se envía si el visor interactivo abrió explícitamente con `fit:true`.
 import { spawn as nodeSpawn } from "node:child_process";
-import { randomUUID } from "node:crypto";
+import { randomBytes, randomUUID } from "node:crypto";
 import { connect as netConnect } from "node:net";
 import { addressOf, coreSocketCandidates, isHerdrId, locateHcCore, probeUnixSocket } from "./herdr.mjs";
 import { KITTY_FILTER_MODE, createKittyFilter } from "./kitty-filter.mjs";
@@ -44,6 +44,11 @@ export const LIVE_FIT_MIN_COLS = 20;
 export const LIVE_FIT_MAX_COLS = 300;
 export const LIVE_FIT_MIN_ROWS = 8;
 export const LIVE_FIT_MAX_ROWS = 200;
+export const LIVE_HEADLESS_COLS = 200;
+export const LIVE_HEADLESS_ROWS = 120;
+export const LIVE_AUTO_FIT_GRANT_TTL_MS = 60_000;
+export const LIVE_AUTO_FIT_GRANTS_MAX = 256;
+export const LIVE_AUTO_FIT_TOKEN_BYTES = 16;
 export const LIVE_RESIZE_MIN_INTERVAL_MS = 150;
 export const LIVE_RESIZE_MAX_BODY_BYTES = 1024;
 export const LIVE_FIT_RESTORE_TIMEOUT_MS = 500;
@@ -58,6 +63,7 @@ export const LIVE_CLOSE_REASON_MAX_CHARS = 64;
 export const LIVE_CLOSE_SIGNAL_MAX_CHARS = 32;
 
 const ADDRESS_RE = /^t[0-9]{1,6}[a-z]?$/;
+const AUTO_FIT_TOKEN_RE = /^[a-f0-9]{32}$/;
 const ALLOWED_RPC_METHODS = new Set(["hello", "terminal.get", "terminal.attach"]);
 const BASE64_RE = /^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/;
 const TERMINAL_ENDED_REASONS = new Set([
@@ -83,6 +89,16 @@ export function isValidFitDims(cols, rows) {
     rows >= LIVE_FIT_MIN_ROWS &&
     rows <= LIVE_FIT_MAX_ROWS
   );
+}
+
+/** Tamaño "sin cabeza" de herdr-core cuando ningún visor interactivo controla la terminal. */
+export function isHeadlessSize(cols, rows) {
+  return cols === LIVE_HEADLESS_COLS && rows === LIVE_HEADLESS_ROWS;
+}
+
+/** Valida formato y longitud del token opaco de reconexión automática (`?fit=1&auto=<token>`). */
+export function isValidAutoFitToken(token) {
+  return typeof token === "string" && AUTO_FIT_TOKEN_RE.test(token);
 }
 
 export function encodeResizePayload(cols, rows) {
@@ -489,6 +505,7 @@ export function createHerdrAttachManager({
   fitRestoreTimeoutMs = LIVE_FIT_RESTORE_TIMEOUT_MS,
   fitRestorePollMs = LIVE_FIT_RESTORE_POLL_MS,
   fitRestoreGraceMs = LIVE_FIT_RESTORE_GRACE_MS,
+  autoFitGrantTtlMs = LIVE_AUTO_FIT_GRANT_TTL_MS,
   log = () => {},
 } = {}) {
   let closed = false;
@@ -504,6 +521,7 @@ export function createHerdrAttachManager({
   let callbackErrors = 0;
   const viewers = new Map(); // sid -> viewer
   const fitByTerminal = new Map(); // address -> { activeViewers: Map<viewer, {cols,rows}>, streakSizes: Set<string>, streakOverflowed: boolean, lastClosedAt }
+  const autoFitGrants = new Map(); // address -> { token, holderSid, ownerKey, expiresAt }
   const timers = new Set();
   const sleepResolvers = new Set();
 
@@ -533,6 +551,81 @@ export function createHerdrAttachManager({
 
   function fitSizeKey(cols, rows) {
     return `${cols}x${rows}`;
+  }
+
+  function hasOtherFitViewer(address, excludeSid = null) {
+    for (const v of viewers.values()) {
+      if (!v.closed && v.address === address && v.fit === true && v.sid !== excludeSid) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  function isGrantHolderAlive(rec) {
+    if (!rec?.holderSid) return false;
+    const holder = viewers.get(rec.holderSid);
+    return Boolean(holder && !holder.closed);
+  }
+
+  /** Limpieza de memoria para concesiones huérfanas (su titular ya cerró y pasó el TTL). */
+  function pruneExpiredAutoFitGrants() {
+    const t = now();
+    for (const [addr, rec] of autoFitGrants.entries()) {
+      if (!isGrantHolderAlive(rec) && rec.expiresAt <= t) {
+        autoFitGrants.delete(addr);
+      }
+    }
+  }
+
+  /**
+   * Concesión atómica por terminal al otorgar `headless: true`:
+   * - Si el titular vigente sigue conectado → null (el segundo visor recibe `headless: false`).
+   * - Si el titular ya cerró sin reconectar → emite un token NUEVO que invalida el anterior.
+   */
+  function claimAutoFitGrant(address, holderSid, ownerKey) {
+    pruneExpiredAutoFitGrants();
+    const existing = autoFitGrants.get(address);
+    if (existing && isGrantHolderAlive(existing)) {
+      return null;
+    }
+    if (!existing && autoFitGrants.size >= LIVE_AUTO_FIT_GRANTS_MAX) {
+      let evicted = false;
+      for (const [addr, rec] of autoFitGrants.entries()) {
+        if (!isGrantHolderAlive(rec)) {
+          autoFitGrants.delete(addr);
+          evicted = true;
+          break;
+        }
+      }
+      if (!evicted) return null;
+    }
+    const token = randomBytes(LIVE_AUTO_FIT_TOKEN_BYTES).toString("hex");
+    const ttl = Math.max(1, autoFitGrantTtlMs);
+    autoFitGrants.set(address, { token, holderSid, ownerKey, expiresAt: now() + ttl });
+    return token;
+  }
+
+  function matchesAutoFitGrant(address, token, ownerKey) {
+    pruneExpiredAutoFitGrants();
+    const rec = autoFitGrants.get(address);
+    if (!rec) return false;
+    if (rec.token !== token || rec.ownerKey !== ownerKey) return false;
+    return isGrantHolderAlive(rec) || rec.expiresAt > now();
+  }
+
+  function consumeAutoFitGrant(address, token, ownerKey) {
+    if (!matchesAutoFitGrant(address, token, ownerKey)) return false;
+    autoFitGrants.delete(address);
+    return true;
+  }
+
+  function releaseAutoFitGrant(address, holderSid = null) {
+    const rec = autoFitGrants.get(address);
+    if (!rec) return;
+    if (holderSid === null || rec.holderSid === holderSid) {
+      autoFitGrants.delete(address);
+    }
   }
 
   function pruneStaleFitEntries() {
@@ -714,6 +807,20 @@ export function createHerdrAttachManager({
     viewer.resizeTimer = null;
     viewer.pendingResize = null;
     releaseFitViewer(viewer);
+    if (
+      viewer.fit ||
+      saturated ||
+      terminalEnded ||
+      notifyReason === "core_disconnected" ||
+      notifyReason === "server_shutdown"
+    ) {
+      releaseAutoFitGrant(viewer.address, viewer.fit ? null : viewer.sid);
+    } else {
+      const rec = autoFitGrants.get(viewer.address);
+      if (rec && rec.holderSid === viewer.sid) {
+        rec.expiresAt = now() + Math.max(1, autoFitGrantTtlMs);
+      }
+    }
     viewers.delete(viewer.sid);
     if (viewer.conn && viewer.channel !== null) {
       viewer.conn.channels.delete(viewer.channel);
@@ -866,6 +973,7 @@ export function createHerdrAttachManager({
     }
     c.channels.clear();
     fitByTerminal.clear();
+    autoFitGrants.clear();
     wakePendingSleeps();
     c.decoder.reset();
     try {
@@ -1229,6 +1337,7 @@ export function createHerdrAttachManager({
     kittyMode = KITTY_FILTER_MODE.STRIP,
     ownerKey = "owner",
     fit = false,
+    autoFitToken = null,
     write,
     end,
     destroy = null,
@@ -1250,6 +1359,15 @@ export function createHerdrAttachManager({
     }
     if (fit === true && mode !== "interactive") {
       return { ok: false, status: 400, err: "fit solo está disponible en modo interactive" };
+    }
+    const requestedAutoToken = autoFitToken === undefined ? null : autoFitToken;
+    if (requestedAutoToken !== null) {
+      if (!isValidAutoFitToken(requestedAutoToken)) {
+        return { ok: false, status: 400, err: "auto inválido" };
+      }
+      if (fit !== true || mode !== "interactive") {
+        return { ok: false, status: 400, err: "auto solo está disponible con fit=1 en modo interactive" };
+      }
     }
     if (
       kittyMode !== KITTY_FILTER_MODE.STRIP &&
@@ -1286,11 +1404,19 @@ export function createHerdrAttachManager({
       }
 
       // Coordinación por terminal: un attach normal (sin fit) nunca debe fijar una geometría temporal de fit.
+      // Si llega un auto-fit con token obsoleto/inválido, degrada antes de coordinar para no pisar a nadie.
       pruneStaleFitEntries();
+      const autoTokenPrecheckOk =
+        requestedAutoToken === null
+          ? true
+          : !hasOtherFitViewer(address) &&
+            isHeadlessSize(sz.cols, sz.rows) &&
+            matchesAutoFitGrant(address, requestedAutoToken, ownerKey);
+      const wantFit = fit === true && autoTokenPrecheckOk;
       let effectiveMode = mode;
       let observeReason = null;
       const fitEntry = fitByTerminal.get(address);
-      if (fit === false && effectiveMode === "interactive" && fitEntry) {
+      if (wantFit === false && effectiveMode === "interactive" && fitEntry) {
         if (fitEntry.activeViewers.size > 0) {
           effectiveMode = "observe";
           observeReason = "fit_active";
@@ -1332,7 +1458,7 @@ export function createHerdrAttachManager({
       }
 
       const observe = effectiveMode !== "interactive";
-      const useFit = fit === true && !observe;
+      const useFit = wantFit === true && !observe;
       // El GET nunca cambia geometría: siempre adjunta con el tamaño actual del terminal;
       // el tamaño de fit se aplica únicamente mediante POST /api/pane-live-resize.
       const attachCols = sz.cols;
@@ -1348,6 +1474,7 @@ export function createHerdrAttachManager({
       };
 
       let viewer = null;
+      let abortedDuringAttach = false;
       const attached = await rpcCall(c, "terminal.attach", attachParams, (reply) => {
         const channel = reply?.channel;
         if (!Number.isInteger(channel) || channel < 1 || channel > 0xffffffff) {
@@ -1361,6 +1488,7 @@ export function createHerdrAttachManager({
           throw err;
         }
         if (isAborted()) {
+          abortedDuringAttach = true;
           sendCoreChannelClose(c, channel);
           return;
         }
@@ -1377,13 +1505,45 @@ export function createHerdrAttachManager({
         const cols = hasAttachPair ? reply.terminal.cols : attachCols;
         const rows = hasAttachPair ? reply.terminal.rows : attachRows;
         const sid = randomUUID();
+        let grantedFit = false;
+        let headless = false;
+        let issuedAutoFitToken = null;
+        if (useFit) {
+          if (requestedAutoToken !== null) {
+            // Reconexión automática: solo concede fit si el token sigue vigente y lo consume atómicamente.
+            if (!hasOtherFitViewer(address, sid) && isHeadlessSize(cols, rows)) {
+              grantedFit = consumeAutoFitGrant(address, requestedAutoToken, ownerKey);
+            }
+            headless = grantedFit;
+          } else {
+            // Ajuste manual (`fit=1` sin `auto`): igual que antes; invalida cualquier concesión automática pendiente.
+            releaseAutoFitGrant(address);
+            grantedFit = true;
+            headless =
+              effectiveMode === "interactive" &&
+              !observeReason &&
+              !hasOtherFitViewer(address, sid) &&
+              isHeadlessSize(cols, rows);
+          }
+        } else if (
+          requestedAutoToken === null &&
+          effectiveMode === "interactive" &&
+          !observeReason &&
+          !hasOtherFitViewer(address, sid) &&
+          isHeadlessSize(cols, rows)
+        ) {
+          issuedAutoFitToken = claimAutoFitGrant(address, sid, ownerKey);
+          headless = issuedAutoFitToken !== null;
+        }
         viewer = {
           sid,
           id,
           address,
           mode: effectiveMode,
           observeReason,
-          fit: useFit,
+          fit: grantedFit,
+          headless,
+          autoFitToken: issuedAutoFitToken,
           fitResized: false,
           ownerKey,
           conn: c,
@@ -1427,7 +1587,9 @@ export function createHerdrAttachManager({
           rows,
           mode: effectiveMode,
           images: kittyMode === KITTY_FILTER_MODE.IMAGES,
-          fit: useFit,
+          fit: grantedFit,
+          headless,
+          ...(issuedAutoFitToken ? { autoFitToken: issuedAutoFitToken } : {}),
           ...(observeReason ? { observeReason } : {}),
         };
         onOpen?.(openPayload);
@@ -1455,7 +1617,13 @@ export function createHerdrAttachManager({
       });
 
       if (!attached.ok || !viewer) {
-        if (viewer && !viewer.closed) cleanupViewer(viewer, { sendCoreClose: true });
+        if (viewer) {
+          releaseAutoFitGrant(address, viewer.sid);
+          if (!viewer.closed) cleanupViewer(viewer, { sendCoreClose: true });
+        }
+        if (abortedDuringAttach || isAborted()) {
+          return { ok: false, status: 499, err: "cliente desconectado" };
+        }
         return {
           ok: false,
           status: attached.status || 502,
@@ -1471,6 +1639,8 @@ export function createHerdrAttachManager({
         rows: viewer.rows,
         mode: viewer.mode,
         fit: viewer.fit,
+        headless: viewer.headless,
+        ...(viewer.autoFitToken ? { autoFitToken: viewer.autoFitToken } : {}),
         ...(viewer.observeReason ? { observeReason: viewer.observeReason } : {}),
         detach: () => detach(sid),
       };
@@ -1634,6 +1804,7 @@ export function createHerdrAttachManager({
       cleanupViewer(viewer, { notifyReason: "server_shutdown", terminalEnded: false, sendCoreClose: true });
     }
     fitByTerminal.clear();
+    autoFitGrants.clear();
     wakePendingSleeps();
     if (conn) {
       failConn(conn, "server_shutdown", true);
@@ -1655,6 +1826,7 @@ export function createHerdrAttachManager({
       channels: conn?.channels.size ?? 0,
       closingChannels: conn?.closingChannels.size ?? 0,
       timedOutAttaches: conn?.timedOutAttaches.size ?? 0,
+      autoFitGrants: [...autoFitGrants.values()].filter((r) => isGrantHolderAlive(r) || r.expiresAt > now()).length,
       failures,
       retryAt,
       timers: timers.size,

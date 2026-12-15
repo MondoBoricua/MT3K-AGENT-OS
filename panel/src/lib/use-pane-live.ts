@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useReducer, useRef, useState } from "react";
 import { authHeaders, isDeviceToken, paneLiveUrl, sendLiveInput, sendLiveResize } from "./api";
-import { clampLiveFitSize, shouldDisableFitOnOpen, shouldDisableFitOnResizeStatus } from "./live-fit";
+import { clampLiveFitSize, isValidAutoFitToken, shouldDisableFitOnOpen, shouldDisableFitOnResizeStatus } from "./live-fit";
 import {
   createLiveByteChannel,
   createNamedSseParser,
@@ -12,6 +12,18 @@ import {
   type LiveByteChannel,
   type LiveMode,
 } from "./pane-live";
+
+export type LiveOpenEvent = {
+  sid: string;
+  cols: number;
+  rows: number;
+  mode: LiveMode;
+  fit: boolean;
+  observeReason: string | null;
+  headless: boolean | null;
+  autoFitToken: string | null;
+  requestedFit: boolean;
+};
 
 /**
  * Conecta por SSE a /api/pane-live?id=hc:<addr>&mode=observe|interactive.
@@ -25,9 +37,11 @@ export function usePaneLive(opts: {
   canType: boolean;
   images?: boolean;
   fit?: boolean;
+  autoFitToken?: string | null;
+  onOpen?: (ev: LiveOpenEvent) => void;
   onFitRejected?: () => void;
 }) {
-  const { paneId, enabled, canType, images = false, fit = false, onFitRejected } = opts;
+  const { paneId, enabled, canType, images = false, fit = false, autoFitToken = null, onOpen, onFitRejected } = opts;
   const [state, dispatch] = useReducer(reduceLiveState, undefined, initialLiveState);
   const [retryNonce, setRetryNonce] = useState(0);
   const channelRef = useRef<LiveByteChannel | null>(null);
@@ -36,11 +50,14 @@ export function usePaneLive(opts: {
   const sidRef = useRef<string | null>(null);
   const modeRef = useRef<LiveMode>("observe");
   const fitRef = useRef<boolean>(false);
-  const prevConnRef = useRef<{ enabled: boolean; paneId: string | null; fit: boolean }>({
+  const prevConnRef = useRef<{ enabled: boolean; paneId: string | null; fit: boolean; autoFitToken: string | null }>({
     enabled: false,
     paneId: null,
     fit: false,
+    autoFitToken: null,
   });
+  const onOpenRef = useRef(onOpen);
+  onOpenRef.current = onOpen;
   const onFitRejectedRef = useRef(onFitRejected);
   onFitRejectedRef.current = onFitRejected;
   const pendingInputRef = useRef("");
@@ -97,10 +114,19 @@ export function usePaneLive(opts: {
 
     const prevConn = prevConnRef.current;
     const effectiveFit = Boolean(fit && canType);
+    const effectiveAutoToken = effectiveFit && isValidAutoFitToken(autoFitToken) ? autoFitToken : null;
     const preserveLive = Boolean(
-      prevConn.enabled && enabled && prevConn.paneId === paneId && prevConn.fit !== effectiveFit,
+      prevConn.enabled &&
+        enabled &&
+        prevConn.paneId === paneId &&
+        (prevConn.fit !== effectiveFit || prevConn.autoFitToken !== effectiveAutoToken),
     );
-    prevConnRef.current = { enabled, paneId: enabled ? paneId : null, fit: Boolean(enabled && effectiveFit) };
+    prevConnRef.current = {
+      enabled,
+      paneId: enabled ? paneId : null,
+      fit: Boolean(enabled && effectiveFit),
+      autoFitToken: enabled ? effectiveAutoToken : null,
+    };
 
     if (!enabled || !paneId) {
       sidRef.current = null;
@@ -115,6 +141,7 @@ export function usePaneLive(opts: {
 
     let alive = true;
     let closedByServer = false;
+    let handledOpen = false;
     let painted = false;
     let needsResetOnOpen = preserveLive;
     let es: EventSource | null = null;
@@ -138,17 +165,33 @@ export function usePaneLive(opts: {
         return;
       }
       if (event === "open") {
+        if (handledOpen) return;
+        handledOpen = true;
         const sid = typeof parsed.sid === "string" ? parsed.sid : "";
         const cols = typeof parsed.cols === "number" ? parsed.cols : 80;
         const rows = typeof parsed.rows === "number" ? parsed.rows : 24;
         const mode: LiveMode = parsed.mode === "interactive" ? "interactive" : "observe";
         const openedFit = mode === "interactive" && parsed.fit === true;
         const observeReason = typeof parsed.observeReason === "string" ? parsed.observeReason : null;
+        const headless = typeof parsed.headless === "boolean" ? parsed.headless : null;
+        const openedAutoFitToken = isValidAutoFitToken(parsed.autoFitToken) ? parsed.autoFitToken : null;
         sidRef.current = sid || null;
         modeRef.current = mode;
         fitRef.current = openedFit;
         if (shouldDisableFitOnOpen({ requestedFit: effectiveFit, openedFit, openedMode: mode })) {
           onFitRejectedRef.current?.();
+        } else {
+          onOpenRef.current?.({
+            sid,
+            cols,
+            rows,
+            mode,
+            fit: openedFit,
+            observeReason,
+            headless,
+            autoFitToken: openedAutoFitToken,
+            requestedFit: effectiveFit,
+          });
         }
         if (needsResetOnOpen) {
           needsResetOnOpen = false;
@@ -205,7 +248,8 @@ export function usePaneLive(opts: {
 
     const connectEventSource = (mode: LiveMode) => {
       if (!alive) return;
-      const src = new EventSource(paneLiveUrl(paneId, mode, images, mode === "interactive" && effectiveFit));
+      const sendFit = mode === "interactive" && effectiveFit;
+      const src = new EventSource(paneLiveUrl(paneId, mode, images, sendFit, sendFit ? effectiveAutoToken : null));
       es = src;
       src.addEventListener("open", (ev) => {
         if (ev instanceof MessageEvent && typeof ev.data === "string") {
@@ -247,7 +291,8 @@ export function usePaneLive(opts: {
       const ac = new AbortController();
       abortCtrl = ac;
       try {
-        const res = await fetch(paneLiveUrl(paneId, mode, images, mode === "interactive" && effectiveFit), {
+        const sendFit = mode === "interactive" && effectiveFit;
+        const res = await fetch(paneLiveUrl(paneId, mode, images, sendFit, sendFit ? effectiveAutoToken : null), {
           headers: { ...authHeaders(), accept: "text/event-stream" },
           signal: ac.signal,
         });
@@ -321,7 +366,7 @@ export function usePaneLive(opts: {
       cancelPendingInput();
       // Si se reconecta por cambio de fit sobre el mismo pane, el reset diferido en `open` evita parpadeo.
     };
-  }, [paneId, enabled, canType, images, fit, retryNonce]);
+  }, [paneId, enabled, canType, images, fit, autoFitToken, retryNonce]);
 
   return {
     state,

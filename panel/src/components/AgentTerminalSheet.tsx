@@ -311,6 +311,7 @@ export default function AgentTerminalSheet({ agent, initialPaneId, initialPane =
   const liveFit = useLiveFit({
     containerRef: previewRef,
     resetKey: `${host ?? ""}|${paneToWatch ?? ""}|${fullscreen ? "1" : "0"}`,
+    terminalKey: paneToWatch ? `${host ?? ""}|${paneToWatch}` : null,
     panelFontPx: userTermFont,
     liveEligible,
     canType,
@@ -321,6 +322,8 @@ export default function AgentTerminalSheet({ agent, initialPaneId, initialPane =
     canType,
     images: kittyImagesPref && herdrLivePref,
     fit: liveFit.active,
+    autoFitToken: liveFit.autoFitToken,
+    onOpen: liveFit.handleStreamOpen,
     onFitRejected: liveFit.disable,
   });
   const liveActive = isLiveViewActive(liveEligible, live.state);

@@ -544,7 +544,7 @@ export default function App() {
       {/* shared terminal/compose sheet — opened from Agents View or the sidebar quick-access list */}
       <AgentTerminalSheet agent={sheetAgent} initialPaneId={sheetInitialPaneId} initialPane={sheetInitialPane} chatAgents={localChatAgents} onSwitchAgent={switchSheetAgent} projects={manifest?.projects ?? []} focusProjectId={focus?.id} focusPath={focus?.path} onClose={() => { setSheetAgentId(null); setSheetInitialPaneId(undefined); setSheetInitialPane(null); }} onToast={pushToast} onOpenPath={openInFiles} onActivePaneChange={(id) => { sheetActivePane.current = id; }} herdrLive={herdrLive} canType={canType} />
 
-      <Mosaic open={mosaicOpen && canMosaic} sessions={viewSessions} onClose={() => setMosaicOpen(false)} onExpand={expandFromMosaic} onToast={pushToast} onOpenPath={openInFiles} />
+      <Mosaic open={mosaicOpen && canMosaic} sessions={viewSessions} onClose={() => setMosaicOpen(false)} onExpand={expandFromMosaic} onToast={pushToast} onOpenPath={openInFiles} herdrLive={herdrLive} canType={canType} />
 
       {/* Focus picker — mobile first-visit asks here; the header chip reopens it anywhere */}
       {focusPickerOpen && (

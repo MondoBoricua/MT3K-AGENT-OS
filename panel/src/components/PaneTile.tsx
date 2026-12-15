@@ -46,7 +46,7 @@ type Props = {
   fillHeight?: boolean;
   /** Tamaño de letra de la terminal (por defecto el del mosaico) */
   fontPx?: number;
-  /** Permite terminal en vivo (Herdr Core); solo activo en Espacios, nunca en el Mosaico */
+  /** Permite terminal en vivo (Herdr Core); activo en Espacios y Mosaico */
   allowLive?: boolean;
   /** El servidor anuncia soporte de terminal en vivo */
   serverLive?: boolean;
@@ -239,6 +239,7 @@ function TerminalPaneTile({ slotNumber, session, focused, tickMs, onFocus, onExp
   const liveFit = useLiveFit({
     containerRef: previewRef,
     resetKey: `${host ?? ""}|${pane.paneId}`,
+    terminalKey: `${host ?? ""}|${pane.paneId}`,
     panelFontPx: fontPx,
     liveEligible,
     canType,
@@ -249,6 +250,8 @@ function TerminalPaneTile({ slotNumber, session, focused, tickMs, onFocus, onExp
     canType,
     images: kittyImagesPref && herdrLivePref,
     fit: liveFit.active,
+    autoFitToken: liveFit.autoFitToken,
+    onOpen: liveFit.handleStreamOpen,
     onFitRejected: liveFit.disable,
   });
   const liveActive = isLiveViewActive(liveEligible, live.state);

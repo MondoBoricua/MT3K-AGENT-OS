@@ -114,6 +114,7 @@ import {
   createHerdrAttachManager,
   decodeBase64Strict,
   formatSseEvent,
+  isValidAutoFitToken,
   isValidFitDims,
   isValidMouseInputBytes,
 } from "./lib/herdr-attach.mjs";
@@ -2746,10 +2747,15 @@ async function api(req, res, path) {
       if (fitParams.length > 1) {
         return sendChatJSON(res, 400, { ok: false, err: "fit inválido (0 | 1)" });
       }
+      const autoParams = params.getAll("auto");
+      if (autoParams.length > 1) {
+        return sendChatJSON(res, 400, { ok: false, err: "auto inválido" });
+      }
       if (params.has("cols") || params.has("rows")) {
         return sendChatJSON(res, 400, { ok: false, err: "cols y rows no se aceptan en GET; usa POST /api/pane-live-resize" });
       }
       const fitParam = fitParams.length === 1 ? fitParams[0] : null;
+      const autoParam = autoParams.length === 1 ? autoParams[0] : null;
       if (isAcpPaneId(paneId)) return sendChatJSON(res, 400, { ok: false, err: "sesión de chat ACP: usa /api/chat-events" });
       if (isHerdr9Id(paneId)) return sendChatJSON(res, 400, { ok: false, err: "terminal en vivo solo disponible para Herdr Core (hc:)" });
       if (!isHcId(paneId)) return sendChatJSON(res, 400, { ok: false, err: "terminal en vivo solo disponible para terminales locales hc:" });
@@ -2763,6 +2769,14 @@ async function api(req, res, path) {
       const fit = fitParam === "1";
       if (fit && mode !== "interactive") {
         return sendChatJSON(res, 400, { ok: false, err: "fit solo está disponible en modo interactive" });
+      }
+      if (autoParam !== null) {
+        if (!isValidAutoFitToken(autoParam)) {
+          return sendChatJSON(res, 400, { ok: false, err: "auto inválido" });
+        }
+        if (!fit) {
+          return sendChatJSON(res, 400, { ok: false, err: "auto solo está disponible con fit=1 en modo interactive" });
+        }
       }
       const kittyMode = imagesParam === "1" ? KITTY_FILTER_MODE.IMAGES : KITTY_FILTER_MODE.STRIP;
 
@@ -2798,6 +2812,7 @@ async function api(req, res, path) {
         kittyMode,
         ownerKey,
         fit,
+        autoFitToken: autoParam,
         isAborted: () => clientGone || req.destroyed || res.writableEnded || res.destroyed,
         isSlow: () =>
           res.destroyed ||
@@ -2806,7 +2821,7 @@ async function api(req, res, path) {
         write: (chunk) => (res.writableEnded || res.destroyed ? false : res.write(chunk)),
         end: () => { try { res.end(); } catch { /* gone */ } },
         destroy: () => { try { res.destroy(); } catch { /* gone */ } },
-        onOpen: ({ sid, cols, rows, mode: m, images: imgs, fit: f, observeReason }) => {
+        onOpen: ({ sid, cols, rows, mode: m, images: imgs, fit: f, headless, autoFitToken, observeReason }) => {
           res.writeHead(200, {
             "content-type": "text/event-stream",
             "cache-control": "no-cache",
@@ -2821,6 +2836,8 @@ async function api(req, res, path) {
               mode: m,
               images: Boolean(imgs),
               fit: Boolean(f),
+              headless: Boolean(headless),
+              ...(autoFitToken ? { autoFitToken } : {}),
               ...(observeReason ? { observeReason } : {}),
             }),
           );

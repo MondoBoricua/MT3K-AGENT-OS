@@ -17,6 +17,10 @@ import {
   LIVE_FIT_MAX_ROWS,
   LIVE_FIT_MIN_COLS,
   LIVE_FIT_MIN_ROWS,
+  LIVE_HEADLESS_COLS,
+  LIVE_HEADLESS_ROWS,
+  LIVE_AUTO_FIT_GRANT_TTL_MS,
+  LIVE_AUTO_FIT_GRANTS_MAX,
   createFrameDecoder,
   createHerdrAttachManager,
   decodeBase64Strict,
@@ -24,6 +28,8 @@ import {
   encodeCredit,
   encodeFrame,
   encodeResizePayload,
+  isHeadlessSize,
+  isValidAutoFitToken,
   isValidFitDims,
   isValidMouseInputBytes,
 } from "./herdr-attach.mjs";
@@ -1468,5 +1474,388 @@ test("fit streak overflow (256 vs 257 distinct sizes) still treats initial readi
       assert.equal(stuck.observeReason, "fit_restoring");
       stuck.detach();
     }
+  }
+});
+
+test("open event reports headless=true only for interactive 200x120 terminals with no other fit viewer", async (t) => {
+  assert.equal(LIVE_HEADLESS_COLS, 200);
+  assert.equal(LIVE_HEADLESS_ROWS, 120);
+  assert.equal(isHeadlessSize(200, 120), true);
+  assert.equal(isHeadlessSize(120, 40), false);
+  assert.equal(isHeadlessSize(200, 119), false);
+
+  const terminals = {
+    t1: { cols: LIVE_HEADLESS_COLS, rows: LIVE_HEADLESS_ROWS, state: "live" },
+    t2: { cols: 120, rows: 40, state: "live" },
+  };
+  const core = createFakeCore({
+    terminals,
+    allowResize: true,
+    initialData: Buffer.from("ok"),
+  });
+  const mgr = createHerdrAttachManager({
+    connect: core.connect,
+    coalesceMs: 0,
+    keepaliveMs: 0,
+    resizeMinIntervalMs: 0,
+    fitRestoreTimeoutMs: 100,
+    fitRestorePollMs: 15,
+  });
+  t.after(() => mgr.closeAll());
+
+  // 1. Unwatched headless terminal opened interactively -> headless: true
+  let open1 = null;
+  const v1 = await mgr.openViewer({
+    id: "hc:t1",
+    mode: "interactive",
+    ownerKey: "owner",
+    write: () => true,
+    end: () => {},
+    onOpen: (info) => { open1 = info; },
+  });
+  assert.equal(v1.ok, true);
+  assert.equal(v1.headless, true);
+  assert.equal(open1.headless, true);
+  v1.detach();
+
+  // 2. Non-headless terminal (e.g. another client attached at 120x40) -> headless: false
+  let open2 = null;
+  const v2 = await mgr.openViewer({
+    id: "hc:t2",
+    mode: "interactive",
+    ownerKey: "owner",
+    write: () => true,
+    end: () => {},
+    onOpen: (info) => { open2 = info; },
+  });
+  assert.equal(v2.ok, true);
+  assert.equal(v2.headless, false);
+  assert.equal(open2.headless, false);
+  v2.detach();
+
+  // 3. Observe mode on 200x120 -> headless: false
+  let openObs = null;
+  const vObs = await mgr.openViewer({
+    id: "hc:t1",
+    mode: "observe",
+    ownerKey: "owner",
+    write: () => true,
+    end: () => {},
+    onOpen: (info) => { openObs = info; },
+  });
+  assert.equal(vObs.ok, true);
+  assert.equal(vObs.headless, false);
+  assert.equal(openObs.headless, false);
+  vObs.detach();
+
+  // 4. Another fit viewer is open (even before first resize) -> concurrent viewer sees headless: false
+  const fitV = await mgr.openViewer({
+    id: "hc:t1",
+    mode: "interactive",
+    fit: true,
+    ownerKey: "owner",
+    write: () => true,
+    end: () => {},
+  });
+  assert.equal(fitV.ok, true);
+  assert.equal(fitV.headless, true);
+
+  let openConcurrent = null;
+  const vConcurrent = await mgr.openViewer({
+    id: "hc:t1",
+    mode: "interactive",
+    fit: false,
+    ownerKey: "owner",
+    write: () => true,
+    end: () => {},
+    onOpen: (info) => { openConcurrent = info; },
+  });
+  assert.equal(vConcurrent.ok, true);
+  assert.equal(vConcurrent.mode, "interactive");
+  assert.equal(vConcurrent.headless, false);
+  assert.equal(openConcurrent.headless, false);
+  vConcurrent.detach();
+
+  // 5. After fit viewer resizes -> concurrent non-fit viewer sees observe(fit_active) + headless: false
+  assert.equal(mgr.sendResize(fitV.sid, 90, 32, { ownerKey: "owner" }).ok, true);
+  terminals.t1 = { cols: 90, rows: 32, state: "live" };
+
+  let openFitActive = null;
+  const vFitActive = await mgr.openViewer({
+    id: "hc:t1",
+    mode: "interactive",
+    fit: false,
+    ownerKey: "owner",
+    write: () => true,
+    end: () => {},
+    onOpen: (info) => { openFitActive = info; },
+  });
+  assert.equal(vFitActive.ok, true);
+  assert.equal(vFitActive.mode, "observe");
+  assert.equal(vFitActive.observeReason, "fit_active");
+  assert.equal(vFitActive.headless, false);
+  assert.equal(openFitActive.headless, false);
+  vFitActive.detach();
+
+  // 6. After fit viewer closes and core restores 200x120 -> next viewer gets headless: true again
+  fitV.detach();
+  setTimeout(() => { terminals.t1 = { cols: 200, rows: 120, state: "live" }; }, 25);
+  let openRestored = null;
+  const vRestored = await mgr.openViewer({
+    id: "hc:t1",
+    mode: "interactive",
+    fit: false,
+    ownerKey: "owner",
+    write: () => true,
+    end: () => {},
+    onOpen: (info) => { openRestored = info; },
+  });
+  assert.equal(vRestored.ok, true);
+  assert.equal(vRestored.mode, "interactive");
+  assert.equal(vRestored.headless, true);
+  assert.equal(openRestored.headless, true);
+  assert.equal(isValidAutoFitToken(vRestored.autoFitToken), true);
+  assert.equal(openRestored.autoFitToken, vRestored.autoFitToken);
+  vRestored.detach();
+});
+
+test("Round 3: token-based auto-fit grants are clock-independent, single-winner, invalidate on handoff/close, reject stale/cross-terminal/invalid tokens, and preserve manual fit", async (t) => {
+  assert.ok(LIVE_AUTO_FIT_GRANT_TTL_MS > 0);
+  assert.ok(LIVE_AUTO_FIT_GRANTS_MAX >= 16);
+
+  // Format validation of auto token
+  assert.equal(isValidAutoFitToken("a".repeat(32)), true);
+  assert.equal(isValidAutoFitToken("0123456789abcdef0123456789abcdef"), true);
+  for (const bad of ["", "abc", "g".repeat(32), "A".repeat(32), "a".repeat(31), "a".repeat(33), null, 123]) {
+    assert.equal(isValidAutoFitToken(bad), false, `must reject invalid token: ${String(bad)}`);
+  }
+
+  // 1. Injected clock: simultaneous opens, +2999ms, +3001ms, and +200000ms while holder stays connected -> NEVER two auto-fits
+  for (const gapMs of [0, 2999, 3001, 200_000]) {
+    let clock = 10_000;
+    const terminals = { t1: { cols: 200, rows: 120, state: "live" } };
+    const core = createFakeCore({ terminals, allowResize: true, initialData: Buffer.from("ok") });
+    const mgr = createHerdrAttachManager({
+      connect: core.connect,
+      now: () => clock,
+      coalesceMs: 0,
+      keepaliveMs: 0,
+      resizeMinIntervalMs: 0,
+      autoFitGrantTtlMs: 3000,
+    });
+    t.after(() => mgr.closeAll());
+
+    const open = (opts = {}) =>
+      mgr.openViewer({ id: "hc:t1", mode: "interactive", fit: false, ownerKey: "owner", write: () => true, end: () => {}, ...opts });
+
+    const initial = gapMs === 0 ? await Promise.all([open(), open()]) : [await open()];
+    if (gapMs > 0) {
+      clock += gapMs;
+      initial.push(await open());
+    }
+    assert.equal(initial.filter((v) => v.headless).length, 1, `gap=${gapMs}: exactly one headless:true`);
+    assert.equal(initial.filter((v) => isValidAutoFitToken(v.autoFitToken)).length, 1, `gap=${gapMs}: exactly one token`);
+
+    const winnerInit = initial.find((v) => v.headless);
+    const loser = initial.find((v) => !v.headless);
+    assert.equal(loser.autoFitToken, undefined);
+
+    winnerInit.detach();
+    const winnerFit = await open({ fit: true, autoFitToken: winnerInit.autoFitToken });
+    assert.equal(winnerFit.ok, true);
+    assert.equal(winnerFit.fit, true, `gap=${gapMs}: winner token succeeds even after ${gapMs}ms`);
+    assert.equal(mgr.stats().autoFitGrants, 0);
+
+    assert.equal(mgr.sendResize(winnerFit.sid, 80, 30, { ownerKey: "owner" }).ok, true);
+    assert.equal(mgr.sendResize(loser.sid, 100, 30, { ownerKey: "owner" }).status, 409);
+    assert.equal(core.resizesByChannel.size, 1, `gap=${gapMs}: only winner emitted RESIZE`);
+
+    winnerFit.detach();
+    loser.detach();
+    assert.equal(mgr.stats().viewers, 0);
+    assert.equal(mgr.stats().autoFitGrants, 0);
+  }
+
+  // 2. Holder closes without reconnecting -> next viewer IMMEDIATELY gets headless:true + NEW token that invalidates the old one;
+  // test BOTH arrival orders of stale token vs new token AND BOTH close orders
+  for (const arrivalOrder of ["stale-first", "new-first"]) {
+    for (const closeOrder of ["loser-first", "winner-first"]) {
+      let clock = 20_000;
+      const terminals = { t1: { cols: 200, rows: 120, state: "live" } };
+      const core = createFakeCore({ terminals, allowResize: true, initialData: Buffer.from("ok") });
+      const mgr = createHerdrAttachManager({
+        connect: core.connect,
+        now: () => clock,
+        coalesceMs: 0,
+        keepaliveMs: 0,
+        resizeMinIntervalMs: 0,
+        fitRestoreTimeoutMs: 100,
+        fitRestorePollMs: 15,
+        autoFitGrantTtlMs: 3000,
+      });
+      t.after(() => mgr.closeAll());
+
+      // A opens and disconnects without reconnecting yet
+      const aInit = await mgr.openViewer({ id: "hc:t1", mode: "interactive", fit: false, ownerKey: "owner", write: () => true, end: () => {} });
+      assert.equal(aInit.headless, true);
+      const tokenA = aInit.autoFitToken;
+      aInit.detach();
+
+      // B opens 1ms later (no 3s wait!) -> gets headless:true + NEW tokenB, invalidating tokenA
+      clock += 1;
+      const bInit = await mgr.openViewer({ id: "hc:t1", mode: "interactive", fit: false, ownerKey: "owner", write: () => true, end: () => {} });
+      assert.equal(bInit.headless, true, `${arrivalOrder}/${closeOrder}: B immediately gets headless:true`);
+      const tokenB = bInit.autoFitToken;
+      assert.notEqual(tokenB, tokenA);
+      bInit.detach();
+
+      let aReconn;
+      let bFit;
+      if (arrivalOrder === "stale-first") {
+        // Stale A arrives BEFORE B's fit=1 -> A gets interactive WITHOUT fit, does NOT touch B's grant, and zero RESIZE
+        aReconn = await mgr.openViewer({ id: "hc:t1", mode: "interactive", fit: true, autoFitToken: tokenA, ownerKey: "owner", write: () => true, end: () => {} });
+        assert.equal(aReconn.ok, true);
+        assert.equal(aReconn.mode, "interactive");
+        assert.equal(aReconn.fit, false, "stale token must open without fit");
+        assert.equal(aReconn.headless, false);
+        assert.equal(aReconn.autoFitToken, undefined);
+        assert.equal(mgr.sendResize(aReconn.sid, 70, 25, { ownerKey: "owner" }).status, 409);
+
+        // B's valid tokenB STILL works!
+        bFit = await mgr.openViewer({ id: "hc:t1", mode: "interactive", fit: true, autoFitToken: tokenB, ownerKey: "owner", write: () => true, end: () => {} });
+        assert.equal(bFit.ok, true);
+        assert.equal(bFit.fit, true);
+        assert.equal(mgr.sendResize(bFit.sid, 90, 32, { ownerKey: "owner" }).ok, true);
+        terminals.t1 = { cols: 90, rows: 32, state: "live" };
+      } else {
+        // B's valid tokenB arrives first and resizes -> stale A arrives second and gets observe/fit_active without fit
+        bFit = await mgr.openViewer({ id: "hc:t1", mode: "interactive", fit: true, autoFitToken: tokenB, ownerKey: "owner", write: () => true, end: () => {} });
+        assert.equal(bFit.ok, true);
+        assert.equal(bFit.fit, true);
+        assert.equal(mgr.sendResize(bFit.sid, 90, 32, { ownerKey: "owner" }).ok, true);
+        terminals.t1 = { cols: 90, rows: 32, state: "live" };
+
+        aReconn = await mgr.openViewer({ id: "hc:t1", mode: "interactive", fit: true, autoFitToken: tokenA, ownerKey: "owner", write: () => true, end: () => {} });
+        assert.equal(aReconn.ok, true);
+        assert.equal(aReconn.fit, false);
+        assert.equal(aReconn.mode, "observe");
+        assert.equal(aReconn.observeReason, "fit_active");
+        assert.equal(mgr.sendResize(aReconn.sid, 70, 25, { ownerKey: "owner" }).status, 409);
+      }
+      assert.equal(core.resizesByChannel.size, 1, `${arrivalOrder}/${closeOrder}: only B emitted RESIZE`);
+
+      // Close in both orders and verify clean restore to 200x120
+      if (closeOrder === "loser-first") {
+        aReconn.detach();
+        bFit.detach();
+      } else {
+        bFit.detach();
+        aReconn.detach();
+      }
+      setTimeout(() => { terminals.t1 = { cols: 200, rows: 120, state: "live" }; }, 25);
+      const after = await mgr.openViewer({ id: "hc:t1", mode: "interactive", fit: false, ownerKey: "owner", write: () => true, end: () => {} });
+      assert.equal(after.ok, true);
+      assert.equal(after.mode, "interactive");
+      assert.deepEqual([after.cols, after.rows], [200, 120]);
+      assert.equal(after.headless, true);
+      after.detach();
+    }
+  }
+
+  // 3. Cross-terminal token, invalid auto param (400), manual fit without auto, orphan TTL cleanup, abort/onOpen error, and 13-viewer burst
+  {
+    let clock = 50_000;
+    const terminals = {
+      t1: { cols: 200, rows: 120, state: "live" },
+      t2: { cols: 200, rows: 120, state: "live" },
+    };
+    const core = createFakeCore({ terminals, allowResize: true, initialData: Buffer.from("ok") });
+    const mgr = createHerdrAttachManager({
+      connect: core.connect,
+      now: () => clock,
+      coalesceMs: 0,
+      keepaliveMs: 0,
+      autoFitGrantTtlMs: 5000,
+    });
+    t.after(() => mgr.closeAll());
+
+    // Invalid auto format or auto without fit=1 -> 400
+    assert.equal((await mgr.openViewer({ id: "hc:t1", mode: "interactive", fit: true, autoFitToken: "bad-token", write: () => true, end: () => {} })).status, 400);
+    assert.equal((await mgr.openViewer({ id: "hc:t1", mode: "interactive", fit: false, autoFitToken: "a".repeat(32), write: () => true, end: () => {} })).status, 400);
+
+    // Token from t1 used on t2 -> rejected (fit:false, zero RESIZE), t1's grant stays intact
+    const t1Init = await mgr.openViewer({ id: "hc:t1", mode: "interactive", fit: false, ownerKey: "owner", write: () => true, end: () => {} });
+    assert.equal(t1Init.headless, true);
+    const cross = await mgr.openViewer({ id: "hc:t2", mode: "interactive", fit: true, autoFitToken: t1Init.autoFitToken, ownerKey: "owner", write: () => true, end: () => {} });
+    assert.equal(cross.ok, true);
+    assert.equal(cross.fit, false);
+    assert.equal(mgr.sendResize(cross.sid, 80, 30, { ownerKey: "owner" }).status, 409);
+    cross.detach();
+
+    // t1's own token still works!
+    t1Init.detach();
+    const t1Fit = await mgr.openViewer({ id: "hc:t1", mode: "interactive", fit: true, autoFitToken: t1Init.autoFitToken, ownerKey: "owner", write: () => true, end: () => {} });
+    assert.equal(t1Fit.fit, true);
+    t1Fit.detach();
+
+    // Manual fit (fit: true without autoFitToken) works as before
+    const manualFit = await mgr.openViewer({ id: "hc:t2", mode: "interactive", fit: true, ownerKey: "owner", write: () => true, end: () => {} });
+    assert.equal(manualFit.ok, true);
+    assert.equal(manualFit.fit, true);
+    assert.equal(mgr.sendResize(manualFit.sid, 85, 28, { ownerKey: "owner" }).ok, true);
+    manualFit.detach();
+
+    // Orphaned grant memory cleanup after TTL
+    const orphan = await mgr.openViewer({ id: "hc:t1", mode: "interactive", fit: false, ownerKey: "owner", write: () => true, end: () => {} });
+    const orphanToken = orphan.autoFitToken;
+    orphan.detach();
+    assert.equal(mgr.stats().autoFitGrants, 1);
+    clock += 5000;
+    assert.equal(mgr.stats().autoFitGrants, 0);
+    const expiredAttempt = await mgr.openViewer({ id: "hc:t1", mode: "interactive", fit: true, autoFitToken: orphanToken, ownerKey: "owner", write: () => true, end: () => {} });
+    assert.equal(expiredAttempt.fit, false);
+    expiredAttempt.detach();
+
+    // Abort inside attach reply (499) + throwing onOpen leave zero leaked grants
+    let checks = 0;
+    const aborted = await mgr.openViewer({
+      id: "hc:t1",
+      mode: "interactive",
+      fit: false,
+      ownerKey: "owner",
+      write: () => true,
+      end: () => {},
+      isAborted: () => ++checks === 2,
+    });
+    assert.equal(aborted.status, 499);
+    assert.equal(mgr.stats().autoFitGrants, 0);
+
+    const badOpen = await mgr.openViewer({
+      id: "hc:t1",
+      mode: "interactive",
+      fit: false,
+      ownerKey: "owner",
+      write: () => true,
+      end: () => {},
+      onOpen: () => { throw new Error("boom"); },
+    });
+    assert.equal(badOpen.ok, false);
+    assert.equal(mgr.stats().autoFitGrants, 0);
+
+    // 13 concurrent opens -> 12 ok (1 headless:true + token), 1 rejected 429
+    const burst = await Promise.all(
+      Array.from({ length: 13 }, () =>
+        mgr.openViewer({ id: "hc:t1", mode: "interactive", fit: false, ownerKey: "owner", write: () => true, end: () => {} }),
+      ),
+    );
+    const okList = burst.filter((r) => r.ok);
+    assert.equal(okList.length, 12);
+    assert.equal(burst.filter((r) => !r.ok)[0].status, 429);
+    assert.equal(okList.filter((r) => r.headless).length, 1);
+    for (const v of okList) v.detach();
+
+    mgr.closeAll();
+    assert.equal(mgr.stats().autoFitGrants, 0);
+    assert.equal(mgr.stats().timers, 0);
   }
 });

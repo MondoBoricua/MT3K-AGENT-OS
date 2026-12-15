@@ -6,15 +6,27 @@ import {
   LIVE_FIT_MIN_COLS,
   LIVE_FIT_MIN_ROWS,
   LIVE_FIT_MOBILE_FONT_PX,
+  LIVE_HEADLESS_COLS,
+  LIVE_HEADLESS_ROWS,
+  applyLiveFitStreamOpen,
   buildPaneLivePath,
   canShowLiveFitControl,
   clampLiveFitSize,
   computeLiveFitGrid,
+  createAutoFitOptOutStore,
   createDebouncedLiveResize,
+  initialLiveFitSession,
+  isHeadlessTerminalSize,
+  isLiveFitSessionActive,
+  isValidAutoFitToken,
   liveFitFontSize,
+  reconcileLiveFitSession,
+  rejectLiveFitSession,
   sameLiveFitSize,
+  shouldAutoFit,
   shouldDisableFitOnOpen,
   shouldDisableFitOnResizeStatus,
+  toggleLiveFitSession,
 } from "../src/lib/live-fit.ts";
 import { initialLiveState, isLiveViewActive, reduceLiveState } from "../src/lib/pane-live.ts";
 
@@ -97,10 +109,19 @@ test("activating fit from an already-open normal stream keeps fit active across 
   // 2. User activates fit while previous state is still open/fit:false -> must NOT disable fit on stale open
   assert.equal(shouldDisableFitOnOpen({ requestedFit: false, openedFit: false, openedMode: "interactive" }), false);
 
-  // 3. New stream URL carries fit=1 (and never cols/rows)
+  // 3. New stream URL carries fit=1 (and never cols/rows); auto=<token> is added only when a valid autoFitToken is present
+  const tok = "0123456789abcdef0123456789abcdef";
   const url = buildPaneLivePath({ paneId: "hc:t1", mode: "interactive", images: true, fit: true });
   assert.equal(url, "/api/pane-live?id=hc%3At1&mode=interactive&images=1&fit=1");
-  assert.equal(buildPaneLivePath({ paneId: "hc:t1", mode: "observe", images: true, fit: true }), "/api/pane-live?id=hc%3At1&mode=observe&images=1");
+  assert.equal(
+    buildPaneLivePath({ paneId: "hc:t1", mode: "interactive", images: true, fit: true, autoFitToken: tok }),
+    `/api/pane-live?id=hc%3At1&mode=interactive&images=1&fit=1&auto=${tok}`,
+  );
+  assert.equal(
+    buildPaneLivePath({ paneId: "hc:t1", mode: "interactive", images: true, fit: false, autoFitToken: tok }),
+    "/api/pane-live?id=hc%3At1&mode=interactive&images=1",
+  );
+  assert.equal(buildPaneLivePath({ paneId: "hc:t1", mode: "observe", images: true, fit: true, autoFitToken: tok }), "/api/pane-live?id=hc%3At1&mode=observe&images=1");
 
   // 4. Transition to connecting preserves live view and control stays active
   state = reduceLiveState(state, { type: "start", mode: "interactive", preserveLive: true });
@@ -181,4 +202,225 @@ test("createDebouncedLiveResize coalesces rapid bursts, skips redundant sends, a
     { cols: 84, rows: 24 },
     { cols: 300, rows: 8 },
   ]);
+});
+
+test("shouldAutoFit activates only for interactive unwatched headless terminals with a valid autoFitToken when canType and not opted out", () => {
+  assert.equal(LIVE_HEADLESS_COLS, 200);
+  assert.equal(LIVE_HEADLESS_ROWS, 120);
+  assert.equal(isHeadlessTerminalSize(200, 120), true);
+  assert.equal(isHeadlessTerminalSize(120, 40), false);
+  const validToken = "a".repeat(32);
+  assert.equal(isValidAutoFitToken(validToken), true);
+  assert.equal(isValidAutoFitToken("short"), false);
+  assert.equal(isValidAutoFitToken(null), false);
+
+  const base = {
+    cols: LIVE_HEADLESS_COLS,
+    rows: LIVE_HEADLESS_ROWS,
+    headless: true as boolean | null | undefined,
+    autoFitToken: validToken as string | null | undefined,
+    mode: "interactive" as const,
+    fit: false,
+    observeReason: null as string | null,
+    canType: true,
+    userOptedOut: false,
+  };
+
+  // Explicit headless=true + valid autoFitToken from server -> auto-fit
+  assert.equal(shouldAutoFit(base), true);
+  // Old server without autoFitToken -> never auto-fit (manual toggle stays available)
+  assert.equal(shouldAutoFit({ ...base, autoFitToken: undefined }), false);
+  assert.equal(shouldAutoFit({ ...base, autoFitToken: null }), false);
+  assert.equal(shouldAutoFit({ ...base, autoFitToken: "invalid-token" }), false);
+  // Explicit headless=false from server wins even if 200x120
+  assert.equal(shouldAutoFit({ ...base, headless: false }), false);
+  // Non-headless terminal -> never steal
+  assert.equal(shouldAutoFit({ ...base, cols: 120, rows: 40, headless: false }), false);
+  // Read-only viewer -> never auto-fit
+  assert.equal(shouldAutoFit({ ...base, canType: false }), false);
+  // Already opened with fit=true (reconnect after enabling fit) -> do not re-trigger
+  assert.equal(shouldAutoFit({ ...base, fit: true }), false);
+  // Coordinated observe (another tile/sheet owns fit) -> never auto-fit
+  assert.equal(shouldAutoFit({ ...base, mode: "observe", observeReason: "fit_active" }), false);
+  assert.equal(shouldAutoFit({ ...base, mode: "observe", observeReason: "fit_restoring" }), false);
+  assert.equal(shouldAutoFit({ ...base, mode: "observe", observeReason: null }), false);
+  // User manually turned off fit for this terminal -> respect opt-out
+  assert.equal(shouldAutoFit({ ...base, userOptedOut: true }), false);
+});
+
+test("createAutoFitOptOutStore remembers opt-out per terminal in memory until cleared or reset", () => {
+  const store = createAutoFitOptOutStore();
+  assert.equal(store.isOptedOut("|hc:t1"), false);
+  assert.equal(store.isOptedOut(null), false);
+  assert.equal(store.isOptedOut(""), false);
+
+  store.optOut("|hc:t1");
+  assert.equal(store.isOptedOut("|hc:t1"), true);
+  assert.equal(store.isOptedOut("|hc:t2"), false);
+
+  // Clearing opt-out (e.g. user manually enables fit again) re-allows auto-fit
+  store.clearOptOut("|hc:t1");
+  assert.equal(store.isOptedOut("|hc:t1"), false);
+
+  store.optOut("|hc:t1");
+  store.optOut("|hc:t2");
+  store.reset();
+  assert.equal(store.isOptedOut("|hc:t1"), false);
+  assert.equal(store.isOptedOut("|hc:t2"), false);
+});
+
+test("auto-fit reconnect sequence: activates once with token, stays active on fit=1 open, stops on opt-out, and never loops on fit_active", () => {
+  const optOut = createAutoFitOptOutStore();
+  const key = "|hc:t7";
+  const token = "b".repeat(32);
+
+  // 1. Initial open (headless 200x120, fit: false, valid token) -> triggers auto-fit
+  assert.equal(
+    shouldAutoFit({
+      cols: 200,
+      rows: 120,
+      headless: true,
+      autoFitToken: token,
+      mode: "interactive",
+      fit: false,
+      observeReason: null,
+      canType: true,
+      userOptedOut: optOut.isOptedOut(key),
+    }),
+    true,
+  );
+
+  // 2. Reconnect with fit=1 confirms fit: true -> neither disables nor re-triggers auto-fit
+  assert.equal(shouldDisableFitOnOpen({ requestedFit: true, openedFit: true, openedMode: "interactive" }), false);
+  assert.equal(
+    shouldAutoFit({
+      cols: 200,
+      rows: 120,
+      headless: true,
+      autoFitToken: token,
+      mode: "interactive",
+      fit: true,
+      observeReason: null,
+      canType: true,
+      userOptedOut: optOut.isOptedOut(key),
+    }),
+    false,
+  );
+
+  // 3. Second viewer (e.g. sheet opened over tile) gets observe/fit_active -> does NOT auto-fit
+  assert.equal(
+    shouldAutoFit({
+      cols: 88,
+      rows: 32,
+      headless: false,
+      autoFitToken: null,
+      mode: "observe",
+      fit: false,
+      observeReason: "fit_active",
+      canType: true,
+      userOptedOut: optOut.isOptedOut(key),
+    }),
+    false,
+  );
+
+  // 4. User clicks toggle OFF -> opt-out recorded; reconnect back to headless 200x120 does NOT re-enable
+  optOut.optOut(key);
+  assert.equal(
+    shouldAutoFit({
+      cols: 200,
+      rows: 120,
+      headless: true,
+      autoFitToken: token,
+      mode: "interactive",
+      fit: false,
+      observeReason: null,
+      canType: true,
+      userOptedOut: optOut.isOptedOut(key),
+    }),
+    false,
+  );
+});
+
+test("single-source-of-truth fit session: auto-fit carries token, manual toggle omits auto, rejection clears fit without opt-out, and session switch re-enables auto-fit", () => {
+  const optOut = createAutoFitOptOutStore();
+  const tokA = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+  const tokB = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
+  const tokC = "cccccccccccccccccccccccccccccccc";
+  const headlessOpen = (autoFitToken: string | null) => ({
+    cols: 200,
+    rows: 120,
+    headless: true,
+    autoFitToken,
+    mode: "interactive" as const,
+    fit: false,
+    observeReason: null,
+    requestedFit: false,
+  });
+
+  // 0. Old server without autoFitToken -> never auto-fits; manual toggle still works without auto token
+  const ctxA = { resetKey: "|hc:t1|1", terminalKey: "|hc:t1", liveEligible: true, canType: true };
+  let state = initialLiveFitSession(ctxA.resetKey);
+  state = applyLiveFitStreamOpen(state, ctxA, headlessOpen(null), optOut);
+  assert.equal(isLiveFitSessionActive(state, ctxA), false);
+  state = toggleLiveFitSession(state, ctxA, optOut);
+  assert.equal(isLiveFitSessionActive(state, ctxA), true);
+  assert.equal(state.autoFitToken, null, "manual fit must not carry autoFitToken");
+  state = initialLiveFitSession(ctxA.resetKey);
+
+  // 1. Open headless terminal A with valid token -> auto-fit turns active with token
+  state = applyLiveFitStreamOpen(state, ctxA, headlessOpen(tokA), optOut);
+  assert.equal(isLiveFitSessionActive(state, ctxA), true);
+  assert.equal(state.autoFitToken, tokA);
+
+  // Reconnect with fit=1 on A keeps active without toggling off
+  state = applyLiveFitStreamOpen(state, ctxA, { ...headlessOpen(null), fit: true, requestedFit: true }, optOut);
+  assert.equal(isLiveFitSessionActive(state, ctxA), true);
+
+  // 2. Switch to another headless terminal B in the same sheet (resetKey changes)
+  const ctxB = { resetKey: "|hc:t2|1", terminalKey: "|hc:t2", liveEligible: true, canType: true };
+  assert.equal(isLiveFitSessionActive(state, ctxB), false);
+  state = applyLiveFitStreamOpen(state, ctxB, headlessOpen(tokB), optOut);
+  assert.equal(isLiveFitSessionActive(state, ctxB), true);
+  assert.equal(state.autoFitToken, tokB);
+  assert.equal(state.key, ctxB.resetKey);
+
+  // 3. Lose live eligibility on B, then become eligible again
+  const ctxBIneligible = { ...ctxB, liveEligible: false };
+  assert.equal(isLiveFitSessionActive(state, ctxBIneligible), false);
+  state = reconcileLiveFitSession(state, ctxBIneligible);
+  assert.equal(state.active, false);
+  assert.equal(state.autoFitToken, null);
+
+  state = applyLiveFitStreamOpen(state, ctxB, headlessOpen(tokB), optOut);
+  assert.equal(isLiveFitSessionActive(state, ctxB), true);
+
+  // 4. Stale/rejected auto-fit reconnect on B turns fit OFF without loop and WITHOUT marking opt-out
+  state = rejectLiveFitSession(state, ctxB);
+  assert.equal(isLiveFitSessionActive(state, ctxB), false);
+  assert.equal(state.autoFitToken, null);
+  assert.equal(optOut.isOptedOut(ctxB.terminalKey), false, "rejected auto-fit must NOT mark user opt-out");
+  state = applyLiveFitStreamOpen(state, ctxB, headlessOpen(tokB), optOut);
+  assert.equal(isLiveFitSessionActive(state, ctxB), false, "rejected resetKey must not loop");
+
+  // Switching to C still auto-fits C
+  const ctxC = { resetKey: "|hc:t3|1", terminalKey: "|hc:t3", liveEligible: true, canType: true };
+  state = applyLiveFitStreamOpen(state, ctxC, headlessOpen(tokC), optOut);
+  assert.equal(isLiveFitSessionActive(state, ctxC), true);
+  assert.equal(state.autoFitToken, tokC);
+
+  // 5. Manual toggle OFF on C records opt-out; reopening C stays off, while manual toggle ON omits autoFitToken
+  state = toggleLiveFitSession(state, ctxC, optOut);
+  assert.equal(isLiveFitSessionActive(state, ctxC), false);
+  assert.equal(optOut.isOptedOut(ctxC.terminalKey), true);
+  state = applyLiveFitStreamOpen(state, ctxC, headlessOpen(tokC), optOut);
+  assert.equal(isLiveFitSessionActive(state, ctxC), false);
+
+  const ctxCReturn = { resetKey: "|hc:t3|0", terminalKey: "|hc:t3", liveEligible: true, canType: true };
+  state = reconcileLiveFitSession(state, ctxCReturn);
+  state = applyLiveFitStreamOpen(state, ctxC, headlessOpen(tokC), optOut);
+  assert.equal(isLiveFitSessionActive(state, ctxC), false, "opt-out persists across fullscreen toggles");
+
+  state = toggleLiveFitSession(state, ctxC, optOut);
+  assert.equal(isLiveFitSessionActive(state, ctxC), true);
+  assert.equal(state.autoFitToken, null, "manual re-enable must not send auto token");
 });

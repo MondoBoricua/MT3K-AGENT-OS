@@ -224,11 +224,17 @@ the panel treats Herdr terminals as panes:
 
 - **See and type** — they show up under their agent with a `herdr` badge, rendered in colour, and
   accept text and keys from the compose box like any tmux pane. Local `hc:` terminals also stream
-  live over `terminal.attach` (`GET /api/pane-live`). By default the live viewer never resizes the
-  terminal (it scales the font to fit); when the device can write, the header offers an explicit
-  **"Ajustar a esta pantalla"** toggle (off by default, never persisted) that re-attaches with the
-  container's readable cols×rows, tracks container resizes via `POST /api/pane-live-resize`, and
-  restores the terminal's original size as soon as the toggle is turned off or the viewer closes.
+  live over `terminal.attach` (`GET /api/pane-live`) in fullscreen, Spaces, and Mosaic tiles (on by
+  default in Settings → **Terminal en vivo (Herdr)**; falls back to snapshots when disabled or
+  unsupported by the server). When a write-capable viewer opens a headless Herdr terminal
+  (`200×120`, reported as `headless: true` in the `open` event, with no other viewer sizing it),
+  **"Ajustar a esta pantalla"** turns on automatically, resizes the terminal to the viewer's
+  readable cols×rows via `POST /api/pane-live-resize`, and restores the original size when turned
+  off or when the viewer closes. When another viewer already controls the terminal's size
+  (non-headless dimensions or `observeReason: "fit_active"` / `"fit_restoring"`), auto-fit stays
+  off and scales the font instead; the header toggle remains available for manual control. Turning
+  the toggle off opts that terminal out of auto-fit for the rest of the page session (in memory,
+  never persisted in `localStorage`).
 - **Launch** — Settings → **Abrir terminales con** chooses `tmux` or `Herdr` for new
   sessions, per host. With no choice saved, the default is Herdr when `hc` is installed on that host
   and tmux when it is not. With the Herdr window open, a launch appears there as a tab in the space of
@@ -244,7 +250,7 @@ the panel treats Herdr terminals as panes:
   only the default and nobody picked it); if `hc` is not
   installed the option is disabled.
 
-Limits: renaming and restore-after-restart are tmux-only (Herdr resizing is opt-in per live viewer via "Ajustar a esta pantalla"); terminals that live on another
+Limits: renaming and restore-after-restart are tmux-only (Herdr resizing runs automatically on headless live terminals and can be toggled per viewer via "Ajustar a esta pantalla"); terminals that live on another
 machine added to Herdr are not listed; a terminal nobody is viewing in Herdr is shown as plain text
 (asking for colour would resize it). An agent that Herdr labels as a shell is recognised from the
 command the terminal runs. Verified with Claude Code, Codex, Junie, Hermes and a plain shell, on
@@ -560,7 +566,7 @@ Las operaciones responden **400** con `err` cuando el adaptador del agente no la
 | `GET /api/pane?id=%N` | live capture of an agent's tmux pane (rendered screen + ANSI colors) for the terminal viewer — also returns `alternate: true` when the pane is a full-screen TUI with no scrollback (the viewer maps scroll to `PageUp`/`PageDown` keys) |
 | `GET /api/pane-explain?id=%N` | returns the state (`working\|blocked\|idle`), `source` (`manifest\|heuristic`), matched rule id, region, matched snippet, OSC title, and the last 12 non-empty lines for a pane |
 | `GET /api/pane-stream?id=%N` | SSE stream of the same screen — pushed only when it changes (viewer falls back to polling); diffs carry `alt`, and an `event: alt` notification fires whenever the pane enters/leaves the alternate screen |
-| `GET /api/pane-live?id=hc:tN&mode=observe\|interactive[&images=1][&fit=1]` | local-only (`?host=` → 400) SSE stream over Herdr Core `terminal.attach`; never resizes on GET (`cols`/`rows` → 400). `fit=1` (requires `mode=interactive` and `run` scope) marks the viewer as resize-capable; while a resized fit viewer is active, non-fit attaches open in `observe` mode (`observeReason: "fit_active"`) so the terminal restores cleanly when fit closes |
+| `GET /api/pane-live?id=hc:tN&mode=observe\|interactive[&images=1][&fit=1[&auto=<token>]]` | local-only (`?host=` → 400) SSE stream over Herdr Core `terminal.attach`; never resizes on GET (`cols`/`rows` → 400). The `open` event includes `headless: true` and a single-use `autoFitToken` when the terminal is at its headless `200×120` size in `interactive` mode with no active fit viewer or live grant holder. `fit=1` (requires `mode=interactive` and `run` scope) marks the viewer as resize-capable; adding `auto=<token>` consumes the active auto-fit grant atomically (stale/mismatched tokens open with `fit: false` and never resize, while `fit=1` without `auto` stays manual). While a resized fit viewer is active, non-fit attaches open in `observe` mode (`observeReason: "fit_active"`) so the terminal restores cleanly when fit closes |
 | `POST /api/pane-live-input` | local-only (`run` scope) mouse-report input (`{ sid, dataB64 }`, SGR/X10 only) for an active interactive `/api/pane-live` viewer |
 | `POST /api/pane-live-resize` | local-only (`run` scope) hot `RESIZE` (`{ sid, cols, rows }`, cols 20–300, rows 8–200, rate-limited per viewer) for an active `/api/pane-live` viewer opened with `fit=1` |
 | `GET /api/wait?id=%N&until=<cond>&timeout=<s>&baseline=<st>&sawWorking=1` | long-polls until the pane reaches `until` (`blocked\|idle\|done\|not-working\|changed`, default `not-working`, timeout default 180s, max 600s; optional `baseline` preserves the initial status and `sawWorking=1` carries an earlier chunk's observed `working` across chunked requests); re-evaluates every 2s sharing one in-flight watcher refresh across concurrent waits and returns `{ ok, paneId, status, statusRule, reason: "reached"\|"timeout"\|"gone", waitedMs, sawWorking, tail }` |

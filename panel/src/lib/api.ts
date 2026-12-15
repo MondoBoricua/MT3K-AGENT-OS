@@ -346,6 +346,7 @@ export const paneLiveUrl = (
   mode: "observe" | "interactive",
   images = false,
   fit = false,
+  autoFitToken: string | null = null,
 ) => {
   const t = getToken();
   return buildPaneLivePath({
@@ -353,6 +354,7 @@ export const paneLiveUrl = (
     mode,
     images,
     fit,
+    autoFitToken,
     token: t && !isDeviceToken(t) ? t : undefined,
   });
 };

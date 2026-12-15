@@ -4,15 +4,25 @@ import {
   LIVE_FIT_DEBOUNCE_MS,
   LIVE_FIT_LINE_RATIO,
   LIVE_FIT_METRICS_FALLBACK_MS,
+  applyLiveFitStreamOpen,
   canShowLiveFitControl,
   computeLiveFitGrid,
   createDebouncedLiveResize,
+  initialLiveFitSession,
+  isLiveFitSessionActive,
   liveFitFontSize,
+  pageAutoFitOptOut,
+  reconcileLiveFitSession,
+  rejectLiveFitSession,
+  toggleLiveFitSession,
   type DebouncedLiveResize,
+  type LiveFitContext,
   type LiveFitMetrics,
+  type LiveFitSessionState,
   type LiveFitSize,
 } from "./live-fit";
 import type { LiveState } from "./pane-live";
+import type { LiveOpenEvent } from "./use-pane-live";
 
 function measureLiveBox(container: HTMLElement | null): { availW: number; availH: number; viewportW: number } | null {
   if (!container) return null;
@@ -32,29 +42,41 @@ function measureLiveBox(container: HTMLElement | null): { availW: number; availH
 
 export type LiveFitController = {
   active: boolean;
+  autoFitToken: string | null;
   fontPx: number;
   containerRef: RefObject<HTMLElement | null>;
   metricsVersion: number;
   hasMeasuredMetrics: boolean;
   toggle: () => void;
   disable: () => void;
+  handleStreamOpen: (ev: LiveOpenEvent) => void;
   measureGrid: () => LiveFitSize | null;
   onFitMetrics: (metrics: LiveFitMetrics) => void;
 };
 
 /**
- * Estado local (nunca en localStorage) del modo «Ajustar a esta pantalla».
- * Arranca apagado en cada apertura y se apaga al cambiar de sesión o perder permisos.
+ * Estado local en memoria (nunca en localStorage) del modo «Ajustar a esta pantalla».
+ * Se activa automáticamente al recibir `open` en una terminal Herdr sin cabeza si nadie más
+ * la controla y el usuario no lo apagó para esa terminal durante esta sesión de página.
  */
 export function useLiveFit(opts: {
   containerRef: RefObject<HTMLElement | null>;
   resetKey: string;
+  terminalKey?: string | null;
   panelFontPx: number;
   liveEligible: boolean;
   canType: boolean;
 }): LiveFitController {
-  const { containerRef, resetKey, panelFontPx, liveEligible, canType } = opts;
-  const [active, setActive] = useState(false);
+  const { containerRef, resetKey, terminalKey, panelFontPx, liveEligible, canType } = opts;
+  const ctx: LiveFitContext = {
+    resetKey,
+    terminalKey: terminalKey ?? resetKey,
+    liveEligible,
+    canType,
+  };
+  const [rawSession, setRawSession] = useState<LiveFitSessionState>(() => initialLiveFitSession(resetKey));
+  const session = reconcileLiveFitSession(rawSession, ctx);
+  const active = isLiveFitSessionActive(session, ctx);
   const [viewportW, setViewportW] = useState(() => (typeof window !== "undefined" ? window.innerWidth : 1024));
   const [metricsVersion, setMetricsVersion] = useState(0);
   const [hasMeasuredMetrics, setHasMeasuredMetrics] = useState(false);
@@ -65,14 +87,18 @@ export function useLiveFit(opts: {
   });
   const panelFontRef = useRef(panelFontPx);
   panelFontRef.current = panelFontPx;
+  const ctxRef = useRef<LiveFitContext>(ctx);
+  ctxRef.current = ctx;
+  const sessionRef = useRef<LiveFitSessionState>(session);
+  sessionRef.current = session;
 
   useEffect(() => {
-    setActive(false);
-  }, [resetKey]);
-
-  useEffect(() => {
-    if (!liveEligible || !canType) setActive(false);
-  }, [liveEligible, canType]);
+    setRawSession((prev) => {
+      const next = reconcileLiveFitSession(prev, ctxRef.current);
+      sessionRef.current = next;
+      return next === prev ? prev : next;
+    });
+  }, [resetKey, liveEligible, canType]);
 
   const measureGrid = useCallback((): LiveFitSize | null => {
     const box = measureLiveBox(containerRef.current);
@@ -107,29 +133,48 @@ export function useLiveFit(opts: {
   }, []);
 
   const toggle = useCallback(() => {
-    setActive((prev) => {
-      if (!prev) {
-        const box = measureLiveBox(containerRef.current);
-        if (box) setViewportW(box.viewportW);
-      }
-      return !prev;
-    });
+    const next = toggleLiveFitSession(sessionRef.current, ctxRef.current, pageAutoFitOptOut);
+    if (next.active) {
+      const box = measureLiveBox(containerRef.current);
+      if (box) setViewportW(box.viewportW);
+    }
+    sessionRef.current = next;
+    setRawSession(next);
   }, [containerRef]);
 
   const disable = useCallback(() => {
-    setActive(false);
+    const next = rejectLiveFitSession(sessionRef.current, ctxRef.current);
+    sessionRef.current = next;
+    setRawSession(next);
   }, []);
+
+  const handleStreamOpen = useCallback(
+    (ev: LiveOpenEvent) => {
+      const prev = sessionRef.current;
+      const next = applyLiveFitStreamOpen(prev, ctxRef.current, ev, pageAutoFitOptOut);
+      if (next === prev) return;
+      if (next.active) {
+        const box = measureLiveBox(containerRef.current);
+        if (box) setViewportW(box.viewportW);
+      }
+      sessionRef.current = next;
+      setRawSession(next);
+    },
+    [containerRef],
+  );
 
   const fontPx = liveFitFontSize(viewportW, panelFontPx);
 
   return {
     active,
+    autoFitToken: active ? session.autoFitToken : null,
     fontPx,
     containerRef,
     metricsVersion,
     hasMeasuredMetrics,
     toggle,
     disable,
+    handleStreamOpen,
     measureGrid,
     onFitMetrics,
   };
