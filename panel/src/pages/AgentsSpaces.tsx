@@ -443,7 +443,7 @@ export default function AgentsSpaces({ agents, onOpen, onOpenPane, onToast, onOp
     return next;
   });
 
-  const launchable = useMemo(() => agents.filter((a) => a.online && (a.launchable || (a.panes?.length ?? 0) > 0 || (!a.host && a.id === "opencode" && a.acpChat === true))), [agents]);
+  const launchable = useMemo(() => agents.filter((a) => a.online && (a.launchable || (a.panes?.length ?? 0) > 0 || (!a.host && a.acpChat === true))), [agents]);
 
   // teclas sueltas (flechas, esc, tab, ⇧tab) a la sesión visible
   const pressKey = async (k: string) => {

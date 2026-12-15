@@ -126,12 +126,15 @@ import { LAUNCH_BACKENDS, resolveLaunchBackend } from "./lib/launch-backend.mjs"
 import { NETWORK_SCOPES, isLoopbackAddress, networkUrls, resolveExistingNetworkScope, resolveNetworkScope } from "./lib/network-scope.mjs";
 import { createRelistenQueue, listenOptionsForScope, relistenServer, trackSockets } from "./lib/network-relisten.mjs";
 import {
+  ACP_CHAT_AGENT_IDS,
   ACP_MAX_PROMPT_BYTES,
   ACP_MAX_SSE_BACKLOG_BYTES,
   checkChatOrigin,
   createAcpChatManager,
+  findExecutableAbsBin,
   isAcpPaneId,
   readStrictJsonBody,
+  resolveAcpChatAgent,
   sanitizeChildEnv,
 } from "./lib/acp-chat.mjs";
 
@@ -443,9 +446,9 @@ const herdrAttach = createHerdrAttachManager({
   log: (line) => logEvent(line),
 });
 process.on("exit", () => herdrAttach.closeAll());
-// Sesiones de chat ACP (solo OpenCode). Los hijos mueren al salir el servidor; data/acp-chats.json guarda solo metadatos mínimos.
+// Sesiones de chat ACP multi-agente (OpenCode, Grok Build). Los hijos mueren al salir el servidor; data/acp-chats.json guarda solo metadatos mínimos.
 const acpChats = createAcpChatManager({
-  findBin: () => absBin("opencode"),
+  findBin: (bin) => findExecutableAbsBin(bin, PATH_DIRS, BIN_EXTS),
   getEnv: async () => sanitizeChildEnv(process.env, await agentPath()),
   dataFile: ACP_CHATS_FILE,
   tildify,
@@ -1773,7 +1776,7 @@ async function api(req, res, path) {
       return sendJSON(res, 200, {
         ok: true,
         paneId,
-        agent: "opencode",
+        agent: chat.agent,
         source: "acp",
         state: chat.status,
         ruleId: chat.ended ? "acp_ended_resumable" : `acp_${chat.status}`,
@@ -2891,12 +2894,17 @@ async function api(req, res, path) {
     return sendChatJSON(res, 404, { ok: false, err: "ruta no encontrada" });
   }
 
-  // --- ACP chat sessions (OpenCode only, local-only, no wildcard CORS) ---
+  // --- ACP chat sessions (multi-agent, local-only, no wildcard CORS) ---
   if (CHAT_API(path)) {
     if (!checkChatOrigin(req, res, sendChatJSON)) return;
 
     if (path === "/api/chats" && req.method === "GET") {
-      return sendChatJSON(res, 200, { ok: true, available: acpChats.isAvailable(), chats: acpChats.list() });
+      return sendChatJSON(res, 200, {
+        ok: true,
+        available: acpChats.isAvailable("opencode"),
+        agents: acpChats.availableAgents(),
+        chats: acpChats.list(),
+      });
     }
 
     if (path === "/api/chat-start" && req.method === "POST") {
@@ -2904,7 +2912,11 @@ async function api(req, res, path) {
       if (!input) return;
       const fromDevice = req.auth?.kind === "device";
       if (fromDevice && input.create) return sendChatJSON(res, 403, { ok: false, err: "este dispositivo no puede crear carpetas", code: "scope_required", need: "owner" });
-      if (!acpChats.isAvailable()) return sendChatJSON(res, 400, { ok: false, err: "OpenCode no está instalado en este host" });
+      const agentDef = resolveAcpChatAgent(input.agent);
+      if (!agentDef) {
+        return sendChatJSON(res, 400, { ok: false, err: `agente de chat inválido (${ACP_CHAT_AGENT_IDS.join(" | ")})` });
+      }
+      if (!acpChats.isAvailable(agentDef.id)) return sendChatJSON(res, 400, { ok: false, err: agentDef.notInstalledErr });
       const hasProject = typeof input.projectId === "string" && input.projectId.trim().length > 0;
       const hasCwd = typeof input.cwd === "string" && input.cwd.trim().length > 0;
       if (!hasProject && !hasCwd) return sendChatJSON(res, 400, { ok: false, err: "cwd o projectId requerido" });
@@ -2917,7 +2929,7 @@ async function api(req, res, path) {
         try { mkdirSync(target.cwd, { recursive: true }); } catch { return sendChatJSON(res, 500, { ok: false, err: "no se pudo crear la carpeta" }); }
       }
       try {
-        const chat = await acpChats.start({ cwd: target.cwd });
+        const chat = await acpChats.start({ cwd: target.cwd, agent: agentDef.id });
         return sendChatJSON(res, 200, { ok: true, chat });
       } catch (e) {
         return sendChatJSON(res, e?.status || 500, { ok: false, err: e?.message || "no se pudo iniciar el chat" });

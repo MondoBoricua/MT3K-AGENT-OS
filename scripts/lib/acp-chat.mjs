@@ -1,11 +1,32 @@
 /**
- * Manager de sesiones de chat ACP (Agent Client Protocol, JSON-RPC 2.0 sobre stdio) para OpenCode.
+ * Manager de sesiones de chat ACP (Agent Client Protocol, JSON-RPC 2.0 sobre stdio) multi-agente.
  * Solo dependencias de Node; sin importaciones fuera de scripts/lib.
  */
 import { spawn } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, renameSync, statSync, writeFileSync } from "node:fs";
-import { basename, dirname } from "node:path";
+import { basename, dirname, isAbsolute } from "node:path";
+import {
+  ACP_CHAT_AGENTS,
+  ACP_CHAT_AGENT_IDS,
+  DEFAULT_ACP_CHAT_AGENT,
+  detectAcpChatAgents,
+  findExecutableAbsBin,
+  getAcpChatAgent,
+  isExecutableAbsPath,
+  resolveAcpChatAgent,
+} from "./acp-chat-agents.mjs";
+
+export {
+  ACP_CHAT_AGENTS,
+  ACP_CHAT_AGENT_IDS,
+  DEFAULT_ACP_CHAT_AGENT,
+  detectAcpChatAgents,
+  findExecutableAbsBin,
+  getAcpChatAgent,
+  isExecutableAbsPath,
+  resolveAcpChatAgent,
+};
 
 export const ACP_PANE_PREFIX = "acp:";
 export const ACP_EVENT_LOG_CAP = 2000;
@@ -22,7 +43,7 @@ export const ACP_MAX_EXPIRED_PERMISSIONS = 256;
 export const ACP_MAX_PENDING_RPCS = 64;
 export const ACP_MAX_PENDING_CONFIGS = 8;
 export const ACP_MAX_SSE_BACKLOG_BYTES = 2 * 1024 * 1024; // 2 MiB por suscriptor lento
-export const ACP_ALLOWED_CONFIG_IDS = Object.freeze(["model", "mode", "effort"]);
+export const ACP_ALLOWED_CONFIG_IDS = Object.freeze(["model", "mode", "effort", "reasoning_effort"]);
 const KEEPALIVE_MS = 25_000;
 const INIT_TIMEOUT_MS = 30_000;
 const KILL_GRACE_MS = 1500;
@@ -175,20 +196,71 @@ export function normalizeConfigOptions(raw) {
   return out;
 }
 
+/**
+ * Extrae opciones de configuración desde una respuesta de `session/new` o `session/load`.
+ * Usa `configOptions` estándar ACP cuando existe; si no, sintetiza la opción `model` a partir
+ * de `models.availableModels` (compatibilidad con versiones de Grok que solo anuncian `models`).
+ */
+export function extractConfigOptions(resp) {
+  if (Array.isArray(resp?.configOptions) && resp.configOptions.length > 0) {
+    return { options: normalizeConfigOptions(resp.configOptions), modelMethod: "set_config_option" };
+  }
+  const models = resp?.models;
+  if (models && Array.isArray(models.availableModels) && models.availableModels.length > 0) {
+    const modelChoices = models.availableModels
+      .map((m) => {
+        if (!m || typeof m !== "object") return null;
+        const value = m.modelId ?? m.id ?? m.value;
+        if (typeof value !== "string" || !value) return null;
+        const name = String(m.name ?? m.label ?? value);
+        return {
+          value,
+          name,
+          ...(typeof m.description === "string" && m.description ? { description: m.description } : {}),
+        };
+      })
+      .filter(Boolean);
+    if (modelChoices.length > 0) {
+      return {
+        options: [
+          {
+            id: "model",
+            name: "Model",
+            category: "model",
+            currentValue: models.currentModelId != null ? String(models.currentModelId) : modelChoices[0].value,
+            options: modelChoices,
+          },
+        ],
+        modelMethod: "set_model",
+      };
+    }
+  }
+  return { options: [], modelMethod: "set_config_option" };
+}
+
 function readPersistedChats(file) {
   if (!file || !existsSync(file)) return [];
   try {
     const raw = JSON.parse(readFileSync(file, "utf8"));
     const list = Array.isArray(raw?.chats) ? raw.chats : [];
-    return list.filter(
-      (c) =>
-        c &&
-        typeof c === "object" &&
-        typeof c.id === "string" &&
-        /^[a-z0-9-]+$/.test(c.id) &&
-        typeof c.cwd === "string" &&
-        c.cwd.length > 0,
-    );
+    const out = [];
+    for (const c of list) {
+      if (
+        !c ||
+        typeof c !== "object" ||
+        typeof c.id !== "string" ||
+        !/^[a-z0-9-]+$/.test(c.id) ||
+        typeof c.cwd !== "string" ||
+        c.cwd.length === 0
+      ) {
+        continue;
+      }
+      // Registros antiguos sin campo `agent` pertenecen a OpenCode.
+      const agentDef = resolveAcpChatAgent(c.agent);
+      if (!agentDef) continue;
+      out.push({ ...c, agent: agentDef.id });
+    }
+    return out;
   } catch {
     return [];
   }
@@ -203,6 +275,7 @@ function writePersistedChats(file, chats) {
       .filter((c) => c.phase === "ready" || c.phase === "ended" || c.phase === "loading")
       .map((c) => ({
         id: c.id,
+        agent: c.agent || DEFAULT_ACP_CHAT_AGENT,
         cwd: c.cwd,
         ...(c.agentSessionId ? { agentSessionId: c.agentSessionId } : {}),
         ...(c.title ? { title: c.title } : {}),
@@ -237,7 +310,20 @@ export function translateAcpUpdate(update, ctx, emit) {
     const maxTools = ctx.maxTools ?? ACP_MAX_TOOLS_PER_CHAT;
     const rawTextContent = Array.isArray(update.content)
       ? update.content
-          .map((c) => c?.content?.text ?? c?.text)
+          .map((c) => {
+            if (!c || typeof c !== "object") return undefined;
+            if (typeof c.content?.text === "string" && c.content.text.length > 0) return c.content.text;
+            if (typeof c.text === "string" && c.text.length > 0) return c.text;
+            if (c.type === "diff") {
+              const p = typeof c.path === "string" && c.path ? `${c.path}\n` : "";
+              const oldText = typeof c.oldText === "string" ? c.oldText : "";
+              const newText = typeof c.newText === "string" ? c.newText : "";
+              if (oldText || newText) {
+                return `${p}${oldText ? `--- before\n${oldText}\n` : ""}+++ after\n${newText}\n`;
+              }
+            }
+            return undefined;
+          })
           .filter((t) => typeof t === "string" && t.length > 0)
           .join("")
       : undefined;
@@ -250,6 +336,9 @@ export function translateAcpUpdate(update, ctx, emit) {
       update.rawInput?.cmd ??
       (typeof update.rawInput?.filePath === "string" ? update.rawInput.filePath : undefined) ??
       (typeof update.rawInput?.path === "string" ? update.rawInput.path : undefined) ??
+      (Array.isArray(update.locations) && typeof update.locations[0]?.path === "string"
+        ? update.locations[0].path
+        : undefined) ??
       prev.command;
     const merged = {
       title: update.title || update.name || prev.title || "herramienta",
@@ -423,7 +512,8 @@ export function createAcpChatManager({
   log = () => {},
   spawnFn = spawn,
   killFn = (pid, sig) => process.kill(pid, sig),
-  binArgs = ["acp"],
+  binArgs = undefined,
+  agentArgs = null,
   initTimeoutMs = INIT_TIMEOUT_MS,
   idGenerator = () => `c-${randomBytes(4).toString("hex")}`,
 } = {}) {
@@ -431,6 +521,24 @@ export function createAcpChatManager({
   // Registro independiente de grupos de procesos señalizados aún no confirmados muertos (sobrevive a close/resume)
   const pendingGroups = new Map(); // pgid -> { child, graceTimer, pollTimer }
   let permissionCounter = 0;
+
+  const resolveAgentBin = (agentDef) => {
+    if (!agentDef || !findBin) return null;
+    const candidate = findBin(agentDef.bin, agentDef.id);
+    if (typeof candidate !== "string" || !candidate || !isAbsolute(candidate)) return null;
+    if (spawnFn === spawn && !isExecutableAbsPath(candidate)) return null;
+    return candidate;
+  };
+
+  const resolveAgentArgs = (agentDef) => {
+    if (agentArgs && Array.isArray(agentArgs[agentDef.id])) {
+      return [...agentArgs[agentDef.id]];
+    }
+    if (Array.isArray(binArgs) && agentDef.id === DEFAULT_ACP_CHAT_AGENT) {
+      return [...binArgs];
+    }
+    return [...agentDef.args];
+  };
 
   const persist = () => {
     writePersistedChats(dataFile, [...chats.values()]);
@@ -512,6 +620,7 @@ export function createAcpChatManager({
 
   function createChatRecord({
     id,
+    agent = DEFAULT_ACP_CHAT_AGENT,
     cwd,
     agentSessionId = null,
     title = "",
@@ -520,8 +629,11 @@ export function createAcpChatManager({
     phase = "starting",
     endedAt = null,
   }) {
+    const agentDef = getAcpChatAgent(agent) || ACP_CHAT_AGENTS[DEFAULT_ACP_CHAT_AGENT];
     return {
       id,
+      agent: agentDef.id,
+      alwaysApprove: agentDef.alwaysApprove,
       cwd,
       agentSessionId,
       title,
@@ -544,13 +656,14 @@ export function createAcpChatManager({
       expiredPermissionIds: new Set(),
       toolState: new Map(),
       meta: {
-        name: "OpenCode",
+        name: agentDef.label,
         version: "",
         model: "—",
         mode: "—",
         effort: "—",
         cwd,
         configOptions: [],
+        modelMethod: "set_config_option",
       },
       usage: null,
       history: [], // array de { entry, bytes }
@@ -618,6 +731,8 @@ export function createAcpChatManager({
     return {
       type: "session",
       id: rec.id,
+      agent: rec.agent,
+      alwaysApprove: rec.alwaysApprove,
       name: rec.meta.name,
       version: rec.meta.version,
       model: rec.meta.model,
@@ -632,20 +747,23 @@ export function createAcpChatManager({
     };
   }
 
-  function applyConfigOptions(rec, rawOptions) {
+  function applyConfigOptions(rec, rawOptions, modelMethod = "set_config_option") {
     const normalized = normalizeConfigOptions(rawOptions);
     rec.meta.configOptions = normalized;
+    rec.meta.modelMethod = modelMethod;
     for (const opt of normalized) {
       if (opt.id === "model" && opt.currentValue) rec.meta.model = opt.currentValue;
       if (opt.id === "mode" && opt.currentValue) rec.meta.mode = opt.currentValue;
-      if (opt.id === "effort" && opt.currentValue) rec.meta.effort = opt.currentValue;
+      if ((opt.id === "effort" || opt.id === "reasoning_effort") && opt.currentValue) {
+        rec.meta.effort = opt.currentValue;
+      }
     }
   }
 
   function applySingleConfigValue(rec, configId, value) {
     if (configId === "model") rec.meta.model = value;
     if (configId === "mode") rec.meta.mode = value;
-    if (configId === "effort") rec.meta.effort = value;
+    if (configId === "effort" || configId === "reasoning_effort") rec.meta.effort = value;
     rec.meta.configOptions = rec.meta.configOptions.map((opt) =>
       opt.id === configId ? { ...opt, currentValue: value } : opt,
     );
@@ -813,6 +931,13 @@ export function createAcpChatManager({
       return;
     }
 
+    const hasId = Object.prototype.hasOwnProperty.call(msg, "id");
+
+    // Notificaciones propietarias de Grok (`_x.ai/*`): solo ignorar en silencio las que NO tienen propiedad `id`.
+    if (!hasId && typeof msg.method === "string" && msg.method.startsWith("_x.ai/")) {
+      return;
+    }
+
     if (msg.method === "session/update" && msg.params?.update && typeof msg.params.update === "object") {
       rec.updatedAt = Date.now();
       const ctx = {
@@ -882,7 +1007,7 @@ export function createAcpChatManager({
       return;
     }
 
-    if (msg.id != null && typeof msg.method === "string") {
+    if (hasId && typeof msg.method === "string") {
       try {
         sendLine(rec, {
           jsonrpc: "2.0",
@@ -900,13 +1025,14 @@ export function createAcpChatManager({
   }
 
   async function spawnAndInitChild(rec, expectedPhase) {
-    const bin = findBin?.();
-    if (!bin) throw makeHttpError(400, "OpenCode no está instalado en este host");
+    const agentDef = getAcpChatAgent(rec.agent) || ACP_CHAT_AGENTS[DEFAULT_ACP_CHAT_AGENT];
+    const bin = resolveAgentBin(agentDef);
+    if (!bin) throw makeHttpError(400, agentDef.notInstalledErr);
     const env = await getEnv();
     if (!isRecordCurrent(rec, expectedPhase)) {
       throw makeHttpError(409, "chat cerrado antes de arrancar el agente");
     }
-    const child = spawnFn(bin, binArgs, {
+    const child = spawnFn(bin, resolveAgentArgs(agentDef), {
       cwd: rec.cwd,
       env,
       stdio: ["pipe", "pipe", "pipe"],
@@ -999,6 +1125,9 @@ export function createAcpChatManager({
       if (init.agentInfo.name) rec.meta.name = String(init.agentInfo.name);
       if (init.agentInfo.version) rec.meta.version = String(init.agentInfo.version);
     }
+    if (!rec.meta.version && typeof init?._meta?.agentVersion === "string" && init._meta.agentVersion) {
+      rec.meta.version = init._meta.agentVersion;
+    }
     return { init, child };
   }
 
@@ -1008,6 +1137,8 @@ export function createAcpChatManager({
     return {
       id: rec.id,
       paneId: `${ACP_PANE_PREFIX}${rec.id}`,
+      agent: rec.agent,
+      alwaysApprove: rec.alwaysApprove,
       backend: "acp",
       cwd: tildify(rec.cwd),
       title: rec.title || "",
@@ -1036,6 +1167,7 @@ export function createAcpChatManager({
   for (const saved of readPersistedChats(dataFile)) {
     const rec = createChatRecord({
       id: saved.id,
+      agent: saved.agent,
       cwd: saved.cwd,
       agentSessionId: saved.agentSessionId || null,
       title: saved.title || "",
@@ -1047,15 +1179,19 @@ export function createAcpChatManager({
     chats.set(rec.id, rec);
   }
 
-  async function start({ cwd } = {}) {
+  async function start({ cwd, agent } = {}) {
     if (!cwd || typeof cwd !== "string") throw makeHttpError(400, "cwd requerido");
+    const agentDef = resolveAcpChatAgent(agent);
+    if (!agentDef) {
+      throw makeHttpError(400, `agente de chat inválido (${ACP_CHAT_AGENT_IDS.join(" | ")})`);
+    }
     if (!isExistingDir(cwd)) throw makeHttpError(400, "esa carpeta no existe o no es un directorio");
-    if (!findBin?.()) throw makeHttpError(400, "OpenCode no está instalado en este host");
+    if (!resolveAgentBin(agentDef)) throw makeHttpError(400, agentDef.notInstalledErr);
     if (countLiveChats() >= maxLiveChats) {
       throw makeHttpError(429, `demasiados chats activos (máx ${maxLiveChats})`);
     }
     const id = idGenerator();
-    const rec = createChatRecord({ id, cwd, phase: "starting" });
+    const rec = createChatRecord({ id, agent: agentDef.id, cwd, phase: "starting" });
     chats.set(id, rec);
     let spawnedChild = null;
     try {
@@ -1067,12 +1203,13 @@ export function createAcpChatManager({
         throw makeHttpError(409, "chat cerrado durante session/new");
       }
       rec.agentSessionId = typeof sess?.sessionId === "string" ? sess.sessionId : null;
-      applyConfigOptions(rec, sess?.configOptions);
+      const extracted = extractConfigOptions(sess);
+      applyConfigOptions(rec, extracted.options, extracted.modelMethod);
       rec.phase = "ready";
       rec.updatedAt = Date.now();
       persist();
       pushEvent(rec, buildSessionEvent(rec));
-      log(`acp-start · ${id} · ${tildify(cwd)}`);
+      log(`acp-start · ${id} · ${agentDef.id} · ${tildify(cwd)}`);
       return summarize(rec);
     } catch (err) {
       const c = rec.child || spawnedChild;
@@ -1102,7 +1239,8 @@ export function createAcpChatManager({
     }
     if (!rec.agentSessionId) return Promise.reject(makeHttpError(400, "este chat no tiene sesión reanudable"));
     if (!isExistingDir(rec.cwd)) return Promise.reject(makeHttpError(400, "la carpeta de este chat ya no existe o no es un directorio"));
-    if (!findBin?.()) return Promise.reject(makeHttpError(400, "OpenCode no está instalado en este host"));
+    const agentDef = getAcpChatAgent(rec.agent) || ACP_CHAT_AGENTS[DEFAULT_ACP_CHAT_AGENT];
+    if (!resolveAgentBin(agentDef)) return Promise.reject(makeHttpError(400, agentDef.notInstalledErr));
     if (countLiveChats() >= maxLiveChats) {
       return Promise.reject(makeHttpError(429, `demasiados chats activos (máx ${maxLiveChats})`));
     }
@@ -1113,6 +1251,12 @@ export function createAcpChatManager({
       rec.historyBytes = 0;
       rec.evicted = false;
       rec.toolState.clear();
+      // Limpiar configuración heredada del hijo anterior antes del replay: solo valen las opciones que anuncie el nuevo hijo.
+      rec.meta.configOptions = [];
+      rec.meta.modelMethod = "set_config_option";
+      rec.meta.model = "—";
+      rec.meta.mode = "—";
+      rec.meta.effort = "—";
       expirePermissions(rec, { sendCancel: false });
       let spawnedChild = null;
       try {
@@ -1128,14 +1272,17 @@ export function createAcpChatManager({
           terminateGroup(child?.pid, child, { forceSyncKill: true });
           throw makeHttpError(409, "chat cerrado durante session/load");
         }
-        applyConfigOptions(rec, loaded?.configOptions);
+        const extracted = extractConfigOptions(loaded);
+        if (extracted.options.length > 0 || Array.isArray(loaded?.configOptions)) {
+          applyConfigOptions(rec, extracted.options, extracted.modelMethod);
+        }
         rec.phase = "ready";
         rec.endedAt = null;
         rec.updatedAt = Date.now();
         persist();
         pushEvent(rec, buildSessionEvent(rec));
         if (rec.title) pushEvent(rec, { type: "title", title: rec.title });
-        log(`acp-resume · ${rec.id} · ${tildify(rec.cwd)}`);
+        log(`acp-resume · ${rec.id} · ${rec.agent} · ${tildify(rec.cwd)}`);
         return { resumed: true, alreadyLive: false, chat: summarize(rec) };
       } catch (err) {
         const c = rec.child || spawnedChild;
@@ -1304,17 +1451,25 @@ export function createAcpChatManager({
           throw makeHttpError(400, "valor de configuración no disponible para este chat");
         }
         const child = rec.child;
-        const res = await rpcRequest(
-          rec,
-          "session/set_config_option",
-          { sessionId: rec.agentSessionId, configId, value },
-          initTimeoutMs,
-        );
+        const useSetModel = configId === "model" && rec.meta.modelMethod === "set_model";
+        const res = useSetModel
+          ? await rpcRequest(
+              rec,
+              "session/set_model",
+              { sessionId: rec.agentSessionId, modelId: value },
+              initTimeoutMs,
+            )
+          : await rpcRequest(
+              rec,
+              "session/set_config_option",
+              { sessionId: rec.agentSessionId, configId, value },
+              initTimeoutMs,
+            );
         if (!isRecordCurrent(rec, "ready") || rec.child !== child) {
           throw makeHttpError(409, "el chat cambió de estado durante la actualización");
         }
         if (Array.isArray(res?.configOptions)) {
-          applyConfigOptions(rec, res.configOptions);
+          applyConfigOptions(rec, res.configOptions, "set_config_option");
         } else {
           applySingleConfigValue(rec, configId, value);
         }
@@ -1498,36 +1653,48 @@ export function createAcpChatManager({
     return get(idIn) !== null;
   }
 
-  function isAvailable() {
-    return Boolean(findBin?.());
+  function availableAgents() {
+    return detectAcpChatAgents((_bin, id) => {
+      const def = getAcpChatAgent(id);
+      return def ? resolveAgentBin(def) : null;
+    });
   }
 
-  /** Inserta las sesiones ACP dentro de la fila de OpenCode en /api/agents sin tocar heurísticas. */
+  function isAvailable(agentId = DEFAULT_ACP_CHAT_AGENT) {
+    const def = getAcpChatAgent(agentId);
+    return def ? Boolean(resolveAgentBin(def)) : false;
+  }
+
+  /** Inserta las sesiones ACP en la fila correspondiente de cada agente registrado en /api/agents sin tocar heurísticas. */
   function applyTo(rows) {
     if (!Array.isArray(rows)) return rows;
-    const available = isAvailable();
     const listNow = list();
-    const panes = listNow.map((c) => ({
-      paneId: c.paneId,
-      backend: "acp",
-      cwd: c.cwd,
-      label: c.label,
-      window: "acp",
-      title: c.ended
-        ? `${c.title ? `${c.title} · ` : ""}${c.resumable ? "ended · se puede reanudar" : "ended"}`
-        : c.title || "",
-      status: c.status,
-      waiting: c.status === "blocked",
-      activeMs: c.updatedAt,
-      killable: true,
-      statusSource: "acp",
-      statusRule: c.ended ? "acp_ended_resumable" : `acp_${c.status}`,
-      ...(c.resumable ? { resumable: true } : {}),
-    }));
-    const anyLive = listNow.some((c) => !c.ended);
-    const anyWaiting = panes.some((p) => p.waiting);
     return rows.map((row) => {
-      if (row.id !== "opencode") return row;
+      const agentDef = getAcpChatAgent(row?.id);
+      if (!agentDef) return row;
+      const available = isAvailable(agentDef.id);
+      const agentChats = listNow.filter((c) => c.agent === agentDef.id);
+      const panes = agentChats.map((c) => ({
+        paneId: c.paneId,
+        backend: "acp",
+        agent: c.agent,
+        alwaysApprove: c.alwaysApprove,
+        cwd: c.cwd,
+        label: c.label,
+        window: "acp",
+        title: c.ended
+          ? `${c.title ? `${c.title} · ` : ""}${c.resumable ? "ended · se puede reanudar" : "ended"}`
+          : c.title || "",
+        status: c.status,
+        waiting: c.status === "blocked",
+        activeMs: c.updatedAt,
+        killable: true,
+        statusSource: "acp",
+        statusRule: c.ended ? "acp_ended_resumable" : `acp_${c.status}`,
+        ...(c.resumable ? { resumable: true } : {}),
+      }));
+      const anyLive = agentChats.some((c) => !c.ended);
+      const anyWaiting = panes.some((p) => p.waiting);
       return {
         ...row,
         acpChat: available,
@@ -1540,6 +1707,7 @@ export function createAcpChatManager({
 
   return {
     isAvailable,
+    availableAgents,
     start,
     resume,
     list,

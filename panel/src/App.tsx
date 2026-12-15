@@ -1,6 +1,7 @@
-import { lazy, Suspense, useCallback, useEffect, useRef, useState } from "react";
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { Manifest, ProjectData } from "./types";
-import { refreshProject, getStatus, getToken, setToken, agentKey, redeemPairing, authHeaders, isDeviceToken, whoAmI, type AgentRow, type SearchHit, type FocusProject } from "./lib/api";
+import { refreshProject, getStatus, getToken, setToken, agentKey, redeemPairing, authHeaders, isDeviceToken, whoAmI, type AgentRow, type PaneRef, type SearchHit, type FocusProject } from "./lib/api";
+import { availableLocalChatAgents } from "./lib/acp-chat";
 import { defaultDeviceLabel, formatPairCode, looksLikeTypedPairCode, normalizePairCode, takePairCode } from "./lib/pairing";
 import CommandPalette from "./components/CommandPalette";
 import { HomeIcon, SkillsIcon, MemoryIcon, GraphIcon, ActivityIcon, SettingsIcon, MenuIcon, CloseIcon, GitHubIcon, XIcon, LinkedInIcon, TikTokIcon, YouTubeIcon, MailIcon, AgentsViewIcon, FilesIcon } from "./components/icons";
@@ -76,6 +77,7 @@ export default function App() {
   });
   const [sheetAgentId, setSheetAgentId] = useState<string | null>(null);
   const [sheetInitialPaneId, setSheetInitialPaneId] = useState<string | undefined>(undefined);
+  const [sheetInitialPane, setSheetInitialPane] = useState<PaneRef | null>(null);
   const [mosaicOpen, setMosaicOpen] = useState(false);
   const canMosaic = useMediaQuery(MOSAIC_QUERY);
   const [filesRequest, setFilesRequest] = useState<{ path: string; host?: string; nonce: number } | null>(null);
@@ -302,8 +304,8 @@ export default function App() {
   const viewAgents = !focus ? agents : agents
     .map((a) => ({ ...a, panes: (a.panes ?? []).filter((pn) => inFocus(pn.cwd)) }))
     // matching sessions always show (any host — a clone of the project elsewhere matches by cwd);
-    // otherwise only LOCAL agents that can act here (launch into the project / web UIs)
-    .filter((a) => (a.panes && a.panes.length > 0) || (!a.host && (a.launchable || !!a.webPort || !!a.webOff)))
+    // otherwise only LOCAL agents that can act here (launch into the project / ACP chat / web UIs)
+    .filter((a) => (a.panes && a.panes.length > 0) || (!a.host && (a.launchable || a.acpChat === true || !!a.webPort || !!a.webOff)))
     .map((a) => ({ ...a, running: (a.panes && a.panes.length > 0) || !!a.webPort ? a.running : false }));
   const onlineCount = agents.filter((a) => a.online).length;
   const runningCount = agents.filter((a) => a.running).length;
@@ -320,9 +322,15 @@ export default function App() {
   }, []);
   // open the shared terminal sheet (from the room or the sidebar). We key by host:id so the sheet
   // tracks the live agent (panes refresh on each poll) even across federated hosts.
-  const openAgent = (a: AgentRow) => { setSheetInitialPaneId(undefined); setSheetAgentId(agentKey(a)); setNavOpen(false); };
-  const openPane = (a: AgentRow, paneId: string) => { setSheetInitialPaneId(paneId); setSheetAgentId(agentKey(a)); setNavOpen(false); };
-  const expandFromMosaic = (a: AgentRow, paneId: string) => { setMosaicOpen(false); setSheetInitialPaneId(paneId); setSheetAgentId(agentKey(a)); };
+  const openAgent = (a: AgentRow) => { setSheetInitialPane(null); setSheetInitialPaneId(undefined); setSheetAgentId(agentKey(a)); setNavOpen(false); };
+  const openPane = (a: AgentRow, paneId: string) => { setSheetInitialPane(null); setSheetInitialPaneId(paneId); setSheetAgentId(agentKey(a)); setNavOpen(false); };
+  const switchSheetAgent = (nextAgent: AgentRow, initialPane: PaneRef) => {
+    setSheetInitialPane(initialPane);
+    setSheetInitialPaneId(initialPane.paneId);
+    setSheetAgentId(agentKey(nextAgent));
+  };
+  const expandFromMosaic = (a: AgentRow, paneId: string) => { setMosaicOpen(false); setSheetInitialPane(null); setSheetInitialPaneId(paneId); setSheetAgentId(agentKey(a)); };
+  const localChatAgents = useMemo(() => availableLocalChatAgents(agents), [agents]);
   // terminal links (file paths, local branches) → Files page at that path; closes the overlays on top
   const openInFiles = useCallback((path: string, host?: string) => {
     setFilesRequest({ path, host, nonce: Date.now() });
@@ -534,7 +542,7 @@ export default function App() {
       )}
 
       {/* shared terminal/compose sheet — opened from Agents View or the sidebar quick-access list */}
-      <AgentTerminalSheet agent={sheetAgent} initialPaneId={sheetInitialPaneId} projects={manifest?.projects ?? []} focusProjectId={focus?.id} focusPath={focus?.path} onClose={() => { setSheetAgentId(null); setSheetInitialPaneId(undefined); }} onToast={pushToast} onOpenPath={openInFiles} onActivePaneChange={(id) => { sheetActivePane.current = id; }} herdrLive={herdrLive} canType={canType} />
+      <AgentTerminalSheet agent={sheetAgent} initialPaneId={sheetInitialPaneId} initialPane={sheetInitialPane} chatAgents={localChatAgents} onSwitchAgent={switchSheetAgent} projects={manifest?.projects ?? []} focusProjectId={focus?.id} focusPath={focus?.path} onClose={() => { setSheetAgentId(null); setSheetInitialPaneId(undefined); setSheetInitialPane(null); }} onToast={pushToast} onOpenPath={openInFiles} onActivePaneChange={(id) => { sheetActivePane.current = id; }} herdrLive={herdrLive} canType={canType} />
 
       <Mosaic open={mosaicOpen && canMosaic} sessions={viewSessions} onClose={() => setMosaicOpen(false)} onExpand={expandFromMosaic} onToast={pushToast} onOpenPath={openInFiles} />
 

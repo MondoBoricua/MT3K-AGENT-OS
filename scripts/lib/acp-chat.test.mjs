@@ -7,12 +7,21 @@ import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import {
+  ACP_CHAT_AGENTS,
+  ACP_CHAT_AGENT_IDS,
   ACP_EVENT_LOG_CAP,
+  DEFAULT_ACP_CHAT_AGENT,
   checkChatOrigin,
   createAcpChatManager,
+  detectAcpChatAgents,
+  extractConfigOptions,
+  findExecutableAbsBin,
+  getAcpChatAgent,
   isAcpPaneId,
+  isExecutableAbsPath,
   normalizeConfigOptions,
   readStrictJsonBody,
+  resolveAcpChatAgent,
   sanitizeChildEnv,
   stripAcpPrefix,
   translateAcpUpdate,
@@ -1289,4 +1298,660 @@ test("Round 4 (Item A): ids públicos de permiso no se repiten entre reinicios d
   mgr2.closeAll();
   await fs.rm(dir, { recursive: true, force: true });
   await fs.rm(cwd, { recursive: true, force: true });
+});
+
+test("multi-agente: registro cerrado, validación de id, args con --always-approve y errores por agente", async () => {
+  assert.deepEqual(ACP_CHAT_AGENT_IDS, ["opencode", "grok"]);
+  assert.equal(DEFAULT_ACP_CHAT_AGENT, "opencode");
+  assert.deepEqual(ACP_CHAT_AGENTS.opencode.args, ["acp"]);
+  assert.equal(ACP_CHAT_AGENTS.opencode.alwaysApprove, false);
+  assert.deepEqual(ACP_CHAT_AGENTS.grok.args, ["agent", "--always-approve", "stdio"]);
+  assert.equal(ACP_CHAT_AGENTS.grok.alwaysApprove, true);
+
+  assert.equal(resolveAcpChatAgent(undefined)?.id, "opencode");
+  assert.equal(resolveAcpChatAgent(null)?.id, "opencode");
+  assert.equal(resolveAcpChatAgent("opencode")?.id, "opencode");
+  assert.equal(resolveAcpChatAgent("grok")?.id, "grok");
+  assert.equal(resolveAcpChatAgent(""), null);
+  assert.equal(resolveAcpChatAgent("claude"), null);
+  assert.equal(resolveAcpChatAgent("__proto__"), null);
+  assert.equal(resolveAcpChatAgent("constructor"), null);
+  assert.equal(resolveAcpChatAgent(123), null);
+  assert.equal(getAcpChatAgent(undefined), null);
+
+  // Detección por agente (solo grok instalado)
+  const detected = detectAcpChatAgents((bin) => (bin === "grok" ? "/usr/local/bin/grok" : null));
+  assert.deepEqual(detected, [
+    { id: "opencode", label: "OpenCode", available: false, alwaysApprove: false },
+    { id: "grok", label: "Grok Build", available: true, alwaysApprove: true },
+  ]);
+
+  // Errores 400 específicos por agente y validación estricta de id
+  // El campo histórico `isAvailable()` (sin argumento) refleja disponibilidad de OpenCode.
+  const mgrOnlyGrok = createAcpChatManager({
+    findBin: (bin) => (bin === "grok" ? "/fake/grok" : null),
+    getEnv: async () => ({}),
+    spawnFn: () => { throw new Error("not spawned"); },
+  });
+  assert.equal(mgrOnlyGrok.isAvailable(), false);
+  assert.equal(mgrOnlyGrok.isAvailable("opencode"), false);
+  assert.equal(mgrOnlyGrok.isAvailable("grok"), true);
+  assert.deepEqual(mgrOnlyGrok.availableAgents(), [
+    { id: "opencode", label: "OpenCode", available: false, alwaysApprove: false },
+    { id: "grok", label: "Grok Build", available: true, alwaysApprove: true },
+  ]);
+  await assert.rejects(
+    () => mgrOnlyGrok.start({ cwd: workCwd, agent: "unknown" }),
+    (e) => e.status === 400,
+  );
+  await assert.rejects(
+    () => mgrOnlyGrok.start({ cwd: workCwd }),
+    (e) => e.status === 400 && e.message === "OpenCode no está instalado en este host",
+  );
+
+  const mgrOnlyOpenCode = createAcpChatManager({
+    findBin: (bin) => (bin === "opencode" ? "/fake/opencode" : null),
+    getEnv: async () => ({}),
+    spawnFn: () => { throw new Error("not spawned"); },
+  });
+  assert.equal(mgrOnlyOpenCode.isAvailable(), true);
+  await assert.rejects(
+    () => mgrOnlyOpenCode.start({ cwd: workCwd, agent: "grok" }),
+    (e) => e.status === 400 && e.message === "Grok no está instalado en este host",
+  );
+
+  // Verificar argumentos exactos de spawn (sin lanzar grok real)
+  const spawnedCalls = [];
+  const h = makeMockSpawnHarness();
+  const mgr = createAcpChatManager({
+    findBin: (bin) => (bin === "grok" ? "/fake/grok" : bin === "opencode" ? "/fake/opencode" : null),
+    getEnv: async () => ({}),
+    spawnFn: (bin, args) => {
+      spawnedCalls.push({ bin, args: [...args] });
+      return h.spawnFn();
+    },
+    killFn: () => {
+      const e = new Error("ESRCH");
+      e.code = "ESRCH";
+      throw e;
+    },
+  });
+  try {
+    const grokChat = await mgr.start({ cwd: workCwd, agent: "grok" });
+    const ocChat = await mgr.start({ cwd: workCwd });
+    assert.equal(grokChat.agent, "grok");
+    assert.equal(grokChat.alwaysApprove, true);
+    assert.equal(ocChat.agent, "opencode");
+    assert.equal(ocChat.alwaysApprove, false);
+    assert.deepEqual(spawnedCalls[0], { bin: "/fake/grok", args: ["agent", "--always-approve", "stdio"] });
+    assert.deepEqual(spawnedCalls[1], { bin: "/fake/opencode", args: ["acp"] });
+
+    // Si Grok aun así manda session/request_permission, sigue funcionando
+    const sub = collectFrames(mgr, grokChat.id);
+    h.children[0].stdout.write(
+      JSON.stringify({
+        jsonrpc: "2.0",
+        id: 8801,
+        method: "session/request_permission",
+        params: {
+          sessionId: "ses_mock",
+          title: "Confirmación extra",
+          options: [{ optionId: "allow_once", name: "Permitir", kind: "allow_once" }],
+        },
+      }) + "\n",
+    );
+    await waitFor(() => sub.events.some((e) => e.type === "ask"));
+    const ask = sub.events.find((e) => e.type === "ask");
+    assert.equal(mgr.get(grokChat.id).status, "blocked");
+    assert.deepEqual(mgr.answerPermission(grokChat.id, ask.id, "allow_once"), { ok: true });
+    assert.equal(mgr.get(grokChat.id).status, "idle");
+    sub.unsubscribe();
+  } finally {
+    mgr.closeAll();
+  }
+});
+
+test("multi-agente: ignora notificaciones _x.ai/* sin ruido, traduce diff, lee _meta.agentVersion y soporta configOptions/set_model", async () => {
+  const logs = [];
+  const children = [];
+  let nextPid = 71000;
+  const makeGrokMockSpawn = ({ mode = "configOptions" } = {}) => () => {
+    const ch = new EventEmitter();
+    ch.pid = ++nextPid;
+    ch.stdin = new PassThrough();
+    ch.stdout = new PassThrough();
+    ch.stderr = new PassThrough();
+    ch.exitCode = null;
+    ch.signalCode = null;
+    ch.kill = () => true;
+    ch.received = [];
+    let buf = "";
+    ch.stdin.on("data", (d) => {
+      buf += d.toString("utf8");
+      let nl;
+      while ((nl = buf.indexOf("\n")) >= 0) {
+        const line = buf.slice(0, nl);
+        buf = buf.slice(nl + 1);
+        if (!line.trim()) continue;
+        const m = JSON.parse(line);
+        ch.received.push(m);
+        if (m.method === "initialize") {
+          ch.stdout.write(
+            JSON.stringify({
+              jsonrpc: "2.0",
+              id: m.id,
+              result: { protocolVersion: 1, _meta: { agentVersion: "1.0.112" } },
+            }) + "\n",
+          );
+        } else if (m.method === "session/new") {
+          // Ráfaga de notificaciones propietarias _x.ai/* (incluyendo payload grande)
+          ch.stdout.write(JSON.stringify({ jsonrpc: "2.0", method: "_x.ai/session/setup", params: { phase: "auth" } }) + "\n");
+          ch.stdout.write(
+            JSON.stringify({
+              jsonrpc: "2.0",
+              method: "_x.ai/mcp/servers_updated",
+              params: { mcpServers: Array.from({ length: 40 }, (_, i) => ({ name: `srv-${i}`, pad: "x".repeat(400) })) },
+            }) + "\n",
+          );
+          ch.stdout.write(JSON.stringify({ jsonrpc: "2.0", method: "_x.ai/models/update", params: { currentModelId: "grok-4.7" } }) + "\n");
+          ch.stdout.write(JSON.stringify({ jsonrpc: "2.0", method: "_x.ai/settings/update", params: { tips: ["ok"] } }) + "\n");
+          ch.stdout.write(JSON.stringify({ jsonrpc: "2.0", method: "_x.ai/announcements/update", params: { announcements: [] } }) + "\n");
+          const result =
+            mode === "configOptions"
+              ? {
+                  sessionId: "grok-ses-1",
+                  configOptions: [
+                    {
+                      id: "model",
+                      name: "Model",
+                      category: "model",
+                      currentValue: "grok-4.7",
+                      options: [
+                        { value: "grok-4.7", name: "Grok 4.7" },
+                        { value: "grok-4.7-build-fast", name: "Grok 4.7 Fast" },
+                      ],
+                    },
+                    {
+                      id: "reasoning_effort",
+                      name: "Reasoning Effort",
+                      category: "thought_level",
+                      currentValue: "medium",
+                      options: [
+                        { value: "low", name: "Low" },
+                        { value: "medium", name: "Medium" },
+                        { value: "high", name: "High" },
+                      ],
+                    },
+                  ],
+                }
+              : {
+                  sessionId: "grok-ses-legacy",
+                  models: {
+                    currentModelId: "grok-4.7",
+                    availableModels: [
+                      { modelId: "grok-4.7", name: "Grok 4.7" },
+                      { modelId: "grok-4.6", name: "Grok 4.6" },
+                    ],
+                  },
+                };
+          ch.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: m.id, result }) + "\n");
+        } else if (m.method === "session/set_config_option") {
+          ch.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: m.id, result: {} }) + "\n");
+        } else if (m.method === "session/set_model") {
+          ch.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: m.id, result: { _meta: { model: { Ok: m.params.modelId } } } }) + "\n");
+        } else if (m.method === "session/prompt") {
+          ch.stdout.write(JSON.stringify({ jsonrpc: "2.0", method: "_x.ai/queue/changed", params: { queued: 0 } }) + "\n");
+          ch.stdout.write(
+            JSON.stringify({
+              jsonrpc: "2.0",
+              method: "session/update",
+              params: {
+                sessionId: m.params.sessionId,
+                update: {
+                  sessionUpdate: "tool_call",
+                  toolCallId: "diff-1",
+                  title: "Edit file",
+                  kind: "edit",
+                  status: "completed",
+                  locations: [{ path: "hola.txt" }],
+                  content: [{ type: "diff", path: "hola.txt", oldText: "a", newText: "b" }],
+                },
+              },
+            }) + "\n",
+          );
+          ch.stdout.write(
+            JSON.stringify({
+              jsonrpc: "2.0",
+              method: "session/update",
+              params: {
+                sessionId: m.params.sessionId,
+                update: { sessionUpdate: "agent_message_chunk", messageId: "gm-1", content: { type: "text", text: "pong" } },
+              },
+            }) + "\n",
+          );
+          ch.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: m.id, result: { stopReason: "end_turn" } }) + "\n");
+        }
+      }
+    });
+    children.push(ch);
+    return ch;
+  };
+
+  // 1. Grok con configOptions (model + reasoning_effort)
+  const mgr1 = createAcpChatManager({
+    findBin: (bin) => (bin === "grok" ? "/fake/grok" : null),
+    getEnv: async () => ({}),
+    spawnFn: makeGrokMockSpawn({ mode: "configOptions" }),
+    killFn: () => {
+      const e = new Error("ESRCH");
+      e.code = "ESRCH";
+      throw e;
+    },
+    log: (l) => logs.push(l),
+  });
+  try {
+    const chat = await mgr1.start({ cwd: workCwd, agent: "grok" });
+    assert.equal(chat.model, "grok-4.7");
+    assert.equal(chat.effort, "medium");
+
+    const sub = collectFrames(mgr1, chat.id);
+    const sessEv = sub.events.find((e) => e.type === "session");
+    assert.equal(sessEv.agent, "grok");
+    assert.equal(sessEv.name, "Grok Build");
+    assert.equal(sessEv.version, "1.0.112");
+    assert.equal(sessEv.alwaysApprove, true);
+
+    const effRes = await mgr1.setConfig(chat.id, "reasoning_effort", "low");
+    assert.equal(effRes.effort, "low");
+
+    await mgr1.prompt(chat.id, "Reply with exactly: pong");
+    await waitFor(() => sub.events.some((e) => e.type === "turn" && e.state === "ended"));
+    const toolEv = sub.events.find((e) => e.type === "tool" && e.id === "diff-1");
+    assert.equal(toolEv.command, "hola.txt");
+    assert.ok(toolEv.output.includes("+++ after\nb"));
+    const msg = sub.events.filter((e) => e.type === "message-delta").map((e) => e.text).join("");
+    assert.equal(msg, "pong");
+    // Ningún log de error ni ruido por _x.ai/*
+    assert.equal(logs.some((l) => l.includes("invalid") || l.includes("_x.ai")), false);
+    sub.unsubscribe();
+  } finally {
+    mgr1.closeAll();
+  }
+
+  // 2. Fallback a session/set_model cuando el agente solo devuelve `models`
+  const extracted = extractConfigOptions({
+    models: { currentModelId: "grok-4.7", availableModels: [{ modelId: "grok-4.7", name: "Grok 4.7" }] },
+  });
+  assert.equal(extracted.modelMethod, "set_model");
+  assert.equal(extracted.options[0].id, "model");
+
+  const mgr2 = createAcpChatManager({
+    findBin: (bin) => (bin === "grok" ? "/fake/grok" : null),
+    getEnv: async () => ({}),
+    spawnFn: makeGrokMockSpawn({ mode: "modelsOnly" }),
+    killFn: () => {
+      const e = new Error("ESRCH");
+      e.code = "ESRCH";
+      throw e;
+    },
+  });
+  try {
+    const chat2 = await mgr2.start({ cwd: workCwd, agent: "grok" });
+    const res = await mgr2.setConfig(chat2.id, "model", "grok-4.6");
+    assert.equal(res.model, "grok-4.6");
+    const lastChild = children[children.length - 1];
+    assert.ok(lastChild.received.some((m) => m.method === "session/set_model" && m.params?.modelId === "grok-4.6"));
+  } finally {
+    mgr2.closeAll();
+  }
+});
+
+test("multi-agente: compatibilidad de registros viejos sin agent, persistencia, applyTo por fila y resume usa agente guardado", async () => {
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), "acp-compat-"));
+  const dataFile = path.join(dir, "acp-chats.json");
+  await fs.writeFile(
+    dataFile,
+    JSON.stringify({
+      version: 1,
+      chats: [
+        {
+          id: "c-legacy01",
+          cwd: workCwd,
+          agentSessionId: "ses_legacy",
+          title: "Viejo OpenCode",
+          createdAt: 1000,
+          updatedAt: 2000,
+          endedAt: 2000,
+        },
+        {
+          id: "c-grok0001",
+          agent: "grok",
+          cwd: workCwd,
+          agentSessionId: "ses_grok",
+          title: "Chat Grok",
+          createdAt: 3000,
+          updatedAt: 4000,
+          endedAt: 4000,
+        },
+        {
+          id: "c-bogus001",
+          agent: "invented-agent",
+          cwd: workCwd,
+          agentSessionId: "ses_bogus",
+          createdAt: 5000,
+          updatedAt: 5000,
+        },
+      ],
+    }),
+    "utf8",
+  );
+
+  const spawned = [];
+  const h = makeMockSpawnHarness();
+  const mgr = createAcpChatManager({
+    findBin: (bin) => (bin === "grok" ? "/fake/grok" : bin === "opencode" ? "/fake/opencode" : null),
+    getEnv: async () => ({}),
+    dataFile,
+    spawnFn: (bin, args) => {
+      spawned.push({ bin, args: [...args] });
+      return h.spawnFn();
+    },
+    killFn: () => {
+      const e = new Error("ESRCH");
+      e.code = "ESRCH";
+      throw e;
+    },
+  });
+
+  try {
+    const listed = mgr.list();
+    assert.equal(listed.length, 2); // entrada corrupta ignorada
+    const legacy = mgr.get("c-legacy01");
+    const grok = mgr.get("c-grok0001");
+    assert.equal(legacy.agent, "opencode");
+    assert.equal(legacy.alwaysApprove, false);
+    assert.equal(grok.agent, "grok");
+    assert.equal(grok.alwaysApprove, true);
+
+    // applyTo coloca cada chat solo en su fila (opencode vs grok) y mantiene claude intacto
+    const rows = mgr.applyTo([
+      { id: "claude", name: "Claude Code", online: true, running: false, panes: [] },
+      { id: "opencode", name: "OpenCode", online: true, running: false, panes: [] },
+      { id: "grok", name: "Grok CLI", online: true, running: false, panes: [] },
+    ]);
+    assert.equal(rows[0].panes.length, 0);
+    assert.equal(rows[0].acpChat, undefined);
+    assert.equal(rows[1].acpChat, true);
+    assert.deepEqual(rows[1].panes.map((p) => p.paneId), ["acp:c-legacy01"]);
+    assert.equal(rows[1].panes[0].statusSource, "acp");
+    assert.equal(rows[2].acpChat, true);
+    assert.deepEqual(rows[2].panes.map((p) => p.paneId), ["acp:c-grok0001"]);
+    assert.equal(rows[2].panes[0].statusSource, "acp");
+    assert.equal(rows[2].panes[0].alwaysApprove, true);
+
+    // Reanudar usa el agente guardado (nunca cambia de agente)
+    await mgr.resume("c-grok0001");
+    await mgr.resume("c-legacy01");
+    assert.deepEqual(spawned[0], { bin: "/fake/grok", args: ["agent", "--always-approve", "stdio"] });
+    assert.deepEqual(spawned[1], { bin: "/fake/opencode", args: ["acp"] });
+
+    // El JSON persistido ahora guarda `agent` explícito en ambos registros
+    const saved = JSON.parse(await fs.readFile(dataFile, "utf8"));
+    const byId = Object.fromEntries(saved.chats.map((c) => [c.id, c]));
+    assert.equal(byId["c-legacy01"].agent, "opencode");
+    assert.equal(byId["c-grok0001"].agent, "grok");
+  } finally {
+    mgr.closeAll();
+    await fs.rm(dir, { recursive: true, force: true });
+  }
+});
+
+test("Ronda 2 (Item 4): resume limpia configOptions/modelMethod/valores previos antes del replay y rechaza modelos obsoletos con 400 sin escribir al hijo", async () => {
+  const children = [];
+  let nextPid = 73000;
+  let loadBehavior = "empty"; // "empty" | "replay-update"
+
+  const spawnFn = () => {
+    const ch = new EventEmitter();
+    ch.pid = ++nextPid;
+    ch.stdin = new PassThrough();
+    ch.stdout = new PassThrough();
+    ch.stderr = new PassThrough();
+    ch.exitCode = null;
+    ch.signalCode = null;
+    ch.kill = () => true;
+    ch.received = [];
+    let buf = "";
+    ch.stdin.on("data", (d) => {
+      buf += d.toString("utf8");
+      let nl;
+      while ((nl = buf.indexOf("\n")) >= 0) {
+        const line = buf.slice(0, nl);
+        buf = buf.slice(nl + 1);
+        if (!line.trim()) continue;
+        const m = JSON.parse(line);
+        ch.received.push(m);
+        if (m.method === "initialize") {
+          ch.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: m.id, result: { protocolVersion: 1 } }) + "\n");
+        } else if (m.method === "session/new") {
+          ch.stdout.write(
+            JSON.stringify({
+              jsonrpc: "2.0",
+              id: m.id,
+              result: {
+                sessionId: "ses_r2_models",
+                models: {
+                  currentModelId: "A",
+                  availableModels: [
+                    { modelId: "A", name: "Model A" },
+                    { modelId: "B", name: "Model B" },
+                  ],
+                },
+              },
+            }) + "\n",
+          );
+        } else if (m.method === "session/load") {
+          if (loadBehavior === "replay-update") {
+            ch.stdout.write(
+              JSON.stringify({
+                jsonrpc: "2.0",
+                method: "session/update",
+                params: {
+                  sessionId: m.params.sessionId,
+                  update: {
+                    sessionUpdate: "config_option_update",
+                    configOptions: [
+                      {
+                        id: "model",
+                        name: "Model",
+                        category: "model",
+                        currentValue: "D",
+                        options: [
+                          { value: "D", name: "Model D" },
+                          { value: "E", name: "Model E" },
+                        ],
+                      },
+                    ],
+                  },
+                },
+              }) + "\n",
+            );
+          }
+          ch.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: m.id, result: {} }) + "\n");
+        } else if (m.method === "session/set_config_option") {
+          ch.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: m.id, result: {} }) + "\n");
+        }
+      }
+    });
+    children.push(ch);
+    return ch;
+  };
+
+  const mgr = createAcpChatManager({
+    findBin: (bin) => (bin === "grok" ? "/fake/grok" : null),
+    getEnv: async () => ({}),
+    spawnFn,
+    killFn: () => {
+      const e = new Error("ESRCH");
+      e.code = "ESRCH";
+      throw e;
+    },
+  });
+
+  try {
+    const started = await mgr.start({ cwd: workCwd, agent: "grok" });
+    assert.equal(started.model, "A");
+    assert.equal(started.configOptions.length, 1);
+
+    // 1. Hijo 1 muere → resume con session/load vacío → catálogo y modelo visibles vaciados
+    children[0].emit("exit", 0, null);
+    loadBehavior = "empty";
+    const resumed1 = await mgr.resume(started.id);
+    assert.equal(resumed1.chat.model, "—");
+    assert.deepEqual(resumed1.chat.configOptions, []);
+
+    const child2 = children[1];
+    const writesBefore = child2.received.length;
+    await assert.rejects(
+      () => mgr.setConfig(started.id, "model", "B"),
+      (e) => e.status === 400,
+    );
+    assert.equal(child2.received.length, writesBefore, "no debe escribir al hijo cuando el modelo obsoleto se rechaza");
+
+    // 2. Hijo 2 muere → resume con config_option_update durante el replay y session/load vacío → solo valen D y E
+    child2.emit("exit", 0, null);
+    loadBehavior = "replay-update";
+    const resumed2 = await mgr.resume(started.id);
+    assert.equal(resumed2.chat.model, "D");
+    await assert.rejects(() => mgr.setConfig(started.id, "model", "B"), (e) => e.status === 400);
+    const okSwitch = await mgr.setConfig(started.id, "model", "E");
+    assert.equal(okSwitch.model, "E");
+    const child3 = children[2];
+    assert.ok(child3.received.some((m) => m.method === "session/set_config_option" && m.params?.value === "E"));
+  } finally {
+    mgr.closeAll();
+  }
+});
+
+test("Ronda 2 (Item 5): _x.ai/* sin propiedad id se ignora; con id presente (null, 0, 'x') responde error -32601", async () => {
+  const h = makeMockSpawnHarness();
+  const logs = [];
+  const mgr = createAcpChatManager({
+    findBin: (bin) => (bin === "grok" ? "/fake/grok" : null),
+    getEnv: async () => ({}),
+    spawnFn: h.spawnFn,
+    killFn: () => {
+      const e = new Error("ESRCH");
+      e.code = "ESRCH";
+      throw e;
+    },
+    log: (l) => logs.push(l),
+  });
+
+  try {
+    const started = await mgr.start({ cwd: workCwd, agent: "grok" });
+    const ch = h.children[0];
+    const baseCount = ch.received.length;
+
+    // 1. id: undefined (JSON.stringify omite la clave `id`) → notificación, ignorada en silencio
+    ch.stdout.write(JSON.stringify({ jsonrpc: "2.0", method: "_x.ai/test", id: undefined }) + "\n");
+    // 2. id: null, 0, "x" → peticiones JSON-RPC con propiedad `id` presente → deben recibir -32601
+    ch.stdout.write(JSON.stringify({ jsonrpc: "2.0", method: "_x.ai/test", id: null }) + "\n");
+    ch.stdout.write(JSON.stringify({ jsonrpc: "2.0", method: "_x.ai/test", id: 0 }) + "\n");
+    ch.stdout.write(JSON.stringify({ jsonrpc: "2.0", method: "_x.ai/test", id: "x" }) + "\n");
+
+    await waitFor(() => ch.received.length >= baseCount + 3);
+    const replies = ch.received.slice(baseCount);
+    assert.equal(replies.length, 3);
+    assert.deepEqual(
+      replies.map((r) => ({ id: r.id, code: r.error?.code })),
+      [
+        { id: null, code: -32601 },
+        { id: 0, code: -32601 },
+        { id: "x", code: -32601 },
+      ],
+    );
+    assert.equal(logs.some((l) => l.includes("invalid") || l.includes("_x.ai")), false);
+    assert.equal(mgr.get(started.id).status, "idle");
+  } finally {
+    mgr.closeAll();
+  }
+});
+
+test("Ronda 2 (Item 7): el resolvedor de binarios solo acepta rutas absolutas ejecutables", async () => {
+  if (process.platform === "win32") return;
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), "acp-bin-guard-"));
+  try {
+    const execFile = path.join(dir, "grok");
+    const nonExecFile = path.join(dir, "nonexec");
+    const subDir = path.join(dir, "dirbin");
+    await fs.writeFile(execFile, "#!/bin/sh\nexit 0\n", "utf8");
+    await fs.chmod(execFile, 0o755);
+    await fs.writeFile(nonExecFile, "#!/bin/sh\nexit 0\n", "utf8");
+    await fs.chmod(nonExecFile, 0o644);
+    await fs.mkdir(subDir, { recursive: true });
+
+    assert.equal(isExecutableAbsPath(execFile), true);
+    assert.equal(isExecutableAbsPath(nonExecFile), false);
+    assert.equal(isExecutableAbsPath(subDir), false);
+    assert.equal(isExecutableAbsPath("grok"), false);
+    assert.equal(isExecutableAbsPath("./grok"), false);
+    assert.equal(isExecutableAbsPath(""), false);
+
+    // Directorios relativos en dirs se ignoran; solo directorios absolutos con binario ejecutable pasan
+    assert.equal(findExecutableAbsBin("grok", [".", "./bin"]), null);
+    assert.equal(findExecutableAbsBin("nonexec", [dir]), null);
+    assert.equal(findExecutableAbsBin("dirbin", [dir]), null);
+    assert.equal(findExecutableAbsBin("grok", [".", dir]), execFile);
+
+    // El manager con spawn real rechaza rutas relativas, no ejecutables y directorios
+    const mgrRel = createAcpChatManager({ findBin: () => "grok", getEnv: async () => ({}) });
+    assert.equal(mgrRel.isAvailable("grok"), false);
+    await assert.rejects(() => mgrRel.start({ cwd: workCwd, agent: "grok" }), (e) => e.status === 400);
+
+    const mgrNonExec = createAcpChatManager({ findBin: () => nonExecFile, getEnv: async () => ({}) });
+    assert.equal(mgrNonExec.isAvailable("grok"), false);
+    await assert.rejects(() => mgrNonExec.start({ cwd: workCwd, agent: "grok" }), (e) => e.status === 400);
+
+    const mgrDir = createAcpChatManager({ findBin: () => subDir, getEnv: async () => ({}) });
+    assert.equal(mgrDir.isAvailable("grok"), false);
+  } finally {
+    await fs.rm(dir, { recursive: true, force: true });
+  }
+});
+
+test("Ronda 3 (Windows): win32 rechaza archivos sin extensión, prioriza .exe y conserva extensiones restantes detrás", async () => {
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), "acp-win32-bin-"));
+  try {
+    const winExts = ["", ".exe", ".cmd", ".ps1", ".bat"];
+
+    // 1. Archivo de texto sin extensión solo → null (nunca se acepta como ejecutable en win32)
+    const plainOnly = path.join(dir, "solo");
+    await fs.writeFile(plainOnly, "texto plano", "utf8");
+    await fs.chmod(plainOnly, 0o644);
+    assert.equal(isExecutableAbsPath(plainOnly, { platform: "win32" }), false);
+    assert.equal(findExecutableAbsBin("solo", [dir], winExts, { platform: "win32" }), null);
+
+    // 2. Archivo sin extensión junto a .exe (y .cmd) → gana .exe aunque `""` o `.cmd` vayan antes
+    const grokPlain = path.join(dir, "grok");
+    const grokCmd = path.join(dir, "grok.cmd");
+    const grokExe = path.join(dir, "grok.exe");
+    await fs.writeFile(grokPlain, "texto plano", "utf8");
+    await fs.writeFile(grokCmd, "@echo off\r\n", "utf8");
+    await fs.writeFile(grokExe, "MZ", "utf8");
+    await fs.chmod(grokPlain, 0o644);
+    await fs.chmod(grokCmd, 0o644);
+    await fs.chmod(grokExe, 0o644);
+    assert.equal(findExecutableAbsBin("grok", [dir], winExts, { platform: "win32" }), grokExe);
+    assert.equal(findExecutableAbsBin("grok", [dir], ["", ".cmd", ".exe", ".bat"], { platform: "win32" }), grokExe);
+
+    // 3. Sin .exe, las demás extensiones aceptadas (.cmd/.ps1/.bat) siguen funcionando detrás de .exe (OpenCode en Windows)
+    const ocPlain = path.join(dir, "opencode");
+    const ocCmd = path.join(dir, "opencode.cmd");
+    await fs.writeFile(ocPlain, "shim posix", "utf8");
+    await fs.writeFile(ocCmd, "@echo off\r\n", "utf8");
+    assert.equal(findExecutableAbsBin("opencode", [dir], winExts, { platform: "win32" }), ocCmd);
+  } finally {
+    await fs.rm(dir, { recursive: true, force: true });
+  }
 });

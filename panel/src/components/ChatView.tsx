@@ -12,6 +12,8 @@ import {
   acpChatIdFromPaneId,
   chatDisplayState,
   filterConfigChoices,
+  findEffortConfigOption,
+  paneInitialAlwaysApprove,
   parseInlineCodeSegments,
   parseSafeMessageBlocks,
   type AcpConfigOption,
@@ -21,7 +23,7 @@ import {
 import { useAcpChatStream } from "../lib/use-acp-chat";
 import { KILL_CONFIRM_ACP } from "../lib/herdr-pane";
 import AgentLogo from "./AgentLogo";
-import { ChatBadge } from "./ChatBadge";
+import { AlwaysApproveBadge, ChatBadge } from "./ChatBadge";
 
 type Props = {
   agent: AgentRow;
@@ -235,7 +237,13 @@ function ModelPicker({
 export default function ChatView({ agent, pane, onExpand, onClosed, onToast, hideCloseAction }: Props) {
   const chatId = acpChatIdFromPaneId(pane.paneId);
   const host = agent.host;
-  const { state, connected, resetTimeline } = useAcpChatStream({ chatId, host, enabled: true });
+  const initialAlwaysApprove = paneInitialAlwaysApprove(pane);
+  const { state, connected, resetTimeline } = useAcpChatStream({
+    chatId,
+    host,
+    enabled: true,
+    defaults: { agentId: pane.agent ?? "", agentName: agent.name, alwaysApprove: initialAlwaysApprove },
+  });
 
   const [input, setInput] = useState("");
   const [sending, setSending] = useState(false);
@@ -334,7 +342,7 @@ export default function ChatView({ agent, pane, onExpand, onClosed, onToast, hid
     if (!r?.ok) onToast?.(r?.err ? `error: ${r.err}` : "no se pudo responder el permiso", false);
   };
 
-  const handleConfig = async (configId: "model" | "mode" | "effort", value: string) => {
+  const handleConfig = async (configId: "model" | "mode" | "effort" | "reasoning_effort", value: string) => {
     if (configBusy || state.turnActive || state.ended) return;
     setConfigBusy(true);
     const r = await setAcpConfig(chatId, configId, value, host);
@@ -359,7 +367,9 @@ export default function ChatView({ agent, pane, onExpand, onClosed, onToast, hid
     : chatDisplayState(state, connected);
   const modelOpt = state.configOptions.find((o) => o.id === "model");
   const modeOpt = state.configOptions.find((o) => o.id === "mode");
-  const effortOpt = state.configOptions.find((o) => o.id === "effort");
+  const effortOpt = findEffortConfigOption(state.configOptions);
+  const isAlwaysApprove = state.alwaysApprove;
+  const displayAgentName = state.agentName || agent.name;
   const pct =
     state.usage && state.usage.size > 0
       ? Math.min(100, Math.round((state.usage.used / state.usage.size) * 100))
@@ -376,10 +386,11 @@ export default function ChatView({ agent, pane, onExpand, onClosed, onToast, hid
           <div className="flex min-w-0 flex-1 items-center gap-2">
             <AgentLogo id={agent.id} logo={agent.logo} online={agent.online} className="h-4 w-4 shrink-0" />
             <strong className="truncate font-mono text-xs text-white">
-              {state.agentName}
+              {displayAgentName}
               {state.agentVersion ? ` ${state.agentVersion}` : ""}
             </strong>
             <ChatBadge />
+            {isAlwaysApprove && <AlwaysApproveBadge />}
             {displayTitle && (
               <span className="min-w-0 truncate text-xs text-white/80" title={displayTitle}>
                 · {displayTitle}
@@ -423,18 +434,18 @@ export default function ChatView({ agent, pane, onExpand, onClosed, onToast, hid
           {modelOpt && modelOpt.options.length > 0 ? (
             <ModelPicker
               option={modelOpt}
-              currentValue={state.model}
+              currentValue={modelOpt.currentValue || state.model}
               disabled={configDisabled}
               onSelect={(v) => void handleConfig("model", v)}
             />
-          ) : (
+          ) : state.model !== "—" ? (
             <span className="glass-chip truncate px-2 py-0.5 font-mono text-white/70">{state.model}</span>
-          )}
+          ) : null}
 
           {modeOpt && modeOpt.options.length > 0 ? (
             <select
               aria-label="Modo de sesión"
-              value={state.mode}
+              value={modeOpt.currentValue || state.mode}
               disabled={configDisabled}
               onChange={(e) => void handleConfig("mode", e.target.value)}
               className="px-2 py-1 font-mono text-[11px] text-white/85 disabled:opacity-45"
@@ -452,9 +463,14 @@ export default function ChatView({ agent, pane, onExpand, onClosed, onToast, hid
           {effortOpt && effortOpt.options.length > 0 && (
             <select
               aria-label="Nivel de esfuerzo"
-              value={state.effort}
+              value={effortOpt.currentValue || state.effort}
               disabled={configDisabled}
-              onChange={(e) => void handleConfig("effort", e.target.value)}
+              onChange={(e) =>
+                void handleConfig(
+                  effortOpt.id === "reasoning_effort" ? "reasoning_effort" : "effort",
+                  e.target.value,
+                )
+              }
               className="px-2 py-1 font-mono text-[11px] text-white/85 disabled:opacity-45"
             >
               {effortOpt.options.map((o) => (
@@ -493,7 +509,7 @@ export default function ChatView({ agent, pane, onExpand, onClosed, onToast, hid
             <div className="glass flex flex-wrap items-center justify-between gap-2 border-sky-400/35 px-3 py-2.5 text-xs text-sky-100">
               <span>
                 {resuming
-                  ? "Reanudando conversación previa con OpenCode…"
+                  ? `Reanudando conversación previa con ${displayAgentName}…`
                   : resumeErr
                     ? `Sesión terminada (${resumeErr}).`
                     : "Esta sesión terminó al reiniciar el servidor y se puede reanudar."}
@@ -657,7 +673,7 @@ export default function ChatView({ agent, pane, onExpand, onClosed, onToast, hid
             }}
             rows={2}
             disabled={state.ended || resuming}
-            aria-label="Mensaje para el chat de OpenCode"
+            aria-label={`Mensaje para el chat de ${displayAgentName}`}
             placeholder={
               state.ended
                 ? "Chat terminado — reanúdalo para seguir escribiendo"

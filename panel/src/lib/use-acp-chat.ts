@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { acpEventsUrl, authHeaders, isDeviceToken } from "./api";
-import { initialChatViewState, reduceChatEvent, type AcpChatEvent, type ChatViewState } from "./acp-chat";
+import { initialChatViewState, reduceChatEvent, type AcpChatEvent, type ChatViewState, type InitialChatDefaults } from "./acp-chat";
 import { consumeAcpFetchStream } from "./acp-sse";
 
 /**
@@ -12,14 +12,17 @@ export function useAcpChatStream(opts: {
   chatId: string | null;
   host?: string;
   enabled?: boolean;
+  defaults?: InitialChatDefaults;
 }) {
-  const { chatId, host, enabled = true } = opts;
-  const [state, setState] = useState<ChatViewState>(() => initialChatViewState());
+  const { chatId, host, enabled = true, defaults } = opts;
+  const defaultsRef = useRef<InitialChatDefaults | undefined>(defaults);
+  defaultsRef.current = defaults;
+  const [state, setState] = useState<ChatViewState>(() => initialChatViewState(defaults));
   const [connected, setConnected] = useState(false);
   const [reconnectTick, setReconnectTick] = useState(0);
 
   const resetAndReconnect = useCallback(() => {
-    setState(initialChatViewState());
+    setState(initialChatViewState(defaultsRef.current));
     setReconnectTick((n) => n + 1);
   }, []);
 
@@ -70,7 +73,7 @@ export function useAcpChatStream(opts: {
     const connectEventSource = () => {
       if (!alive) return;
       es?.close();
-      setState(initialChatViewState());
+      setState(initialChatViewState(defaultsRef.current));
       const src = new EventSource(acpEventsUrl(chatId, host));
       es = src;
       src.onopen = () => {
@@ -98,7 +101,7 @@ export function useAcpChatStream(opts: {
       abortCtrl?.abort();
       const ac = new AbortController();
       abortCtrl = ac;
-      setState(initialChatViewState());
+      setState(initialChatViewState(defaultsRef.current));
       const outcome = await consumeAcpFetchStream({
         url: acpEventsUrl(chatId, host),
         headers: authHeaders(),

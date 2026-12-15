@@ -3,15 +3,20 @@ import { readFileSync } from "node:fs";
 import test from "node:test";
 import {
   acpChatIdFromPaneId,
+  availableLocalChatAgents,
   chatDisplayState,
   filterConfigChoices,
+  findEffortConfigOption,
   initialChatViewState,
   isAcpPane,
   isAcpPaneId,
+  paneInitialAlwaysApprove,
   parseInlineCodeSegments,
   parseSafeMessageBlocks,
+  reconcileChatAgentId,
   reduceChatEvent,
   resolveChatLaunchTarget,
+  resolveStartedChatAgent,
   type AcpChatEvent,
 } from "../src/lib/acp-chat.ts";
 import { consumeAcpFetchStream, createSseBufferParser } from "../src/lib/acp-sse.ts";
@@ -278,4 +283,93 @@ test("consumeAcpFetchStream y createSseBufferParser manejan chunks partidos, 401
   const res3 = await res3Promise;
   assert.equal(res3, "aborted");
   assert.equal(canceled, true);
+});
+
+test("multi-agente UI: estado de Grok con alwaysApprove, reasoning_effort y filtro de agentes de chat locales", () => {
+  const localOnly = availableLocalChatAgents([
+    { id: "opencode", acpChat: true },
+    { id: "grok", acpChat: true },
+    { id: "grok", host: "remote-host", acpChat: true },
+    { id: "claude", acpChat: false },
+  ]);
+  assert.deepEqual(localOnly.map((a) => a.id), ["opencode", "grok"]);
+
+  let st = initialChatViewState({ agentId: "grok", agentName: "Grok Build", alwaysApprove: true });
+  assert.equal(st.agentId, "grok");
+  assert.equal(st.agentName, "Grok Build");
+  assert.equal(st.alwaysApprove, true);
+
+  st = reduceChatEvent(st, {
+    type: "session",
+    agent: "grok",
+    alwaysApprove: true,
+    name: "Grok Build",
+    version: "1.0.112",
+    model: "grok-4.7",
+    effort: "medium",
+    configOptions: [
+      {
+        id: "model",
+        name: "Model",
+        category: "model",
+        currentValue: "grok-4.7",
+        options: [{ value: "grok-4.7", name: "Grok 4.7" }],
+      },
+      {
+        id: "reasoning_effort",
+        name: "Reasoning Effort",
+        category: "thought_level",
+        currentValue: "medium",
+        options: [
+          { value: "low", name: "Low" },
+          { value: "medium", name: "Medium" },
+        ],
+      },
+    ],
+  });
+  assert.equal(st.agentVersion, "1.0.112");
+  assert.equal(st.alwaysApprove, true);
+  assert.equal(findEffortConfigOption(st.configOptions)?.id, "reasoning_effort");
+});
+
+test("Ronda 2 UI: reconciliación de selector, discrepancia de chat.agent (fallback opencode) y always-approve por pane/SSE", () => {
+  // 1. reconcileChatAgentId nunca deja un id obsoleto fuera de availableChatTargets
+  assert.equal(
+    reconcileChatAgentId("grok", [{ id: "opencode" }, { id: "grok" }], "opencode"),
+    "grok",
+  );
+  assert.equal(
+    reconcileChatAgentId("grok", [{ id: "opencode" }], "opencode"),
+    "opencode",
+  );
+  assert.equal(reconcileChatAgentId("grok", [], "opencode"), "");
+
+  // 2. resolveStartedChatAgent: sin `agent` → opencode (y marca mismatch si se pidió grok)
+  assert.deepEqual(resolveStartedChatAgent("grok", {}), {
+    actualAgent: "opencode",
+    alwaysApprove: false,
+    mismatch: true,
+  });
+  assert.deepEqual(resolveStartedChatAgent("grok", { agent: "opencode", alwaysApprove: false }), {
+    actualAgent: "opencode",
+    alwaysApprove: false,
+    mismatch: true,
+  });
+  assert.deepEqual(resolveStartedChatAgent("grok", { agent: "grok", alwaysApprove: true }), {
+    actualAgent: "grok",
+    alwaysApprove: true,
+    mismatch: false,
+  });
+
+  // 3. always-approve sale del pane/evento session, no de la fila
+  assert.equal(paneInitialAlwaysApprove({ agent: "opencode" }), false);
+  assert.equal(paneInitialAlwaysApprove({}), false);
+  assert.equal(paneInitialAlwaysApprove({ agent: "grok" }), true);
+  assert.equal(paneInitialAlwaysApprove({ agent: "grok", alwaysApprove: false }), false);
+  assert.equal(paneInitialAlwaysApprove({ alwaysApprove: true }), true);
+
+  let st = initialChatViewState({ agentId: "grok", agentName: "Grok CLI", alwaysApprove: true });
+  st = reduceChatEvent(st, { type: "session", agent: "opencode", alwaysApprove: false });
+  assert.equal(st.agentId, "opencode");
+  assert.equal(st.alwaysApprove, false);
 });

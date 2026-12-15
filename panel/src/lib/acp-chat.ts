@@ -45,6 +45,8 @@ export type AcpChatEvent =
   | {
       type: "session";
       id?: string;
+      agent?: string;
+      alwaysApprove?: boolean;
       name?: string;
       version?: string;
       model?: string;
@@ -105,6 +107,8 @@ export type ChatTimelineItem =
   | { kind: "error"; key: string; message: string };
 
 export interface ChatViewState {
+  agentId: string;
+  alwaysApprove: boolean;
   agentName: string;
   agentVersion: string;
   title: string;
@@ -122,9 +126,17 @@ export interface ChatViewState {
   lastPreview: string;
 }
 
-export function initialChatViewState(): ChatViewState {
+export interface InitialChatDefaults {
+  agentId?: string;
+  agentName?: string;
+  alwaysApprove?: boolean;
+}
+
+export function initialChatViewState(defaults?: InitialChatDefaults): ChatViewState {
   return {
-    agentName: "OpenCode",
+    agentId: defaults?.agentId ?? "",
+    alwaysApprove: defaults?.alwaysApprove ?? false,
+    agentName: defaults?.agentName ?? "OpenCode",
     agentVersion: "",
     title: "",
     model: "—",
@@ -140,6 +152,56 @@ export function initialChatViewState(): ChatViewState {
     items: [],
     lastPreview: "",
   };
+}
+
+/** Devuelve los agentes locales disponibles para abrir un chat ACP en este host. */
+export function availableLocalChatAgents<T extends { id: string; host?: string; acpChat?: boolean }>(
+  agents: readonly T[],
+): T[] {
+  return agents.filter((a) => !a.host && a.acpChat === true);
+}
+
+/** Mantiene `chatAgentId` sincronizado con la lista actual de agentes disponibles (sin fallback silencioso en launch). */
+export function reconcileChatAgentId<T extends { id: string }>(
+  currentId: string,
+  availableTargets: readonly T[],
+  fallbackId: string,
+): string {
+  if (availableTargets.some((t) => t.id === currentId)) return currentId;
+  if (availableTargets.some((t) => t.id === fallbackId)) return fallbackId;
+  return availableTargets[0]?.id ?? "";
+}
+
+/** Normaliza la respuesta de `/api/chat-start`: ausencia de `agent` equivale a `"opencode"` y detecta discrepancia. */
+export function resolveStartedChatAgent(
+  requestedAgentId: string,
+  returnedChat: { agent?: string; alwaysApprove?: boolean },
+): { actualAgent: string; alwaysApprove: boolean; mismatch: boolean } {
+  const actualAgent = returnedChat.agent ?? "opencode";
+  const alwaysApprove =
+    typeof returnedChat.alwaysApprove === "boolean"
+      ? returnedChat.alwaysApprove
+      : actualAgent === "grok";
+  return {
+    actualAgent,
+    alwaysApprove,
+    mismatch: actualAgent !== requestedAgentId,
+  };
+}
+
+/** Calcula el estado inicial de `always-approve` solo desde los metadatos reales del chat (nunca del id de fila). */
+export function paneInitialAlwaysApprove(
+  pane?: { agent?: string; alwaysApprove?: boolean } | null,
+): boolean {
+  if (typeof pane?.alwaysApprove === "boolean") return pane.alwaysApprove;
+  return pane?.agent === "grok";
+}
+
+/** Busca la opción de esfuerzo/razonamiento compatible con OpenCode (`effort`) y Grok (`reasoning_effort`). */
+export function findEffortConfigOption(configOptions: readonly AcpConfigOption[]): AcpConfigOption | undefined {
+  return configOptions.find(
+    (o) => o.id === "effort" || o.id === "reasoning_effort" || o.category === "thought_level",
+  );
 }
 
 function countOpenAsks(items: readonly ChatTimelineItem[]): number {
@@ -164,8 +226,17 @@ export function reduceChatEvent(state: ChatViewState, ev: AcpChatEvent): ChatVie
         : typeof ev.turnInProgress === "boolean"
           ? ev.turnInProgress
           : state.turnActive;
+      const nextAgentId = ev.agent || state.agentId;
+      const nextAlwaysApprove =
+        typeof ev.alwaysApprove === "boolean"
+          ? ev.alwaysApprove
+          : ev.agent !== undefined
+            ? ev.agent === "grok"
+            : state.alwaysApprove;
       return {
         ...state,
+        agentId: nextAgentId,
+        alwaysApprove: nextAlwaysApprove,
         agentName: ev.name || state.agentName,
         agentVersion: ev.version ?? state.agentVersion,
         model: ev.model || state.model,

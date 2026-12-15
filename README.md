@@ -268,6 +268,15 @@ server is running; the panel never starts either. `MT3K_HERDR9=0` turns off only
 
 `MT3K_HERDR=0` turns the integration off; `MT3K_HERDR_COLOR=0` keeps it but always reads plain text.
 
+### ACP chat
+
+In addition to terminal sessions, the panel can run structured chat sessions directly over the Agent Client Protocol (ACP, JSON-RPC 2.0 over stdio) on the local host:
+
+- **Supported agents** — **OpenCode** (`opencode acp`) and **Grok Build** (`grok agent --always-approve stdio`). Availability is detected per agent from the host's installed binaries, so hosts that only have one (or neither) work without extra configuration.
+- **Grok Build always-approve** — Grok Build chats always launch with `--always-approve` and show an `always-approve` badge in the chat UI. If the agent still emits a permission request (`session/request_permission`), the normal approve/reject prompt handles it.
+- **Opening a chat** — open OpenCode or Grok CLI from Agents View or Spaces and switch the launch mode to **Chat**. When more than one ACP chat agent is installed on the host, the form offers an agent selector; when only one is installed, no selector is shown.
+- **Streaming, config, and resume** — messages, thoughts, tool calls (including file diffs), context usage, model and effort selectors (`model`, `mode`, `effort`, `reasoning_effort`) stream over SSE (`/api/chat-events`). Minimal session metadata (including the owning agent) is persisted in `data/acp-chats.json`; after a server restart, sessions show as resumable and always resume with their saved agent.
+
 ### Alerts
 
 Three channels, all optional:
@@ -562,6 +571,10 @@ Las operaciones responden **400** con `err` cuando el adaptador del agente no la
 | `POST /api/kill` | kills a tmux pane (`{ paneId }`); when it was the session's last pane, removes the session from `data/session-snapshot.json` (through the ledger queue, before answering; then reconciles in the background) |
 | `GET /api/launch-backend` · `POST /api/launch-backend` | reads / sets where new sessions open on this host (`{ backend: "tmux" \| "herdr" }`, stored in `data/launch-backend.json`); the GET also reports whether Herdr is installed, its core is running and its window is reachable. `POST /api/kill` on a Herdr terminal the panel did not open answers **409** `needsConfirm` unless the body carries `force: true` |
 | `GET /api/network` · `POST /api/network` | reads / sets the host's bind scope (`{ scope: "lan" \| "local" }`, stored in `data/network.json`) and re-binds the server + web-UI proxies live without restarting. `POST` is loopback-only (**403** otherwise) and returns **409** when locked by `MT3K_LOCAL_ONLY` |
+| `GET /api/chats` | lists ACP chat sessions and per-agent availability (`available`, `agents: [{ id, label, available, alwaysApprove }]`, `chats`) — local host only |
+| `POST /api/chat-start` · `POST /api/chat-resume` | starts a new ACP chat (`{ cwd \| projectId, create?, agent?: "opencode" \| "grok" }`, defaults to `"opencode"`, unknown agent → 400) or resumes a persisted chat (`{ id }`, always using its saved agent) |
+| `GET /api/chat-events?id=<chatId>` | SSE stream of structured ACP chat events (`session`, `title`, `user`, `thought-delta`, `message-delta`, `tool`, `ask`, `ask-closed`, `usage`, `turn`, `agent-exit`) |
+| `POST /api/chat-prompt` · `POST /api/chat-cancel` · `POST /api/chat-permission` · `POST /api/chat-config` · `POST /api/chat-close` | sends a prompt, cancels the active turn, answers a permission request, updates session config (`model`, `mode`, `effort`, `reasoning_effort`), or closes an ACP chat session |
 | `POST /api/broadcast` | `{ text }` → pasted into every live agent pane, here and on federated hosts |
 | `GET /api/macros` | quick prompts for the compose bar (`data/macros.json` or defaults) |
 

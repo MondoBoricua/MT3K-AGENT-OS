@@ -7,9 +7,9 @@ import { paneStatus, statusLabel, statusTone } from "../lib/pane-status";
 import { applyPaneEvent } from "../lib/pane-stream";
 import { usePaneStream } from "../lib/use-pane-stream";
 import AgentLogo from "./AgentLogo";
-import { ChatBadge } from "./ChatBadge";
+import { AlwaysApproveBadge, ChatBadge } from "./ChatBadge";
 import { HerdrBadge } from "./HerdrBadge";
-import { acpChatIdFromPaneId, chatDisplayState, isAcpPane } from "../lib/acp-chat";
+import { acpChatIdFromPaneId, chatDisplayState, isAcpPane, paneInitialAlwaysApprove } from "../lib/acp-chat";
 import { useAcpChatStream } from "../lib/use-acp-chat";
 import { HERDR_UNAVAILABLE_TITLE, isHerdrPane } from "../lib/herdr-pane";
 import { TerminalLine } from "./TerminalLines";
@@ -66,7 +66,14 @@ const TILE_FONT_PX = 12;
 function AcpCompactTile({ slotNumber, session, focused, onFocus, onExpand, onRemove, hideRemove, hideHeaderExpand, fillHeight }: Props) {
   const { agent, pane } = session;
   const chatId = acpChatIdFromPaneId(pane.paneId);
-  const { state, connected } = useAcpChatStream({ chatId, host: agent.host, enabled: true });
+  const initialAlwaysApprove = paneInitialAlwaysApprove(pane);
+  const { state, connected } = useAcpChatStream({
+    chatId,
+    host: agent.host,
+    enabled: true,
+    defaults: { agentId: pane.agent ?? "", agentName: agent.name, alwaysApprove: initialAlwaysApprove },
+  });
+  const isAlwaysApprove = state.alwaysApprove;
   const st = paneStatus(pane);
   const tone = statusTone(st);
   const badge = chatDisplayState(state, connected);
@@ -88,6 +95,7 @@ function AcpCompactTile({ slotNumber, session, focused, onFocus, onExpand, onRem
           </strong>
           <small className="max-w-[34%] shrink-0 truncate font-mono text-[11px] text-sky-200">{agent.host ?? "local"}</small>
           <ChatBadge />
+          {isAlwaysApprove && <AlwaysApproveBadge />}
         </div>
         <div className="flex shrink-0 items-center gap-1.5">
           <span title={pane.statusRule || statusLabel(st)} className={`rounded-full border px-2 py-0.5 font-mono text-[11px] ${TONE_CLS[tone]}`}>

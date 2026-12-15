@@ -18,6 +18,8 @@ export interface PaneRef {
   statusRule?: string;
   statusSource?: "manifest" | "heuristic" | "herdr" | "acp";
   backend?: "herdr" | "acp"; // ausente = tmux
+  agent?: string; // agente ACP (opencode | grok)
+  alwaysApprove?: boolean; // chat ACP con --always-approve
   killable?: boolean; // terminales de Herdr que abrió el panel o chats ACP
   resumable?: boolean; // chat ACP terminado que se puede reanudar con session/load
 }
@@ -277,10 +279,19 @@ export const fsDelete = (path: string, host?: string) =>
 // read-only branch list for a pane's repo; null on any failure (the viewer then just has no branch links)
 export const getGitRefs = (cwd: string, host?: string) => jget<GitRefs>(`/api/git/refs?cwd=${encodeURIComponent(cwd)}${hostAmp(host)}`);
 
-// --- ACP chat sessions (OpenCode only) ---
+// --- ACP chat sessions (multi-agent: OpenCode, Grok Build) ---
+export interface AcpChatAgentInfo {
+  id: string;
+  label: string;
+  available: boolean;
+  alwaysApprove: boolean;
+}
+
 export interface AcpChatSummary {
   id: string;
   paneId: string;
+  agent?: string;
+  alwaysApprove?: boolean;
   backend: "acp";
   cwd: string;
   title: string;
@@ -298,9 +309,9 @@ export interface AcpChatSummary {
 }
 
 export const listAcpChats = (host?: string) =>
-  jget<{ ok: boolean; available: boolean; chats: AcpChatSummary[] }>(`/api/chats${hostQ(host)}`);
+  jget<{ ok: boolean; available: boolean; agents?: AcpChatAgentInfo[]; chats: AcpChatSummary[] }>(`/api/chats${hostQ(host)}`);
 
-export const startAcpChat = (opts: { projectId?: string; cwd?: string; create?: boolean; host?: string }) => {
+export const startAcpChat = (opts: { projectId?: string; cwd?: string; create?: boolean; agent?: string; host?: string }) => {
   const { host, ...rest } = opts;
   return jpost<{ ok: boolean; chat?: AcpChatSummary; err?: string; missingDir?: boolean }>(`/api/chat-start${hostQ(host)}`, rest);
 };
@@ -317,7 +328,7 @@ export const cancelAcpChat = (id: string, host?: string) =>
 export const answerAcpPermission = (id: string, requestId: string, optionId: string, host?: string) =>
   jpost<{ ok: boolean; err?: string }>(`/api/chat-permission${hostQ(host)}`, { id, requestId, optionId });
 
-export const setAcpConfig = (id: string, configId: "model" | "mode" | "effort", value: string, host?: string) =>
+export const setAcpConfig = (id: string, configId: "model" | "mode" | "effort" | "reasoning_effort", value: string, host?: string) =>
   jpost<{ ok: boolean; model?: string; mode?: string; effort?: string; err?: string }>(`/api/chat-config${hostQ(host)}`, { id, configId, value });
 
 export const closeAcpChat = (id: string, host?: string) =>

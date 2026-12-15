@@ -3,9 +3,15 @@ import type { AgentRow, PaneRef, PaneEvent } from "../lib/api";
 import { sendToPane, sendKey, launchAgent, startAcpChat, sendAcpPrompt, resumableFor, killPane, getToken, isDeviceToken, getMacros, getHosts, uploadFile, UPLOAD_MAX_MB, paneResize, setPaneLabel, webStart, webRestart, webStop, agentKey, type FedHost } from "../lib/api";
 import { applyPaneEvent } from "../lib/pane-stream";
 import { HERDR_UNAVAILABLE_TITLE, KILL_CONFIRM_HERDR_FOREIGN, isHerdrPane, isHerdrPaneId, killPlan, needsForceRetry } from "../lib/herdr-pane";
-import { isAcpPane, isAcpPaneId, resolveChatLaunchTarget } from "../lib/acp-chat";
+import {
+  isAcpPane,
+  isAcpPaneId,
+  reconcileChatAgentId,
+  resolveChatLaunchTarget,
+  resolveStartedChatAgent,
+} from "../lib/acp-chat";
 import { HerdrBadge } from "./HerdrBadge";
-import { ChatBadge } from "./ChatBadge";
+import { AlwaysApproveBadge, ChatBadge } from "./ChatBadge";
 import ChatView from "./ChatView";
 import { usePaneStream } from "../lib/use-pane-stream";
 import { attachKind, attachUploadName } from "../lib/attach-kind";
@@ -36,6 +42,9 @@ const XtermView = lazy(() => import("./XtermView"));
 type Props = {
   agent: AgentRow | null; // the agent whose terminal/compose sheet is open (null = closed)
   initialPaneId?: string; // optional paneId to jump straight into fullscreen (e.g. from Mosaic)
+  initialPane?: PaneRef | null; // optional just-launched pane when switching agents on chat start
+  chatAgents?: AgentRow[]; // local agents supporting ACP chat on this host
+  onSwitchAgent?: (nextAgent: AgentRow, initialPane: PaneRef) => void; // switch sheet when launching chat of another agent
   projects?: { id: string; name: string }[]; // tracked repos, offered as launch targets
   focusProjectId?: string; // Focus mode: preselect this project when opening a new session
   focusPath?: string; // Focus mode: scope the visible sessions to this path and auto-launch into it
@@ -58,7 +67,7 @@ const PICKER_TONE_CLS = {
 // Shared sheet: session picker → fullscreen terminal (live view + docked compose).
 // Used from both Agents View (the room) and the sidebar quick-access list.
 // One session → opens straight into fullscreen; many → pick one, then fullscreen.
-export default function AgentTerminalSheet({ agent, initialPaneId, projects = [], focusProjectId, focusPath, onClose, onToast, onOpenPath, onActivePaneChange, herdrLive = false, canType = true }: Props) {
+export default function AgentTerminalSheet({ agent, initialPaneId, initialPane = null, chatAgents = [], onSwitchAgent, projects = [], focusProjectId, focusPath, onClose, onToast, onOpenPath, onActivePaneChange, herdrLive = false, canType = true }: Props) {
   const [paneId, setPaneId] = useState<string | null>(null);
   const [text, setText] = useState("");
   const [enterOnSend, setEnterOnSend] = useState(true);
@@ -77,6 +86,7 @@ export default function AgentTerminalSheet({ agent, initialPaneId, projects = []
   const [launchProject, setLaunchProject] = useState<string>("");
   const [launchCwd, setLaunchCwd] = useState("~");
   const [launchMode, setLaunchMode] = useState<"terminal" | "chat">("terminal");
+  const [chatAgentId, setChatAgentId] = useState<string>("");
   const [resumable, setResumable] = useState<boolean | null>(null);
   const resumeRequest = useRef(0);
   const resumeTarget = useRef<string | null>(null);
@@ -131,7 +141,10 @@ export default function AgentTerminalSheet({ agent, initialPaneId, projects = []
   // launch target is remembered per agent+host (localStorage) so repeat opens are one tap.
   const aKey = agent ? agentKey(agent) : undefined;
   useEffect(() => {
-    const hasInitial = !!(initialPaneId && agent?.panes?.some((p) => p.paneId === initialPaneId));
+    const hasInitial = Boolean(
+      initialPaneId &&
+        (agent?.panes?.some((p) => p.paneId === initialPaneId) || initialPane?.paneId === initialPaneId),
+    );
     const single = !!agent && agent.panes?.length === 1;
     setPaneId(hasInitial ? initialPaneId! : single ? agent!.panes![0].paneId : null);
     setText(""); setFullscreen(hasInitial || single); setTerm([]);
@@ -144,13 +157,29 @@ export default function AgentTerminalSheet({ agent, initialPaneId, projects = []
     } catch { /* corrupt/absent → defaults */ }
     // Focus mode wins over the remembered target: new sessions land in the focused project
     if (!agent?.host && focusProjectId && projects.some((p) => p.id === focusProjectId)) proj = focusProjectId;
-    setLaunched(null); setLaunching(false); setLaunchProject(proj); setLaunchCwd(cwd); setLaunchMode("terminal"); setMissingDir(false); setShowLaunch(false); setKilled([]); setLabelOverrides({}); setFirstPrompt("");
-  }, [aKey, initialPaneId]); // eslint-disable-line react-hooks/exhaustive-deps
+    setLaunched(initialPane && initialPane.paneId === initialPaneId ? initialPane : null);
+    setLaunching(false); setLaunchProject(proj); setLaunchCwd(cwd); setLaunchMode("terminal"); setChatAgentId(agent?.id ?? ""); setMissingDir(false); setShowLaunch(false); setKilled([]); setLabelOverrides({}); setFirstPrompt("");
+  }, [aKey, initialPaneId, initialPane]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  const canChatLaunch = !host && agent?.id === "opencode" && agent?.acpChat === true;
+  const canChatLaunch = !host && agent?.acpChat === true;
+  const availableChatTargets = useMemo(() => {
+    if (!canChatLaunch || !agent) return [] as AgentRow[];
+    const list = chatAgents.filter((a) => !a.host && a.acpChat === true);
+    return list.some((a) => a.id === agent.id) ? list : [agent, ...list];
+  }, [canChatLaunch, agent, chatAgents]);
+  useEffect(() => {
+    if (!canChatLaunch) return;
+    const nextId = reconcileChatAgentId(chatAgentId, availableChatTargets, agent?.id ?? "");
+    if (nextId !== chatAgentId) setChatAgentId(nextId);
+  }, [canChatLaunch, chatAgentId, availableChatTargets, agent?.id]);
+  const selectedChatAgent = useMemo(() => {
+    if (!canChatLaunch || !agent) return null;
+    return availableChatTargets.find((a) => a.id === chatAgentId) ?? null;
+  }, [canChatLaunch, agent, availableChatTargets, chatAgentId]);
   const canLaunch = Boolean(agent?.launchable || canChatLaunch);
   const effectiveLaunchMode: "terminal" | "chat" = canChatLaunch ? (agent?.launchable ? launchMode : "chat") : "terminal";
   const chatTargetMissing = effectiveLaunchMode === "chat" && resolveChatLaunchTarget(launchProject, launchCwd) === null;
+  const chatAgentMissing = effectiveLaunchMode === "chat" && selectedChatAgent === null;
   const isActiveAcp = isAcpPane(activePane);
   const launchVisible = canLaunch && !fullscreen && (showLaunch || panes.length === 0);
   const agentId = agent?.id;
@@ -569,11 +598,21 @@ export default function AgentTerminalSheet({ agent, initialPaneId, projects = []
         setLaunching(false);
         return;
       }
+      if (!selectedChatAgent) {
+        setLaunching(false);
+        onToast?.("error: el agente de chat seleccionado ya no está disponible en este host", false);
+        return;
+      }
       const initialMsg = firstPrompt.trim();
-      const r = await startAcpChat({ ...target, create });
+      const requestedAgent = selectedChatAgent;
+      const r = await startAcpChat({ ...target, create, agent: requestedAgent.id });
       setLaunching(false);
       if (r?.ok && r.chat) {
         const chatId = r.chat.id;
+        const resolved = resolveStartedChatAgent(requestedAgent.id, r.chat);
+        const actualAgentRow =
+          availableChatTargets.find((a) => a.id === resolved.actualAgent) ??
+          (resolved.actualAgent === agent.id ? agent : null);
         const pane: PaneRef = {
           paneId: r.chat.paneId,
           label: r.chat.label,
@@ -583,12 +622,27 @@ export default function AgentTerminalSheet({ agent, initialPaneId, projects = []
           status: r.chat.status,
           statusSource: "acp",
           backend: "acp",
+          agent: resolved.actualAgent,
+          alwaysApprove: resolved.alwaysApprove,
           killable: true,
         };
-        setLaunched(pane); setPaneId(pane.paneId); setFullscreen(true); setMissingDir(false); setShowLaunch(false); setFirstPrompt("");
-        try { localStorage.setItem(`mt3k.launch.${agentKey(agent)}`, JSON.stringify(target)); } catch { /* private mode */ }
+        if (actualAgentRow) {
+          try { localStorage.setItem(`mt3k.launch.${agentKey(actualAgentRow)}`, JSON.stringify(target)); } catch { /* private mode */ }
+        }
         window.dispatchEvent(new Event("mt3k:refresh-change"));
-        onToast?.(`${agent.name} chat abierto · ${pane.cwd}`, true);
+        if (actualAgentRow && actualAgentRow.id !== agent.id && onSwitchAgent) {
+          onSwitchAgent(actualAgentRow, pane);
+        } else {
+          setLaunched(pane); setPaneId(pane.paneId); setFullscreen(true); setMissingDir(false); setShowLaunch(false); setFirstPrompt("");
+        }
+        if (resolved.mismatch) {
+          onToast?.(
+            `error: se pidió abrir chat de ${requestedAgent.name} (${requestedAgent.id}), pero el servidor abrió ${resolved.actualAgent}`,
+            false,
+          );
+        } else {
+          onToast?.(`${requestedAgent.name} chat abierto · ${pane.cwd}`, true);
+        }
         if (initialMsg) {
           void sendAcpPrompt(chatId, initialMsg).then((pr) => {
             if (!pr?.ok) onToast?.(pr?.err ? `error al enviar mensaje inicial: ${pr.err}` : "no se pudo enviar el mensaje inicial", false);
@@ -598,7 +652,7 @@ export default function AgentTerminalSheet({ agent, initialPaneId, projects = []
         setMissingDir(true);
       } else {
         setMissingDir(false);
-        onToast?.(r?.err ? `error: ${r.err}` : `no se pudo abrir chat de ${agent.name}`, false);
+        onToast?.(r?.err ? `error: ${r.err}` : `no se pudo abrir chat de ${requestedAgent.name}`, false);
       }
       return;
     }
@@ -1005,7 +1059,7 @@ export default function AgentTerminalSheet({ agent, initialPaneId, projects = []
               </div>
 
               {canChatLaunch && (
-                <div role="group" aria-label="Modo de sesión de OpenCode" className="grid grid-cols-2 gap-1.5 rounded-xl border border-ink-line bg-ink-850/60 p-1 font-mono text-xs">
+                <div role="group" aria-label={`Modo de sesión de ${agent.name}`} className="grid grid-cols-2 gap-1.5 rounded-xl border border-ink-line bg-ink-850/60 p-1 font-mono text-xs">
                   <button
                     type="button"
                     disabled={!agent.launchable}
@@ -1030,6 +1084,44 @@ export default function AgentTerminalSheet({ agent, initialPaneId, projects = []
                 </div>
               )}
 
+              {effectiveLaunchMode === "chat" && availableChatTargets.length > 1 && (
+                <div className="flex flex-col gap-1">
+                  <span className="font-mono text-[11px] text-white/45">Agente de chat</span>
+                  <div
+                    role="group"
+                    aria-label="Agente de chat"
+                    className="grid grid-cols-2 gap-1.5 rounded-xl border border-ink-line bg-ink-850/60 p-1 font-mono text-xs"
+                  >
+                    {availableChatTargets.map((ca) => {
+                      const active = selectedChatAgent?.id === ca.id;
+                      return (
+                        <button
+                          key={ca.id}
+                          type="button"
+                          aria-pressed={active}
+                          onClick={() => setChatAgentId(ca.id)}
+                          className={`flex items-center justify-center gap-1.5 rounded-lg px-2.5 py-1.5 transition ${
+                            active
+                              ? "border border-violet-400/50 bg-violet-500/25 text-white"
+                              : "text-white/65 hover:text-white"
+                          }`}
+                        >
+                          <AgentLogo id={ca.id} logo={ca.logo} online={ca.online} className="h-3.5 w-3.5 shrink-0" />
+                          <span className="truncate">{ca.name}</span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
+
+              {effectiveLaunchMode === "chat" && selectedChatAgent?.id === "grok" && (
+                <div className="flex items-center gap-2 font-mono text-[11px] text-white/60">
+                  <AlwaysApproveBadge />
+                  <span>Grok ejecuta herramientas con aprobación automática</span>
+                </div>
+              )}
+
               <button onClick={() => { setLaunchProject(""); setMissingDir(false); }}
                 className={`flex items-center justify-between rounded-xl border px-3 py-2.5 text-left font-mono text-xs transition ${launchProject === "" ? "border-accent/60 bg-accent/15 text-white" : "border-ink-line bg-ink-850/50 text-white/70 hover:border-accent/40"}`}>
                 <span>📁 Ruta específica</span>
@@ -1038,7 +1130,7 @@ export default function AgentTerminalSheet({ agent, initialPaneId, projects = []
               {launchProject === "" && (
                 <>
                   <input aria-label="Carpeta de trabajo para la nueva sesión" value={launchCwd} onChange={(e) => { setLaunchCwd(e.target.value); setMissingDir(false); }} placeholder={effectiveLaunchMode === "chat" ? "Carpeta explícita (ej. ~/Developer/mi-repo)" : "~"} spellCheck={false} autoCapitalize="off"
-                    onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); if (!chatTargetMissing) launch(); } }}
+                    onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); if (!chatTargetMissing && !chatAgentMissing) launch(); } }}
                     className="rounded-lg border border-ink-line bg-ink-850/60 px-3 py-2 font-mono text-base text-white placeholder:text-white/60 focus:border-accent/50 focus:outline-none sm:text-sm" />
                   {/* quick-picks: one tap instead of typing a path on the phone */}
                   <div className="flex flex-wrap gap-1.5">
@@ -1093,13 +1185,15 @@ export default function AgentTerminalSheet({ agent, initialPaneId, projects = []
                   </div>
                 ) : (
                   <>
-                    <button onClick={() => launch()} disabled={launching || chatTargetMissing}
+                    <button onClick={() => launch()} disabled={launching || chatTargetMissing || chatAgentMissing}
                       className="w-full rounded-lg bg-accent/20 px-4 py-2.5 text-sm font-medium text-accent transition hover:bg-accent/30 disabled:opacity-40">
                       {launching
                         ? "abriendo…"
-                        : chatTargetMissing
-                          ? "💬 indica una carpeta o elige un proyecto"
-                          : `${effectiveLaunchMode === "chat" ? "💬 abrir chat en" : "▶ abrir en"} ${launchProject ? (projects.find((p) => p.id === launchProject)?.name ?? launchProject) : (launchCwd.trim() || "~")}`}
+                        : chatAgentMissing
+                          ? "💬 agente de chat no disponible"
+                          : chatTargetMissing
+                            ? "💬 indica una carpeta o elige un proyecto"
+                            : `${effectiveLaunchMode === "chat" ? "💬 abrir chat en" : "▶ abrir en"} ${launchProject ? (projects.find((p) => p.id === launchProject)?.name ?? launchProject) : (launchCwd.trim() || "~")}`}
                     </button>
                     {chatTargetMissing && (
                       <p className="mt-1 text-center font-mono text-[11px] text-amber-200/85">
