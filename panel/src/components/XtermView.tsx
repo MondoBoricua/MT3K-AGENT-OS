@@ -32,6 +32,12 @@ import {
   type KittyPlacement,
 } from "../lib/kitty-images";
 import { snapshotLine, snapshotCols, trimTrailingSnapshotBlankLines, xtermFrame } from "../lib/xterm-frame";
+import {
+  TERMINAL_DEFAULT_CANVAS_BG,
+  createCanvasBgThrottle,
+  detectTerminalCanvasBgFromBuffer,
+  resolvedTerminalCanvasBg,
+} from "../lib/terminal-canvas-bg";
 
 /** Imperativo pa'l botón 📋: selección de xterm o pantalla visible. */
 export type XtermViewHandle = {
@@ -77,6 +83,8 @@ const XtermView = forwardRef<XtermViewHandle, Props>(function XtermView(props, r
   const isLive = Boolean(props.live);
   const liveChannel = props.live?.channel;
   const [ready, setReady] = useState(false);
+  const [canvasBg, setCanvasBg] = useState(TERMINAL_DEFAULT_CANVAS_BG);
+  const canvasBgRef = useRef(TERMINAL_DEFAULT_CANVAS_BG);
   useEffect(() => {
     const el = wrapper.current!;
     const check = () => { if (el.clientWidth > 0 && el.clientHeight > 0) setReady(true); };
@@ -157,10 +165,21 @@ const XtermView = forwardRef<XtermViewHandle, Props>(function XtermView(props, r
         fontFamily: getComputedStyle(el).fontFamily,
         fontSize: initFont,
         fontWeightBold: "600",
-        theme: XTERM_THEME,
+        theme: { ...XTERM_THEME, background: canvasBgRef.current },
       });
       termApi.current = term;
       let cleanup: (() => void) | undefined;
+      const canvasThrottle = createCanvasBgThrottle((detected) => {
+        const resolved = resolvedTerminalCanvasBg(detected);
+        canvasBgRef.current = resolved;
+        setCanvasBg((prev) => (prev === resolved ? prev : resolved));
+        term.options.theme = { ...XTERM_THEME, background: resolved };
+      });
+      const scheduleCanvasBg = () => {
+        canvasThrottle.schedule(() =>
+          detectTerminalCanvasBgFromBuffer(term.buffer.active, { rows: term.rows, cols: term.cols }),
+        );
+      };
       try {
         term.loadAddon(new Unicode11Addon());
         term.loadAddon(new WebLinksAddon((_, url) => /^https?:\/\//i.test(url) && window.open(url, "_blank", "noopener,noreferrer")));
@@ -403,7 +422,7 @@ const XtermView = forwardRef<XtermViewHandle, Props>(function XtermView(props, r
               term.rows,
               term.cols,
               metaById,
-              XTERM_THEME.background,
+              canvasBgRef.current,
             );
             lastPlacements = placements;
           }
@@ -706,10 +725,14 @@ const XtermView = forwardRef<XtermViewHandle, Props>(function XtermView(props, r
           if (!disposed) {
             latest.current.onScrolledUp?.(term.buffer.active.viewportY < term.buffer.active.baseY || isWrapScrolledUp());
             scheduleOverlaySync();
+            scheduleCanvasBg();
           }
         });
         const renderDisp = term.onRender(() => {
-          if (!disposed) scheduleOverlaySync();
+          if (!disposed) {
+            scheduleOverlaySync();
+            scheduleCanvasBg();
+          }
         });
         const dataDisp = term.onData((data) => {
           if (disposed) return;
@@ -727,7 +750,10 @@ const XtermView = forwardRef<XtermViewHandle, Props>(function XtermView(props, r
         const detachChannel = liveChannel.attach({
           write(bytes) {
             if (disposed) return;
-            term.write(bytes, syncLiveState);
+            term.write(bytes, () => {
+              syncLiveState();
+              scheduleCanvasBg();
+            });
           },
           resize(cols, rows) {
             if (disposed) return;
@@ -750,6 +776,7 @@ const XtermView = forwardRef<XtermViewHandle, Props>(function XtermView(props, r
             clearOverlays();
             term.reset();
             syncLiveState();
+            scheduleCanvasBg();
           },
         });
 
@@ -780,6 +807,7 @@ const XtermView = forwardRef<XtermViewHandle, Props>(function XtermView(props, r
 
         cleanup = () => {
           disposed = true;
+          canvasThrottle.dispose();
           if (fitRaf) cancelAnimationFrame(fitRaf);
           if (overlayRaf) cancelAnimationFrame(overlayRaf);
           clearOverlays();
@@ -820,10 +848,21 @@ const XtermView = forwardRef<XtermViewHandle, Props>(function XtermView(props, r
       fontFamily: getComputedStyle(el).fontFamily,
       fontSize: latest.current.fontSize,
       fontWeightBold: "600",
-      theme: XTERM_THEME,
+      theme: { ...XTERM_THEME, background: canvasBgRef.current },
     });
     termApi.current = term;
     let cleanup: (() => void) | undefined;
+    const canvasThrottle = createCanvasBgThrottle((detected) => {
+      const resolved = resolvedTerminalCanvasBg(detected);
+      canvasBgRef.current = resolved;
+      setCanvasBg((prev) => (prev === resolved ? prev : resolved));
+      term.options.theme = { ...XTERM_THEME, background: resolved };
+    });
+    const scheduleCanvasBg = () => {
+      canvasThrottle.schedule(() =>
+        detectTerminalCanvasBgFromBuffer(term.buffer.active, { rows: term.rows, cols: term.cols }),
+      );
+    };
     try {
       const fit = new FitAddon();
       term.loadAddon(fit);
@@ -868,6 +907,7 @@ const XtermView = forwardRef<XtermViewHandle, Props>(function XtermView(props, r
       const scroll = term.onScroll(() => {
         clearHover();
         latest.current.onScrolledUp?.(term.buffer.active.viewportY < term.buffer.active.baseY);
+        scheduleCanvasBg();
       });
       const provider = term.registerLinkProvider({
         provideLinks(y, callback) {
@@ -998,6 +1038,7 @@ const XtermView = forwardRef<XtermViewHandle, Props>(function XtermView(props, r
           latest.current.onScrolledUp?.(term.buffer.active.viewportY < term.buffer.active.baseY);
           busy = false;
           if (hoverAnchor && !hoverValid?.()) clearHover();
+          scheduleCanvasBg();
           render();
         });
       };
@@ -1007,6 +1048,7 @@ const XtermView = forwardRef<XtermViewHandle, Props>(function XtermView(props, r
       observer.observe(el);
       cleanup = () => {
         disposed = true;
+        canvasThrottle.dispose();
         termApi.current = null;
         observer.disconnect();
         clearTimeout(shrinkTimer);
@@ -1034,7 +1076,8 @@ const XtermView = forwardRef<XtermViewHandle, Props>(function XtermView(props, r
       ref={wrapper}
       onClick={props.onLinkClick}
       data-live={isLive ? "1" : undefined}
-      className={`flex-1 min-h-0 min-w-0 bg-black px-3 py-2 font-mono ${isLive ? "live-term-scroll overflow-x-auto overflow-y-hidden overscroll-contain" : "overflow-x-auto overflow-y-hidden"}`}
+      style={{ backgroundColor: canvasBg }}
+      className={`flex-1 min-h-0 min-w-0 px-3 py-2 font-mono ${isLive ? "live-term-scroll overflow-x-auto overflow-y-hidden overscroll-contain" : "overflow-x-auto overflow-y-hidden"}`}
     >
       <div ref={container} className={isLive ? "min-h-full min-w-full w-max" : "h-full w-full"} />
     </div>

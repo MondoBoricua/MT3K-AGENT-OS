@@ -56,7 +56,7 @@ const escAttr = (s: string) => esc(s).replace(/"/g, "&quot;");
 // capture-pane passes through more than SGR colors: OSC 8 hyperlinks (Claude Code emits
 // these), title sets, cursor/erase CSI codes… anything we don't render must be stripped
 // or it shows up as literal "]8;id=…" garbage in the viewer. Visible text is kept.
-const stripNonSgr = (s: string) =>
+export const stripNonSgr = (s: string) =>
   s
     .replace(/\x1b\][\s\S]*?(?:\x07|\x1b\\)/g, "") // OSC …(BEL|ST): hyperlinks, titles
     .replace(/\x1b\[[0-9;?]*[A-Za-z]/g, (seq) => (seq.endsWith("m") ? seq : "")) // CSI other than SGR

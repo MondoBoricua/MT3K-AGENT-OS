@@ -1,5 +1,5 @@
 import { basenamePath } from "../lib/agents-spaces";
-import { lazy, Suspense, useEffect, useRef, useState } from "react";
+import { lazy, Suspense, useEffect, useMemo, useRef, useState } from "react";
 import { paneResize, sendKey, setPaneLabel, type PaneEvent } from "../lib/api";
 import { measuredLineHeightPx } from "../lib/alt-pane-wheel";
 import type { Session } from "../lib/mosaic-presets";
@@ -19,6 +19,7 @@ import { PathPreviewCard } from "./PathPreviewCard";
 
 import { useTermRenderer, useHerdrLive, useKittyImages, TerminalBoundary, type TermRenderer } from "../lib/term-renderer";
 import { LIVE_SCROLLBACK, isLiveViewActive, shouldShowLiveFallback, shouldUseHerdrLive } from "../lib/pane-live";
+import { TERMINAL_DEFAULT_CANVAS_BG, detectTerminalCanvasBgFromLines, resolvedTerminalCanvasBg } from "../lib/terminal-canvas-bg";
 import { useLiveFit, useLiveFitSync } from "../lib/use-live-fit";
 import { usePaneLive } from "../lib/use-pane-live";
 import { LiveFitButton } from "./LiveFitButton";
@@ -174,6 +175,10 @@ function TerminalPaneTile({ slotNumber, session, focused, tickMs, onFocus, onExp
   const [kittyImagesPref] = useKittyImages();
   const [failed, setFailed] = useState(false);
   const renderer: TermRenderer = failed ? "html" : preference;
+  const htmlCanvasBg = useMemo(() => {
+    if (renderer !== "html") return TERMINAL_DEFAULT_CANVAS_BG;
+    return resolvedTerminalCanvasBg(detectTerminalCanvasBgFromLines(term));
+  }, [term, renderer]);
   const previewRef = useRef<HTMLDivElement>(null);
   const xtermRef = useRef<XtermViewHandle>(null);
   useEffect(() => setFailed(false), [preference]);
@@ -452,8 +457,8 @@ function TerminalPaneTile({ slotNumber, session, focused, tickMs, onFocus, onExp
           ref={termRef}
           onScroll={onScroll}
           onClick={links.onClick}
-          style={{ fontSize: fontPx }}
-          className="flex-1 overflow-y-auto overscroll-contain overflow-x-hidden whitespace-pre-wrap break-words bg-black px-2.5 py-2 font-mono leading-none text-white/90"
+          style={{ fontSize: fontPx, backgroundColor: htmlCanvasBg }}
+          className="flex-1 overflow-y-auto overscroll-contain overflow-x-hidden whitespace-pre-wrap break-words px-2.5 py-2 font-mono leading-none text-white/90"
         >
           {term.length > 0 && !(term.length === 1 && term[0] === "")
             ? term.map((line, idx) => <TerminalLine key={idx} line={line} last={idx === term.length - 1} branches={links.branches} />)

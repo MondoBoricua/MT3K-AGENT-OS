@@ -32,6 +32,7 @@ import { PathPreviewCard } from "./PathPreviewCard";
 
 import { useTermRenderer, useHerdrLive, useKittyImages, TerminalBoundary, type TermRenderer } from "../lib/term-renderer";
 import { LIVE_SCROLLBACK, isLiveViewActive, shouldShowLiveFallback, shouldUseHerdrLive } from "../lib/pane-live";
+import { TERMINAL_DEFAULT_CANVAS_BG, detectTerminalCanvasBgFromLines, resolvedTerminalCanvasBg } from "../lib/terminal-canvas-bg";
 import { useLiveFit, useLiveFitSync } from "../lib/use-live-fit";
 import { usePaneLive } from "../lib/use-pane-live";
 import { LiveFitButton } from "./LiveFitButton";
@@ -105,6 +106,10 @@ export default function AgentTerminalSheet({ agent, initialPaneId, initialPane =
   const [kittyImagesPref] = useKittyImages();
   const [failed, setFailed] = useState(false);
   const renderer: TermRenderer = failed ? "html" : preference;
+  const htmlCanvasBg = useMemo(() => {
+    if (renderer !== "html") return TERMINAL_DEFAULT_CANVAS_BG;
+    return resolvedTerminalCanvasBg(detectTerminalCanvasBgFromLines(term));
+  }, [term, renderer]);
   const previewRef = useRef<HTMLDivElement>(null);
   useEffect(() => setFailed(false), [preference]);
   const termRef = useRef<HTMLPreElement>(null);
@@ -932,8 +937,8 @@ export default function AgentTerminalSheet({ agent, initialPaneId, initialPane =
           ) : <>
           <pre ref={termRef} onScroll={onTermScroll} onWheel={(e) => onTermWheel(e)} onClick={links.onClick}
             onTouchStart={onTermTouchStart} onTouchEnd={onTermTouchEnd} onTouchCancel={onTermTouchEnd}
-            style={{ fontSize: termFont }}
-            className="flex-1 overflow-y-auto overscroll-contain overflow-x-hidden whitespace-pre-wrap break-words bg-black px-3 py-2 font-mono leading-none text-white/90">
+            style={{ fontSize: termFont, backgroundColor: htmlCanvasBg }}
+            className="flex-1 overflow-y-auto overscroll-contain overflow-x-hidden whitespace-pre-wrap break-words px-3 py-2 font-mono leading-none text-white/90">
             {term.length > 0 && !(term.length === 1 && term[0] === "")
               ? term.map((line, index) => <TerminalLine key={index} line={line} last={index === term.length - 1} branches={links.branches} />)
               : <span style={{ opacity: .4 }}>cargando terminal…</span>}
