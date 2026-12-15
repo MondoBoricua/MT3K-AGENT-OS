@@ -13,7 +13,7 @@ import {
   type CanvasBgBufferCell,
 } from "../src/lib/terminal-canvas-bg.ts";
 
-const samplePath = join(import.meta.dirname, "../../SAMPLE-grok-pane.json");
+const samplePath = join(import.meta.dirname, "fixtures/grok-inline-pane.json");
 
 test("muestra Grok inline → fondo base #141414", () => {
   const raw = readFileSync(samplePath, "utf8");
