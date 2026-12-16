@@ -57,6 +57,10 @@ type Props = {
   canType?: boolean; // el llamador puede interactuar (rueda en TUI con mouse tracking)
 };
 
+// Narrow screens, HTML renderer: lines keep their terminal width (pan sideways) instead of
+// wrapping, so the font may shrink below the old 11 px floor before the pan kicks in.
+const HTML_MIN_FONT_NARROW_PX = 8;
+
 // status pill palette in the session picker (same as PaneTile)
 const PICKER_TONE_CLS = {
   emerald: "border-emerald-400/30 bg-emerald-400/10 text-emerald-200",
@@ -429,7 +433,7 @@ export default function AgentTerminalSheet({ agent, initialPaneId, initialPane =
     const fit = () => {
       const wide = el.clientWidth >= 900;
       setTermWide(wide);
-      if (!wide && renderer === "html") setFittedMobileFont(Math.max(11, Math.min(20, Math.floor((el.clientWidth - 24) / (termCols * 0.62)))));
+      if (!wide && renderer === "html") setFittedMobileFont(Math.max(HTML_MIN_FONT_NARROW_PX, Math.min(20, Math.floor((el.clientWidth - 24) / (termCols * 0.62)))));
       if (wide && fullscreen) queuePaneResize();
     };
     fit();
@@ -1027,7 +1031,7 @@ export default function AgentTerminalSheet({ agent, initialPaneId, initialPane =
           <pre ref={termRef} onScroll={onTermScroll} onWheel={(e) => onTermWheel(e)} onClick={links.onClick}
             onTouchStart={onTermTouchStart} onTouchEnd={onTermTouchEnd} onTouchCancel={onTermTouchEnd}
             style={{ fontSize: termFont, backgroundColor: htmlCanvasBg }}
-            className="flex-1 overflow-y-auto overscroll-contain overflow-x-hidden whitespace-pre-wrap break-words px-3 py-2 font-mono leading-none text-white/90">
+            className={`flex-1 overflow-y-auto overscroll-contain px-3 py-2 font-mono leading-none text-white/90 ${termWide ? "overflow-x-hidden whitespace-pre-wrap break-words" : "overflow-x-auto whitespace-pre [&>span]:whitespace-pre [&>span]:[overflow-wrap:normal]"}`}>
             {term.length > 0 && !(term.length === 1 && term[0] === "")
               ? term.map((line, index) => <TerminalLine key={index} line={line} last={index === term.length - 1} branches={links.branches} />)
               : <span style={{ opacity: .4 }}>cargando terminal…</span>}
