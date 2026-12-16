@@ -34,6 +34,7 @@ import { useTermRenderer, useHerdrLive, useKittyImages, TerminalBoundary, type T
 import { LIVE_SCROLLBACK, isLiveViewActive, shouldShowLiveFallback, shouldUseHerdrLive } from "../lib/pane-live";
 import { TERMINAL_DEFAULT_CANVAS_BG, detectTerminalCanvasBgFromLines, resolvedTerminalCanvasBg } from "../lib/terminal-canvas-bg";
 import { useLiveFit, useLiveFitSync } from "../lib/use-live-fit";
+import { isNarrowViewport } from "../lib/live-fit";
 import { usePaneLive } from "../lib/use-pane-live";
 import { LiveFitButton } from "./LiveFitButton";
 import type { XtermViewHandle } from "./XtermView";
@@ -318,6 +319,16 @@ export default function AgentTerminalSheet({ agent, initialPaneId, initialPane =
       fallback: false,
     })
   );
+  // Ancho de viewport para auto-ajuste en móvil (corte sm 640 px), sin acoplar live-fit a `window`.
+  const [sheetViewportW, setSheetViewportW] = useState(() =>
+    typeof window !== "undefined" ? window.innerWidth : 1024,
+  );
+  useEffect(() => {
+    const onResize = () => setSheetViewportW(window.innerWidth);
+    window.addEventListener("resize", onResize);
+    return () => window.removeEventListener("resize", onResize);
+  }, []);
+  const narrowViewportForFit = isNarrowViewport(sheetViewportW);
   const liveFit = useLiveFit({
     containerRef: previewRef,
     resetKey: `${host ?? ""}|${paneToWatch ?? ""}|${fullscreen ? "1" : "0"}`,
@@ -325,6 +336,7 @@ export default function AgentTerminalSheet({ agent, initialPaneId, initialPane =
     panelFontPx: userTermFont,
     liveEligible,
     canType,
+    narrowViewport: narrowViewportForFit,
   });
   const live = usePaneLive({
     paneId: paneToWatch ?? null,

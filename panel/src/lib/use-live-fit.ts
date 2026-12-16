@@ -66,13 +66,16 @@ export function useLiveFit(opts: {
   panelFontPx: number;
   liveEligible: boolean;
   canType: boolean;
+  /** Viewport angosto (<640 px); en sheet móvil se pasa explícito; por defecto false (mosaico/escritorio). */
+  narrowViewport?: boolean;
 }): LiveFitController {
-  const { containerRef, resetKey, terminalKey, panelFontPx, liveEligible, canType } = opts;
+  const { containerRef, resetKey, terminalKey, panelFontPx, liveEligible, canType, narrowViewport = false } = opts;
   const ctx: LiveFitContext = {
     resetKey,
     terminalKey: terminalKey ?? resetKey,
     liveEligible,
     canType,
+    narrowViewport,
   };
   const [rawSession, setRawSession] = useState<LiveFitSessionState>(() => initialLiveFitSession(resetKey));
   const session = reconcileLiveFitSession(rawSession, ctx);
@@ -98,7 +101,7 @@ export function useLiveFit(opts: {
       sessionRef.current = next;
       return next === prev ? prev : next;
     });
-  }, [resetKey, liveEligible, canType]);
+  }, [resetKey, liveEligible, canType, narrowViewport]);
 
   const measureGrid = useCallback((): LiveFitSize | null => {
     const box = measureLiveBox(containerRef.current);

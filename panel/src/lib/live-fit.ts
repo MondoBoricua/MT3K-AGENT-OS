@@ -163,6 +163,32 @@ export function shouldAutoFit(input: AutoFitDecisionInput): boolean {
   return isHeadlessTerminalSize(input.cols, input.rows);
 }
 
+/** Pantalla angosta: mismo corte sm (640 px) que los controles compactos del panel. */
+export function isNarrowViewport(viewportWidthPx: number): boolean {
+  return Number.isFinite(viewportWidthPx) && viewportWidthPx > 0 && viewportWidthPx < LIVE_FIT_NARROW_PX;
+}
+
+export type NarrowAutoFitDecisionInput = {
+  narrowViewport: boolean;
+  mode: LiveMode;
+  fit: boolean;
+  observeReason?: string | null;
+  canType: boolean;
+  userOptedOut: boolean;
+};
+
+/**
+ * En móvil, activa «Ajustar a esta pantalla» por la ruta manual (sin token) cuando el `open`
+ * es interactivo sin `fit` y el auto-ajuste por token no aplica.
+ */
+export function shouldAutoFitOnNarrowViewport(input: NarrowAutoFitDecisionInput): boolean {
+  if (!input.narrowViewport) return false;
+  if (!input.canType || input.userOptedOut) return false;
+  if (input.mode !== "interactive" || input.fit) return false;
+  if (input.observeReason === "fit_active" || input.observeReason === "fit_restoring") return false;
+  return true;
+}
+
 const AUTO_FIT_OPT_OUT_MAX = 512;
 
 export type AutoFitOptOutStore = {
@@ -215,6 +241,8 @@ export type LiveFitContext = {
   terminalKey: string | null;
   liveEligible: boolean;
   canType: boolean;
+  /** Ancho de viewport < 640 px; lo provee el hook/componente, no se lee `window` aquí. */
+  narrowViewport: boolean;
 };
 
 export type LiveFitOpenSignal = {
@@ -316,6 +344,19 @@ export function applyLiveFitStreamOpen(
     })
   ) {
     return { ...aligned, key: ctx.resetKey, active: true, autoFitToken: ev.autoFitToken ?? null };
+  }
+  if (
+    shouldAutoFitOnNarrowViewport({
+      narrowViewport: ctx.narrowViewport,
+      mode: ev.mode,
+      fit: ev.fit,
+      observeReason: ev.observeReason,
+      canType: ctx.canType,
+      userOptedOut,
+    })
+  ) {
+    // Igual que el botón manual, pero sin borrar opt-out ni reutilizar token del servidor.
+    return { ...aligned, key: ctx.resetKey, active: true, autoFitToken: null };
   }
   return aligned;
 }

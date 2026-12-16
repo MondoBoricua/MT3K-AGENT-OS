@@ -24,6 +24,7 @@ import {
   rejectLiveFitSession,
   sameLiveFitSize,
   shouldAutoFit,
+  shouldAutoFitOnNarrowViewport,
   shouldDisableFitOnOpen,
   shouldDisableFitOnResizeStatus,
   toggleLiveFitSession,
@@ -358,7 +359,7 @@ test("single-source-of-truth fit session: auto-fit carries token, manual toggle 
   });
 
   // 0. Old server without autoFitToken -> never auto-fits; manual toggle still works without auto token
-  const ctxA = { resetKey: "|hc:t1|1", terminalKey: "|hc:t1", liveEligible: true, canType: true };
+  const ctxA = { resetKey: "|hc:t1|1", terminalKey: "|hc:t1", liveEligible: true, canType: true, narrowViewport: false };
   let state = initialLiveFitSession(ctxA.resetKey);
   state = applyLiveFitStreamOpen(state, ctxA, headlessOpen(null), optOut);
   assert.equal(isLiveFitSessionActive(state, ctxA), false);
@@ -377,7 +378,7 @@ test("single-source-of-truth fit session: auto-fit carries token, manual toggle 
   assert.equal(isLiveFitSessionActive(state, ctxA), true);
 
   // 2. Switch to another headless terminal B in the same sheet (resetKey changes)
-  const ctxB = { resetKey: "|hc:t2|1", terminalKey: "|hc:t2", liveEligible: true, canType: true };
+  const ctxB = { resetKey: "|hc:t2|1", terminalKey: "|hc:t2", liveEligible: true, canType: true, narrowViewport: false };
   assert.equal(isLiveFitSessionActive(state, ctxB), false);
   state = applyLiveFitStreamOpen(state, ctxB, headlessOpen(tokB), optOut);
   assert.equal(isLiveFitSessionActive(state, ctxB), true);
@@ -403,7 +404,7 @@ test("single-source-of-truth fit session: auto-fit carries token, manual toggle 
   assert.equal(isLiveFitSessionActive(state, ctxB), false, "rejected resetKey must not loop");
 
   // Switching to C still auto-fits C
-  const ctxC = { resetKey: "|hc:t3|1", terminalKey: "|hc:t3", liveEligible: true, canType: true };
+  const ctxC = { resetKey: "|hc:t3|1", terminalKey: "|hc:t3", liveEligible: true, canType: true, narrowViewport: false };
   state = applyLiveFitStreamOpen(state, ctxC, headlessOpen(tokC), optOut);
   assert.equal(isLiveFitSessionActive(state, ctxC), true);
   assert.equal(state.autoFitToken, tokC);
@@ -415,7 +416,7 @@ test("single-source-of-truth fit session: auto-fit carries token, manual toggle 
   state = applyLiveFitStreamOpen(state, ctxC, headlessOpen(tokC), optOut);
   assert.equal(isLiveFitSessionActive(state, ctxC), false);
 
-  const ctxCReturn = { resetKey: "|hc:t3|0", terminalKey: "|hc:t3", liveEligible: true, canType: true };
+  const ctxCReturn = { resetKey: "|hc:t3|0", terminalKey: "|hc:t3", liveEligible: true, canType: true, narrowViewport: false };
   state = reconcileLiveFitSession(state, ctxCReturn);
   state = applyLiveFitStreamOpen(state, ctxC, headlessOpen(tokC), optOut);
   assert.equal(isLiveFitSessionActive(state, ctxC), false, "opt-out persists across fullscreen toggles");
@@ -423,4 +424,118 @@ test("single-source-of-truth fit session: auto-fit carries token, manual toggle 
   state = toggleLiveFitSession(state, ctxC, optOut);
   assert.equal(isLiveFitSessionActive(state, ctxC), true);
   assert.equal(state.autoFitToken, null, "manual re-enable must not send auto token");
+});
+
+test("shouldAutoFitOnNarrowViewport and applyLiveFitStreamOpen on narrow viewports", () => {
+  const optOut = createAutoFitOptOutStore();
+  const key = "|hc:mobile";
+  const token = "d".repeat(32);
+  const ctxNarrow = { resetKey: `${key}|1`, terminalKey: key, liveEligible: true, canType: true, narrowViewport: true };
+  const ctxWide = { ...ctxNarrow, narrowViewport: false };
+  const interactiveOpenNoFit = {
+    cols: 120,
+    rows: 40,
+    headless: false,
+    autoFitToken: null,
+    mode: "interactive" as const,
+    fit: false,
+    observeReason: null,
+    requestedFit: false,
+  };
+
+  assert.equal(
+    shouldAutoFitOnNarrowViewport({
+      narrowViewport: true,
+      mode: "interactive",
+      fit: false,
+      observeReason: null,
+      canType: true,
+      userOptedOut: false,
+    }),
+    true,
+  );
+  assert.equal(
+    shouldAutoFitOnNarrowViewport({
+      narrowViewport: true,
+      mode: "interactive",
+      fit: false,
+      observeReason: null,
+      canType: true,
+      userOptedOut: true,
+    }),
+    false,
+  );
+  assert.equal(
+    shouldAutoFitOnNarrowViewport({
+      narrowViewport: true,
+      mode: "interactive",
+      fit: false,
+      observeReason: "fit_active",
+      canType: true,
+      userOptedOut: false,
+    }),
+    false,
+  );
+  assert.equal(
+    shouldAutoFitOnNarrowViewport({
+      narrowViewport: true,
+      mode: "observe",
+      fit: false,
+      observeReason: null,
+      canType: true,
+      userOptedOut: false,
+    }),
+    false,
+  );
+  assert.equal(
+    shouldAutoFitOnNarrowViewport({
+      narrowViewport: false,
+      mode: "interactive",
+      fit: false,
+      observeReason: null,
+      canType: true,
+      userOptedOut: false,
+    }),
+    false,
+  );
+
+  let state = initialLiveFitSession(ctxNarrow.resetKey);
+  state = applyLiveFitStreamOpen(state, ctxNarrow, interactiveOpenNoFit, optOut);
+  assert.equal(isLiveFitSessionActive(state, ctxNarrow), true);
+  assert.equal(state.autoFitToken, null, "narrow manual auto-fit must not carry token");
+
+  state = initialLiveFitSession(ctxNarrow.resetKey);
+  optOut.optOut(key);
+  state = applyLiveFitStreamOpen(state, ctxNarrow, interactiveOpenNoFit, optOut);
+  assert.equal(isLiveFitSessionActive(state, ctxNarrow), false, "narrow respects user opt-out");
+
+  state = initialLiveFitSession(ctxNarrow.resetKey);
+  optOut.reset();
+  state = rejectLiveFitSession(state, ctxNarrow);
+  state = applyLiveFitStreamOpen(state, ctxNarrow, interactiveOpenNoFit, optOut);
+  assert.equal(isLiveFitSessionActive(state, ctxNarrow), false, "narrow must not retry after blockedKey");
+
+  state = initialLiveFitSession(ctxWide.resetKey);
+  optOut.reset();
+  state = applyLiveFitStreamOpen(state, ctxWide, interactiveOpenNoFit, optOut);
+  assert.equal(isLiveFitSessionActive(state, ctxWide), false, "wide viewport unchanged");
+
+  state = initialLiveFitSession(ctxNarrow.resetKey);
+  state = applyLiveFitStreamOpen(
+    state,
+    ctxNarrow,
+    {
+      cols: 200,
+      rows: 120,
+      headless: true,
+      autoFitToken: token,
+      mode: "interactive",
+      fit: false,
+      observeReason: null,
+      requestedFit: false,
+    },
+    optOut,
+  );
+  assert.equal(isLiveFitSessionActive(state, ctxNarrow), true);
+  assert.equal(state.autoFitToken, token, "headless token path still wins on narrow");
 });
