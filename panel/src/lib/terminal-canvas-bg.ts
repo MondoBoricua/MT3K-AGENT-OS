@@ -12,6 +12,12 @@ export const CANVAS_BG_DOMINANCE_FRACTION = 0.6;
 /** Celdas con fondo explícito mínimas antes de confiar en la estadística (evita un highlight suelto). */
 export const CANVAS_BG_MIN_EXPLICIT_CELLS = 24;
 
+/**
+ * Fracción mínima de filas con contenido que deben incluir el color ganador (≥1 celda con ese fondo).
+ * Medido: Grok inline 9/9 filas con contenido; Claude ~3/40; Claude casi vacío 1/4 (25 %).
+ */
+export const CANVAS_BG_MIN_ROW_COVERAGE_FRACTION = 0.6;
+
 /** Solo adoptamos fondos oscuros; luminancia relativa sRGB por encima de esto → null (diffs claros, selección). */
 export const CANVAS_BG_MAX_LUMINANCE = 0.22;
 
@@ -118,40 +124,96 @@ function countVisibleCells(chunk: string): number {
   return n;
 }
 
-// Recorre el ANSI como ansi.ts: cada carácter visible con `st.bg` cuenta como celda explícita.
-function countExplicitBgInAnsi(input: string, counts: Map<string, number>): number {
+type CanvasBgRowStats = {
+  counts: Map<string, number>;
+  explicitTotal: number;
+  contentRows: number;
+  /** Filas con contenido que tienen ≥1 celda con ese fondo explícito. */
+  rowsWithBg: Map<string, number>;
+};
+
+function isNonWhitespaceVisibleChar(chunk: string): boolean {
+  for (let i = 0; i < chunk.length; i++) {
+    const code = chunk.charCodeAt(i);
+    if (code === 0x0a || code === 0x0d) continue;
+    if (code < 0x20) continue;
+    if (code !== 0x20) return true;
+  }
+  return false;
+}
+
+// Una fila ANSI: SGR empieza limpio; acumula celdas explícitas y si la fila “existe”.
+function scanAnsiLineRow(line: string): {
+  counts: Map<string, number>;
+  explicit: number;
+  hasContent: boolean;
+  bgColorsOnRow: Set<string>;
+} {
+  const counts = new Map<string, number>();
   let st: Style = {};
   const re = /\x1b\[([0-9;]*)m/g;
   let last = 0;
   let explicit = 0;
+  let hasContent = false;
+  const bgColorsOnRow = new Set<string>();
   let m: RegExpExecArray | null;
-  while ((m = re.exec(input))) {
+  while ((m = re.exec(line))) {
     if (m.index > last) {
-      const visible = countVisibleCells(input.slice(last, m.index));
+      const chunk = line.slice(last, m.index);
+      if (isNonWhitespaceVisibleChar(chunk)) hasContent = true;
+      const visible = countVisibleCells(chunk);
       if (st.bg && visible > 0) {
         const key = normalizeCssColor(st.bg);
         counts.set(key, (counts.get(key) ?? 0) + visible);
         explicit += visible;
+        bgColorsOnRow.add(key);
+        hasContent = true;
       }
     }
     last = re.lastIndex;
     const codes = m[1] === "" ? [0] : m[1].split(";").map((x) => Number(x) || 0);
     st = applyCodes(st, codes);
   }
-  if (last < input.length) {
-    const visible = countVisibleCells(input.slice(last));
+  if (last < line.length) {
+    const chunk = line.slice(last);
+    if (isNonWhitespaceVisibleChar(chunk)) hasContent = true;
+    const visible = countVisibleCells(chunk);
     if (st.bg && visible > 0) {
       const key = normalizeCssColor(st.bg);
       counts.set(key, (counts.get(key) ?? 0) + visible);
       explicit += visible;
+      bgColorsOnRow.add(key);
+      hasContent = true;
     }
   }
-  return explicit;
+  return { counts, explicit, hasContent, bgColorsOnRow };
+}
+
+function accumulateAnsiRowStats(stripped: string): CanvasBgRowStats {
+  const counts = new Map<string, number>();
+  const rowsWithBg = new Map<string, number>();
+  let explicitTotal = 0;
+  let contentRows = 0;
+  for (const line of stripped.split("\n")) {
+    const row = scanAnsiLineRow(line);
+    explicitTotal += row.explicit;
+    for (const [key, n] of row.counts) {
+      counts.set(key, (counts.get(key) ?? 0) + n);
+    }
+    if (!row.hasContent) continue;
+    contentRows += 1;
+    for (const key of row.bgColorsOnRow) {
+      rowsWithBg.set(key, (rowsWithBg.get(key) ?? 0) + 1);
+    }
+  }
+  return { counts, explicitTotal, contentRows, rowsWithBg };
 }
 
 // Gana un solo hex oscuro y neutro, o devolvemos null (duda = no tocar el tema).
-function pickDominantCanvasBg(counts: Map<string, number>, explicitTotal: number): string | null {
+function pickDominantCanvasBg(stats: CanvasBgRowStats): string | null {
+  const { counts, explicitTotal, contentRows, rowsWithBg } = stats;
   if (explicitTotal < CANVAS_BG_MIN_EXPLICIT_CELLS) return null;
+  if (contentRows <= 0) return null;
   let bestKey: string | null = null;
   let bestCount = 0;
   for (const [key, n] of counts) {
@@ -161,6 +223,8 @@ function pickDominantCanvasBg(counts: Map<string, number>, explicitTotal: number
     }
   }
   if (!bestKey || bestCount / explicitTotal < CANVAS_BG_DOMINANCE_FRACTION) return null;
+  const rowsWithBest = rowsWithBg.get(bestKey) ?? 0;
+  if (rowsWithBest / contentRows < CANVAS_BG_MIN_ROW_COVERAGE_FRACTION) return null;
   if (!isAdoptableDarkBg(bestKey)) return null;
   return bestKey;
 }
@@ -171,9 +235,8 @@ function pickDominantCanvasBg(counts: Map<string, number>, explicitTotal: number
  */
 export function detectTerminalCanvasBg(content: string): string | null {
   if (!content) return null;
-  const counts = new Map<string, number>();
-  const explicit = countExplicitBgInAnsi(stripNonSgr(content), counts);
-  return pickDominantCanvasBg(counts, explicit);
+  const stripped = stripNonSgr(content);
+  return pickDominantCanvasBg(accumulateAnsiRowStats(stripped));
 }
 
 export function detectTerminalCanvasBgFromLines(lines: readonly string[]): string | null {
@@ -186,6 +249,8 @@ export type CanvasBgBufferCell = {
   isBgPalette(): boolean;
   isBgDefault?: () => boolean;
   getBgColor(): number;
+  /** xterm expone el carácter de la celda; en mocks basta para marcar filas con texto. */
+  getChars?: () => string;
 };
 
 export type CanvasBgBufferLine = {
@@ -198,6 +263,16 @@ export type CanvasBgBuffer = {
   viewportY: number;
   getLine(y: number): CanvasBgBufferLine | undefined;
 };
+
+function cellHasVisibleContent(cell: CanvasBgBufferCell, explicitBg: string | null): boolean {
+  if (explicitBg) return true;
+  const chars = cell.getChars?.() ?? "";
+  for (let i = 0; i < chars.length; i++) {
+    const code = chars.charCodeAt(i);
+    if (code > 0x20) return true;
+  }
+  return false;
+}
 
 function cellExplicitBgHex(cell: CanvasBgBufferCell): string | null {
   if (cell.isBgDefault?.()) return null;
@@ -218,22 +293,36 @@ export function detectTerminalCanvasBgFromBuffer(
   if (rows <= 0) return null;
   const start = buffer.viewportY;
   const end = Math.min(buffer.length, start + rows);
-  const counts = new Map<string, number>();
-  let explicit = 0;
+  const stats: CanvasBgRowStats = {
+    counts: new Map(),
+    explicitTotal: 0,
+    contentRows: 0,
+    rowsWithBg: new Map(),
+  };
   for (let y = start; y < end; y++) {
     const line = buffer.getLine(y);
     if (!line) continue;
     const width = cols ?? line.length;
-    for (let x = 0; x < width && x < line.length; x++) {
+    const scanWidth = Math.min(width, line.length);
+    let rowHasContent = false;
+    const bgOnRow = new Set<string>();
+    for (let x = 0; x < scanWidth; x++) {
       const cell = line.getCell(x);
       if (!cell) continue;
       const bg = cellExplicitBgHex(cell);
+      if (cellHasVisibleContent(cell, bg)) rowHasContent = true;
       if (!bg) continue;
-      counts.set(bg, (counts.get(bg) ?? 0) + 1);
-      explicit += 1;
+      stats.counts.set(bg, (stats.counts.get(bg) ?? 0) + 1);
+      stats.explicitTotal += 1;
+      bgOnRow.add(bg);
+    }
+    if (!rowHasContent) continue;
+    stats.contentRows += 1;
+    for (const key of bgOnRow) {
+      stats.rowsWithBg.set(key, (stats.rowsWithBg.get(key) ?? 0) + 1);
     }
   }
-  return pickDominantCanvasBg(counts, explicit);
+  return pickDominantCanvasBg(stats);
 }
 
 export function resolvedTerminalCanvasBg(detected: string | null): string {

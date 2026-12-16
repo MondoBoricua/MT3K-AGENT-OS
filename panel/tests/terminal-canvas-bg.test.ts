@@ -72,12 +72,13 @@ function hexToRgbColor(hex: string): number {
   return (parseInt(h.slice(0, 2), 16) << 16) | (parseInt(h.slice(2, 4), 16) << 8) | parseInt(h.slice(4, 6), 16);
 }
 
-function makeRgbCell(hex: string | null): CanvasBgBufferCell {
+function makeRgbCell(hex: string | null, ch = " "): CanvasBgBufferCell {
   return {
     isBgDefault: () => hex === null,
     isBgRGB: () => hex !== null,
     isBgPalette: () => false,
     getBgColor: () => (hex ? hexToRgbColor(hex) : 0),
+    getChars: () => ch,
   };
 }
 
@@ -98,6 +99,27 @@ function makeMockBuffer(rows: (string | null)[][], viewportY: number): CanvasBgB
   };
 }
 
+function makeContentBuffer(
+  rows: { bg: string | null; ch: string }[][],
+  viewportY: number,
+): CanvasBgBuffer {
+  return {
+    viewportY,
+    length: rows.length,
+    getLine(y) {
+      const row = rows[y];
+      if (!row) return undefined;
+      return {
+        length: row.length,
+        getCell(x) {
+          const c = row[x];
+          return c !== undefined ? makeRgbCell(c.bg, c.ch) : undefined;
+        },
+      };
+    },
+  };
+}
+
 test("buffer: viewport sin fondo con historial Grok arriba → null", () => {
   const cols = 80;
   const historyRows = 120;
@@ -112,6 +134,72 @@ test("buffer: viewport sin fondo con historial Grok arriba → null", () => {
   const viewportY = historyRows;
   const buffer = makeMockBuffer(rows, viewportY);
   assert.equal(detectTerminalCanvasBgFromBuffer(buffer, { rows: viewRows, cols }), null);
+});
+
+test("ANSI: Claude Code — pocas filas resaltadas entre mucho texto → null", () => {
+  const cols = 80;
+  const rowCount = 40;
+  const grayRow = `\x1b[48;2;50;50;50m${"x".repeat(cols)}\x1b[0m`;
+  const plainRow = "y".repeat(cols);
+  const lines: string[] = [];
+  for (let i = 0; i < rowCount; i++) {
+    lines.push(i < 3 ? grayRow : plainRow);
+  }
+  const content = lines.join("\n");
+  assert.equal(detectTerminalCanvasBg(content), null);
+  assert.equal(detectTerminalCanvasBgFromLines(lines), null);
+});
+
+test("buffer: Claude Code — pocas filas resaltadas en el viewport → null", () => {
+  const cols = 80;
+  const viewRows = 24;
+  const rows: { bg: string | null; ch: string }[][] = [];
+  for (let i = 0; i < viewRows; i++) {
+    const bg = i < 3 ? "#323232" : null;
+    const ch = i < 3 ? "x" : "y";
+    rows.push(Array.from({ length: cols }, () => ({ bg, ch })));
+  }
+  const buffer = makeContentBuffer(rows, 0);
+  assert.equal(detectTerminalCanvasBgFromBuffer(buffer, { rows: viewRows, cols }), null);
+});
+
+test("buffer: tipo fixture Grok — pocas filas escritas con lienzo en viewport ancho → se adopta", () => {
+  const cols = 120;
+  const viewRows = 40;
+  const writtenRows = 9;
+  const rows: (string | null)[][] = [];
+  for (let i = 0; i < viewRows; i++) {
+    const painted = i < writtenRows;
+    rows.push(Array.from({ length: cols }, () => (painted ? "#141414" : null)));
+  }
+  const buffer = makeMockBuffer(rows, 0);
+  assert.equal(detectTerminalCanvasBgFromBuffer(buffer, { rows: viewRows, cols }), "#141414");
+});
+
+test("buffer: Claude casi vacío — 1 de 4 filas con fondo resaltado → null", () => {
+  const cols = 80;
+  const viewRows = 4;
+  const rows: { bg: string | null; ch: string }[][] = [];
+  for (let i = 0; i < viewRows; i++) {
+    const bg = i === 0 ? "#323232" : null;
+    const ch = "prompt";
+    rows.push(Array.from({ length: cols }, () => ({ bg, ch })));
+  }
+  const buffer = makeContentBuffer(rows, 0);
+  assert.equal(detectTerminalCanvasBgFromBuffer(buffer, { rows: viewRows, cols }), null);
+});
+
+test("buffer: color cubre la mayoría del viewport → se adopta", () => {
+  const cols = 80;
+  const viewRows = 24;
+  const paintedRows = 20;
+  const rows: (string | null)[][] = [];
+  for (let i = 0; i < viewRows; i++) {
+    const fill = i < paintedRows ? "#141414" : null;
+    rows.push(Array.from({ length: cols }, () => fill));
+  }
+  const buffer = makeMockBuffer(rows, 0);
+  assert.equal(detectTerminalCanvasBgFromBuffer(buffer, { rows: viewRows, cols }), "#141414");
 });
 
 test("buffer: solo inspecciona rows×cols del viewport", () => {
