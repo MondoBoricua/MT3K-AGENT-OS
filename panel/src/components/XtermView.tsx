@@ -254,7 +254,8 @@ const XtermView = forwardRef<XtermViewHandle, Props>(function XtermView(props, r
           if (!touchAxis) {
             touchAxis = observeLiveTouchMove({
               deltaX: dx,
-              deltaY: dy,
+              // El dedo arrastra el contenido: bajar el dedo equivale a rueda hacia arriba.
+              deltaY: -dy,
               baseY: term.buffer.active.baseY,
               viewportY: term.buffer.active.viewportY,
               wrapCanScrollVertically,
@@ -281,7 +282,7 @@ const XtermView = forwardRef<XtermViewHandle, Props>(function XtermView(props, r
           const whole = touchPixelsToScrollLines(touchRowRemainder, rh);
           if (whole !== 0) {
             touchRowRemainder -= whole * rh;
-            term.scrollLines(whole);
+            term.scrollLines(-whole);
             publishViewportY();
             scheduleOverlaySync(true);
           }
