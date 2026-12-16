@@ -294,8 +294,31 @@ html[data-glass="full"]:is([data-fleet="working"], [data-fleet="blocked"]) .bran
   .sheet-actions { max-width: 100%; width: 100%; border-top: 1px solid #ffffff1c; padding-top: 6px; }
   .sheet-actions > button:last-child { margin-left: auto; }
   .terminal-sheet > header > div:first-child { flex: 1; }
-  .sheet-controls textarea { height: 44px; }
   .sheet-controls label { line-height: 1.2; }
+  /* Controles compactos: menos scroll vertical en la hoja; la terminal gana altura */
+  .sheet-controls { max-height: none; overflow-y: visible; }
+  .sheet-keys-scroll,
+  .sheet-macros {
+    scrollbar-width: none;
+    -ms-overflow-style: none;
+  }
+  .sheet-keys-scroll::-webkit-scrollbar,
+  .sheet-macros::-webkit-scrollbar { display: none; }
+  .sheet-compose-field { overflow-y: auto; line-height: 1.35; }
+  .sheet-extras-panel[hidden] { display: none; }
+  /* Checkboxes del panel plegable: una fila, sin hueco vertical extra */
+  .sheet-extras-panel .sheet-macros { margin-bottom: 0.25rem; }
+  .sheet-extras-checks { margin: 0; padding: 0; gap: 12px; }
+  .sheet-extras-checks label {
+    min-width: 0;
+    flex: 1 1 0;
+    margin: 0;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .sheet-extras-toggle { min-height: 40px; min-width: 40px; }
+  .sheet-compose-row .agent-send { min-height: 40px; }
   .space-compose button { padding-inline: 6px; }
   .spaces-view [aria-label="diseño de Agents View"] button { padding-inline: 6px; }
 }
@@ -329,7 +352,8 @@ html[data-glass="full"]:is([data-fleet="working"], [data-fleet="blocked"]) .bran
 @media (max-width: 380px) {
   .spaces-view > div:first-child > div { gap: 2px; }
   .space-compose button { padding-inline: 3px; }
-  .sheet-controls > div:last-child, .sheet-controls > div:last-child > div { gap: 4px; }
+  .sheet-controls .sheet-compose-row { gap: 4px; }
+  .sheet-controls .sheet-extras-checks { gap: 8px; }
 }
 @media (max-width: 639px) {
   .terminal-sheet > header button { padding-inline: 5px; }

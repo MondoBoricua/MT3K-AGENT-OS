@@ -1,4 +1,4 @@
-import { lazy, Suspense, useEffect, useMemo, useRef, useState } from "react";
+import { lazy, Suspense, useEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
 import type { AgentRow, PaneRef, PaneEvent } from "../lib/api";
 import { sendToPane, sendKey, launchAgent, startAcpChat, sendAcpPrompt, resumableFor, killPane, getToken, isDeviceToken, getMacros, getHosts, uploadFile, UPLOAD_MAX_MB, paneResize, setPaneLabel, webStart, webRestart, webStop, agentKey, type FedHost } from "../lib/api";
 import { applyPaneEvent } from "../lib/pane-stream";
@@ -76,6 +76,11 @@ export default function AgentTerminalSheet({ agent, initialPaneId, initialPane =
     try { return localStorage.getItem("mt3k.enterSends") !== "false"; }
     catch { return true; }
   });
+  // En angosto: macros + checkboxes viven en un panel plegable (cerrado por defecto salvo localStorage).
+  const [sheetExtrasOpen, setSheetExtrasOpen] = useState(() => {
+    try { return localStorage.getItem("mt3k.sheetExtrasOpen") === "true"; }
+    catch { return false; }
+  });
   const [sending, setSending] = useState(false);
   const [toolsOpen, setToolsOpen] = useState(false);
   const [fullscreen, setFullscreen] = useState(false);
@@ -101,6 +106,7 @@ export default function AgentTerminalSheet({ agent, initialPaneId, initialPane =
   const [webStarting, setWebStarting] = useState(false); // "prender UI web" in flight
   const [uploading, setUploading] = useState(false); // screenshot upload in flight
   const fileRef = useRef<HTMLInputElement>(null); // hidden file input behind the 📎 button
+  const composeNarrowRef = useRef<HTMLTextAreaElement>(null); // textarea de una línea en móvil (crece hasta 4)
   const [preference, setRenderer] = useTermRenderer();
   const [herdrLivePref] = useHerdrLive();
   const [kittyImagesPref] = useKittyImages();
@@ -469,6 +475,36 @@ export default function AgentTerminalSheet({ agent, initialPaneId, initialPane =
     if (!r?.ok) onToast?.(r?.err ? `error: ${r.err}` : "no se pudo enviar", false);
   };
 
+  // Alterna el panel de macros/checkboxes en pantalla angosta y persiste la preferencia.
+  const toggleSheetExtras = () => {
+    setSheetExtrasOpen((open) => {
+      const next = !open;
+      try { localStorage.setItem("mt3k.sheetExtrasOpen", String(next)); } catch { /* modo privado */ }
+      return next;
+    });
+  };
+
+  // Ajusta la altura del textarea móvil entre 1 y 4 líneas visibles sin animar layout.
+  const autosizeNarrowCompose = () => {
+    const el = composeNarrowRef.current;
+    if (!el) return;
+    el.style.height = "auto";
+    const lh = parseFloat(getComputedStyle(el).lineHeight) || 22;
+    const pad = parseFloat(getComputedStyle(el).paddingTop) + parseFloat(getComputedStyle(el).paddingBottom);
+    const maxH = lh * 4 + pad;
+    el.style.height = `${Math.min(el.scrollHeight, maxH)}px`;
+  };
+
+  useEffect(() => {
+    if (!fullscreen) return;
+    autosizeNarrowCompose();
+  }, [text, fullscreen]);
+
+  const onComposeKeyDown = (e: KeyboardEvent<HTMLTextAreaElement>) => {
+    if ((e.metaKey || e.ctrlKey) && e.key === "Enter") { e.preventDefault(); void send(); }
+    else if (e.key === "Enter" && !e.shiftKey && !e.altKey && enterSends && !e.nativeEvent.isComposing) { e.preventDefault(); void send(); }
+  };
+
   // attach a screenshot or PDF: upload → the host saves it to data/uploads/ → its absolute path
   // lands in the compose box, ready to send (agent CLIs read images/PDFs by path). Works for
   // federated hosts too — ?host= makes the remote panel save the file where ITS agents read it.
@@ -819,6 +855,56 @@ export default function AgentTerminalSheet({ agent, initialPaneId, initialPane =
     );
   }
 
+  // Teclas TUI compartidas entre layout ancho (≥640 px) y compacto (angosto).
+  const sheetAgentKeys = (
+    <>
+      <button type="button" onClick={() => key("Up")} title="Arriba" className="flex-1 rounded-lg border border-ink-line bg-ink-850/60 py-2 font-mono text-sm text-white/80 transition active:bg-accent/20 active:text-accent">↑</button>
+      <button type="button" onClick={() => key("Down")} title="Abajo" className="flex-1 rounded-lg border border-ink-line bg-ink-850/60 py-2 font-mono text-sm text-white/80 transition active:bg-accent/20 active:text-accent">↓</button>
+      <button type="button" onClick={() => key("Left")} title="Izquierda" className="flex-1 rounded-lg border border-ink-line bg-ink-850/60 py-2 font-mono text-sm text-white/80 transition active:bg-accent/20 active:text-accent">←</button>
+      <button type="button" onClick={() => key("Right")} title="Derecha" className="flex-1 rounded-lg border border-ink-line bg-ink-850/60 py-2 font-mono text-sm text-white/80 transition active:bg-accent/20 active:text-accent">→</button>
+      <button type="button" onClick={() => key("Enter")} title="Enter" className="flex-1 rounded-lg border border-ink-line bg-ink-850/60 py-2 font-mono text-xs text-white/80 transition active:bg-accent/20 active:text-accent">↵</button>
+      <button type="button" onClick={() => key("Escape")} title="Escape" className="flex-1 rounded-lg border border-ink-line bg-ink-850/60 py-2 font-mono text-[11px] text-white/80 transition active:bg-accent/20 active:text-accent">esc</button>
+      <button type="button" onClick={() => key("Tab")} title="Tab" className="flex-1 rounded-lg border border-ink-line bg-ink-850/60 py-2 font-mono text-[11px] text-white/80 transition active:bg-accent/20 active:text-accent">tab</button>
+      <button type="button" onClick={() => key("ShiftTab")} title="Shift+Tab: cambia el modo de permisos (yolo / plan / edit…)" className="flex-1 rounded-lg border border-ink-line bg-ink-850/60 py-2 font-mono text-[11px] text-white/80 transition active:bg-accent/20 active:text-accent">⇧ modo</button>
+      {agent?.id === "claude" && <button type="button" onClick={() => key("SendNow")} title="Enviar lo encolado ahora (Claude: ctrl+x ctrl+s / ctrl+enter)" className="flex-1 rounded-lg border border-ink-line bg-ink-850/60 py-2 font-mono text-[11px] text-white/80 transition active:bg-accent/20 active:text-accent">⚡ ya</button>}
+      <button type="button" onClick={copyScreen} title="copiar el texto de la pantalla (salida de emergencia si la selección no coopera)" className="flex-1 rounded-lg border border-ink-line bg-ink-850/60 py-2 font-mono text-[11px] text-white/80 transition active:bg-accent/20 active:text-accent">📋</button>
+    </>
+  );
+
+  const sheetMacroRow = macros.length > 0 ? (
+    <div className="sheet-macros mb-2 flex gap-1.5 overflow-x-auto pb-0.5 sm:mb-2">
+      {macros.map((m) => (
+        <button key={m} type="button" onClick={() => void sendMacro(m)} disabled={sending}
+          className="shrink-0 rounded-full border border-ink-line bg-ink-850/60 px-2.5 py-1 font-mono text-[11px] text-white/60 transition hover:border-accent/50 hover:text-accent disabled:opacity-40">
+          ⚡ {m}
+        </button>
+      ))}
+    </div>
+  ) : null;
+
+  const sheetEnterChecks = (
+    <>
+      <label className="flex cursor-pointer items-center gap-2 font-mono text-[11px] text-white/55">
+        <input type="checkbox" checked={enterOnSend || isHerdrPane(activePane)} disabled={isHerdrPane(activePane)} title={isHerdrPane(activePane) ? "Herdr siempre pulsa Enter" : undefined} onChange={(e) => setEnterOnSend(e.target.checked)} className="accent-[oklch(62%_0.23_25)]" />
+        ↵ en terminal
+      </label>
+      <label className="flex cursor-pointer items-center gap-2 font-mono text-[11px] text-white/55">
+        <input type="checkbox" checked={enterSends} onChange={(e) => {
+          setEnterSends(e.target.checked);
+          try { localStorage.setItem("mt3k.enterSends", String(e.target.checked)); } catch { /* private mode */ }
+        }} className="accent-[oklch(62%_0.23_25)]" />
+        Enter envía<span className="hidden sm:inline"> · ⇧↵ nueva línea</span>
+      </label>
+    </>
+  );
+
+  const sheetAttachButton = (
+    <button type="button" onClick={() => fileRef.current?.click()} disabled={uploading} title="adjuntar screenshot, PDF o audio"
+      className="rounded-lg border border-ink-line px-2.5 py-1.5 font-mono text-sm text-white/70 transition hover:border-accent/50 hover:text-accent disabled:opacity-40">
+      {uploading ? "…" : "📎"}
+    </button>
+  );
+
   // Fullscreen terminal: big live view + docked compose bar so you can watch and type comfortably (mobile-first).
   if (fullscreen && activePane) {
     return (
@@ -965,67 +1051,73 @@ export default function AgentTerminalSheet({ agent, initialPaneId, initialPane =
               {scrolledUp && <button onClick={jumpToBottom} className="glass-chip ml-auto shrink-0 px-3 py-1 text-sky-200">↓ al final</button>}
             </div>
           )}
-          {/* key-pad: tap arrows/Enter/Esc for TUI menu navigation (Codex/Claude pickers) */}
-          <div className="agent-keys mb-1 flex items-center gap-1.5 overflow-x-auto">
-            <button onClick={() => key("Up")} title="Arriba" className="flex-1 rounded-lg border border-ink-line bg-ink-850/60 py-2 font-mono text-sm text-white/80 transition active:bg-accent/20 active:text-accent">↑</button>
-            <button onClick={() => key("Down")} title="Abajo" className="flex-1 rounded-lg border border-ink-line bg-ink-850/60 py-2 font-mono text-sm text-white/80 transition active:bg-accent/20 active:text-accent">↓</button>
-            <button onClick={() => key("Left")} title="Izquierda" className="flex-1 rounded-lg border border-ink-line bg-ink-850/60 py-2 font-mono text-sm text-white/80 transition active:bg-accent/20 active:text-accent">←</button>
-            <button onClick={() => key("Right")} title="Derecha" className="flex-1 rounded-lg border border-ink-line bg-ink-850/60 py-2 font-mono text-sm text-white/80 transition active:bg-accent/20 active:text-accent">→</button>
-            <button onClick={() => key("Enter")} title="Enter" className="flex-1 rounded-lg border border-ink-line bg-ink-850/60 py-2 font-mono text-xs text-white/80 transition active:bg-accent/20 active:text-accent">↵</button>
-            <button onClick={() => key("Escape")} title="Escape" className="flex-1 rounded-lg border border-ink-line bg-ink-850/60 py-2 font-mono text-[11px] text-white/80 transition active:bg-accent/20 active:text-accent">esc</button>
-            <button onClick={() => key("Tab")} title="Tab" className="flex-1 rounded-lg border border-ink-line bg-ink-850/60 py-2 font-mono text-[11px] text-white/80 transition active:bg-accent/20 active:text-accent">tab</button>
-            <button onClick={() => key("ShiftTab")} title="Shift+Tab: cambia el modo de permisos (yolo / plan / edit…)" className="flex-1 rounded-lg border border-ink-line bg-ink-850/60 py-2 font-mono text-[11px] text-white/80 transition active:bg-accent/20 active:text-accent">⇧ modo</button>
-            {agent?.id === "claude" && <button onClick={() => key("SendNow")} title="Enviar lo encolado ahora (Claude: ctrl+x ctrl+s / ctrl+enter)" className="flex-1 rounded-lg border border-ink-line bg-ink-850/60 py-2 font-mono text-[11px] text-white/80 transition active:bg-accent/20 active:text-accent">⚡ ya</button>}
-            <button onClick={copyScreen} title="copiar el texto de la pantalla (salida de emergencia si la selección no coopera)" className="flex-1 rounded-lg border border-ink-line bg-ink-850/60 py-2 font-mono text-[11px] text-white/80 transition active:bg-accent/20 active:text-accent">📋</button>
-          </div>
-          {/* quick prompts: one tap = sent (data/macros.json or defaults) */}
-          {macros.length > 0 && (
-            <div className="mb-2 flex gap-1.5 overflow-x-auto pb-0.5">
-              {macros.map((m) => (
-                <button key={m} onClick={() => sendMacro(m)} disabled={sending}
-                  className="shrink-0 rounded-full border border-ink-line bg-ink-850/60 px-2.5 py-1 font-mono text-[11px] text-white/60 transition hover:border-accent/50 hover:text-accent disabled:opacity-40">
-                  ⚡ {m}
-                </button>
-              ))}
-            </div>
-          )}
-          <textarea
-            value={text}
-            onChange={(e) => setText(e.target.value)}
-            onPaste={onComposePaste}
-            onKeyDown={(e) => {
-              if ((e.metaKey || e.ctrlKey) && e.key === "Enter") { e.preventDefault(); send(); }
-              else if (e.key === "Enter" && !e.shiftKey && !e.altKey && enterSends && !e.nativeEvent.isComposing) { e.preventDefault(); send(); }
-            }}
-            rows={2}
-            aria-label={`Mensaje a ${agent.name} en ${host ?? "local"}`}
-            placeholder={enterSends ? "Mensaje · Enter para enviar" : "Mensaje · ⌘/Ctrl+Enter para enviar"}
-            className="glass-field w-full resize-none px-3 py-2 text-base text-white placeholder:text-white/60 focus:border-accent/50 focus:outline-none sm:text-sm" />
           {/* hidden file input behind 📎 — image/* opens galería/cámara on the phone; pdf/audio add Archivos */}
           <input ref={fileRef} type="file" accept="image/*,application/pdf,.pdf,audio/*,.mp3,.m4a,.wav" className="hidden"
-            onChange={(e) => { const f = e.target.files?.[0]; if (f) attachFile(f); e.target.value = ""; }} />
-          <div className="mt-2 flex items-center justify-between gap-3">
-            <div className="flex items-center gap-2.5">
-              <button onClick={() => fileRef.current?.click()} disabled={uploading} title="adjuntar screenshot, PDF o audio"
-                className="rounded-lg border border-ink-line px-2.5 py-1.5 font-mono text-sm text-white/70 transition hover:border-accent/50 hover:text-accent disabled:opacity-40">
-                {uploading ? "…" : "📎"}
-              </button>
-              <label className="flex cursor-pointer items-center gap-2 font-mono text-[11px] text-white/55">
-                <input type="checkbox" checked={enterOnSend || isHerdrPane(activePane)} disabled={isHerdrPane(activePane)} title={isHerdrPane(activePane) ? "Herdr siempre pulsa Enter" : undefined} onChange={(e) => setEnterOnSend(e.target.checked)} className="accent-[oklch(62%_0.23_25)]" />
-                ↵ en terminal
-              </label>
-              <label className="flex cursor-pointer items-center gap-2 font-mono text-[11px] text-white/55">
-                <input type="checkbox" checked={enterSends} onChange={(e) => {
-                  setEnterSends(e.target.checked);
-                  try { localStorage.setItem("mt3k.enterSends", String(e.target.checked)); } catch { /* private mode */ }
-                }} className="accent-[oklch(62%_0.23_25)]" />
-                Enter envía<span className="hidden sm:inline"> · ⇧↵ nueva línea</span>
-              </label>
+            onChange={(e) => { const f = e.target.files?.[0]; if (f) void attachFile(f); e.target.value = ""; }} />
+          {/* ≥640 px: mismo bloque de controles que antes del encargo compacto */}
+          <div className="hidden sm:block">
+            <div className="agent-keys mb-1 flex items-center gap-1.5 overflow-x-auto">
+              {sheetAgentKeys}
             </div>
-            <button onClick={send} disabled={!text.trim() || sending || uploading}
-              className="agent-send px-4 py-2 text-sm font-medium transition hover:bg-accent/30 disabled:opacity-40">
-              {sending ? "enviando…" : uploading ? "subiendo…" : "enviar"}
-            </button>
+            {sheetMacroRow}
+            <textarea
+              value={text}
+              onChange={(e) => setText(e.target.value)}
+              onPaste={onComposePaste}
+              onKeyDown={onComposeKeyDown}
+              rows={2}
+              aria-label={`Mensaje a ${agent.name} en ${host ?? "local"}`}
+              placeholder={enterSends ? "Mensaje · Enter para enviar" : "Mensaje · ⌘/Ctrl+Enter para enviar"}
+              className="glass-field w-full resize-none px-3 py-2 text-base text-white placeholder:text-white/60 focus:border-accent/50 focus:outline-none sm:text-sm" />
+            <div className="mt-2 flex items-center justify-between gap-3">
+              <div className="flex items-center gap-2.5">
+                {sheetAttachButton}
+                {sheetEnterChecks}
+              </div>
+              <button type="button" onClick={() => void send()} disabled={!text.trim() || sending || uploading}
+                className="agent-send px-4 py-2 text-sm font-medium transition hover:bg-accent/30 disabled:opacity-40">
+                {sending ? "enviando…" : uploading ? "subiendo…" : "enviar"}
+              </button>
+            </div>
+          </div>
+          {/* <640 px: teclas + panel plegable + fila única de composición */}
+          <div className="sm:hidden">
+            <div className="sheet-keys-row mb-1 flex items-stretch gap-1">
+              <div className="agent-keys sheet-keys-scroll min-w-0 flex flex-1 items-center gap-1.5 overflow-x-auto overscroll-x-contain py-0.5">
+                {sheetAgentKeys}
+              </div>
+              <button
+                type="button"
+                onClick={toggleSheetExtras}
+                aria-expanded={sheetExtrasOpen}
+                aria-controls="sheet-extras-panel"
+                title={sheetExtrasOpen ? "Ocultar macros y opciones de envío" : "Mostrar macros y opciones de envío"}
+                className="sheet-extras-toggle shrink-0 rounded-lg border border-ink-line bg-ink-850/60 px-2 font-mono text-[11px] text-white/75 transition active:bg-accent/20 active:text-accent">
+                {sheetExtrasOpen ? "▾" : "▸"} extras
+              </button>
+            </div>
+            <div id="sheet-extras-panel" hidden={!sheetExtrasOpen} className="sheet-extras-panel mb-1">
+              {sheetMacroRow}
+              {/* Angosto: los dos checkboxes en una sola fila para no duplicar alto respecto a master */}
+              <div className="sheet-extras-checks flex min-w-0 flex-row items-center gap-3">{sheetEnterChecks}</div>
+            </div>
+            <div className="sheet-compose-row flex items-end gap-2">
+              <textarea
+                ref={composeNarrowRef}
+                value={text}
+                onChange={(e) => { setText(e.target.value); autosizeNarrowCompose(); }}
+                onPaste={onComposePaste}
+                onKeyDown={onComposeKeyDown}
+                rows={1}
+                aria-label={`Mensaje a ${agent.name} en ${host ?? "local"}`}
+                placeholder={enterSends ? "Mensaje · Enter para enviar" : "Mensaje · ⌘/Ctrl+Enter para enviar"}
+                className="glass-field sheet-compose-field min-h-10 min-w-0 flex-1 resize-none px-3 py-2 text-base text-white placeholder:text-white/60 focus:border-accent/50 focus:outline-none" />
+              {sheetAttachButton}
+              <button type="button" onClick={() => void send()} disabled={!text.trim() || sending || uploading}
+                className="agent-send shrink-0 px-4 py-2 text-sm font-medium transition hover:bg-accent/30 disabled:opacity-40">
+                {sending ? "…" : uploading ? "…" : "enviar"}
+              </button>
+            </div>
           </div>
         </div>
       </div>
