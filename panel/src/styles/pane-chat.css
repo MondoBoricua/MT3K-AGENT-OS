@@ -121,3 +121,16 @@
   .chat-segments .chat-permission { padding-inline: 4px; }
   .pane-chat, .chat-dock { font-size: 14px; line-height: 1.55; }
 }
+/* Terminal mode on a phone: the same framed composer as the chat, without the session labels (the terminal shows them). */
+.term-composer { background: var(--ink-850); border: 1px solid var(--ink-line); border-radius: 4px; font-size: 14px; line-height: 1.55; }
+.term-composer:has(textarea:focus-visible) { border-color: var(--accent-bright); }
+.term-composer .term-keys { padding: 6px 8px; border-bottom: 1px solid var(--ink-line); }
+.term-composer .chat-entry { align-items: center; gap: 4px; padding: 2px 4px 2px 12px; }
+.term-composer .chat-entry textarea { padding: 8px 4px; outline: none; }
+.term-composer .chat-entry button { display: inline-grid; place-items: center; flex: none; padding: 4px 8px; border: 0; border-radius: 2px; background: transparent; color: var(--muted); font: inherit; font-size: 12px; }
+.term-composer .chat-entry .chat-send { color: var(--text); font-weight: 700; }
+.term-composer .chat-entry button:disabled { color: var(--muted); }
+.term-composer .sheet-extras-panel { padding: 4px 8px 8px; border-top: 1px solid var(--ink-line); }
+@media (max-width: 639px) {
+  .sheet-controls:has(.term-composer) { padding: 0 8px 8px !important; border: 0; border-radius: 0; background: transparent; box-shadow: none; backdrop-filter: none; }
+}

@@ -905,27 +905,12 @@ export default function TerminalViewer({ agent, activePane, herdrLive, canType, 
             </div>
           </div>
           {/* <640 px: teclas + panel plegable + fila única de composición */}
-          <div className="sm:hidden">
-            <div className="sheet-keys-row mb-1 flex items-stretch gap-1">
-              <div className="agent-keys sheet-keys-scroll min-w-0 flex flex-1 items-center gap-1.5 overflow-x-auto overscroll-x-contain py-0.5">
-                {sheetAgentKeys}
-              </div>
-              <button
-                type="button"
-                onClick={toggleSheetExtras}
-                aria-expanded={sheetExtrasOpen}
-                aria-controls="sheet-extras-panel"
-                title={sheetExtrasOpen ? "Ocultar macros y opciones de envío" : "Mostrar macros y opciones de envío"}
-                className="sheet-extras-toggle shrink-0 rounded-lg border border-ink-line bg-ink-850/60 px-2 font-mono text-[11px] text-white/75 transition active:bg-accent/20 active:text-accent">
-                {sheetExtrasOpen ? "▾" : "▸"} extras
-              </button>
+          <div className="term-composer font-mono sm:hidden">
+            <div className="agent-keys sheet-keys-scroll term-keys flex items-center gap-1.5 overflow-x-auto overscroll-x-contain">
+              {sheetAgentKeys}
             </div>
-            <div id="sheet-extras-panel" hidden={!sheetExtrasOpen} className="sheet-extras-panel mb-1">
-              {sheetMacroRow}
-              {/* Angosto: los dos checkboxes en una sola fila para no duplicar alto respecto a master */}
-              <div className="sheet-extras-checks flex min-w-0 flex-row items-center gap-3">{sheetEnterChecks}</div>
-            </div>
-            <div className="sheet-compose-row flex items-end gap-2">
+            <div className="chat-entry">
+              <span aria-hidden>❯</span>
               <textarea
                 ref={composeNarrowRef}
                 value={text}
@@ -934,13 +919,25 @@ export default function TerminalViewer({ agent, activePane, herdrLive, canType, 
                 onKeyDown={onComposeKeyDown}
                 rows={1}
                 aria-label={`Mensaje a ${agent.name} en ${host ?? "local"}`}
-                placeholder={enterSends ? "Mensaje · Enter para enviar" : "Mensaje · ⌘/Ctrl+Enter para enviar"}
-                className="glass-field sheet-compose-field min-h-10 min-w-0 flex-1 resize-none px-3 py-2 text-base text-white placeholder:text-white/60 focus:border-accent/50 focus:outline-none" />
-              {sheetAttachButton}
-              <button type="button" onClick={() => void send()} disabled={!text.trim() || sending || uploading || settingBusy}
-                className="agent-send shrink-0 px-4 py-2 text-sm font-medium transition hover:bg-accent/30 disabled:opacity-40">
-                {sending ? "…" : uploading ? "…" : "enviar"}
+                placeholder="Escribe un mensaje"
+                className="sheet-compose-field bg-transparent" />
+              <button type="button" onClick={() => fileRef.current?.click()} disabled={uploading}
+                title="adjuntar screenshot, PDF o audio" aria-label="Adjuntar screenshot, PDF o audio">
+                {uploading ? "…" : <ChatIcon name="attach" />}
               </button>
+              <button type="button" onClick={toggleSheetExtras} aria-expanded={sheetExtrasOpen} aria-controls="sheet-extras-panel"
+                title={sheetExtrasOpen ? "Ocultar macros y opciones de envío" : "Mostrar macros y opciones de envío"}
+                aria-label={sheetExtrasOpen ? "Ocultar macros y opciones de envío" : "Mostrar macros y opciones de envío"}>
+                <ChatIcon name="options" />
+              </button>
+              <button type="button" onClick={() => void send()} disabled={!text.trim() || sending || uploading || settingBusy}
+                className="chat-send">
+                {sending ? "enviando…" : uploading ? "subiendo…" : "[↑ Send]"}
+              </button>
+            </div>
+            <div id="sheet-extras-panel" hidden={!sheetExtrasOpen} className="sheet-extras-panel">
+              {sheetMacroRow}
+              <div className="sheet-extras-checks flex min-w-0 flex-row items-center gap-3">{sheetEnterChecks}</div>
             </div>
           </div>
           </>}
