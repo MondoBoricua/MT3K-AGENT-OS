@@ -9,6 +9,7 @@ const routes = new Map([
   ["GET /api/status", "read"],
   ["GET /api/agents", "read"],
   ["GET /api/pane", "read"],
+  ["GET /api/chat", "read"],
   ["GET /api/pane-explain", "read"],
   ["GET /api/pane-stream", "read"],
   ["GET /api/pane-live", "read"],
