@@ -641,6 +641,7 @@ export default function TerminalViewer({ agent, activePane, herdrLive, canType, 
           </div>
           <div className="sheet-nav flex shrink-0 items-center gap-1">
             {showLiveFit && <LiveFitButton active={liveFit.active} disabled={live.state.status === "connecting"} onToggle={liveFit.toggle} />}
+            {chat.toggle}
             <button onClick={sheet.onExit}
               className="rounded-lg border border-ink-line px-2.5 py-1 font-mono text-[11px] text-white/55 transition hover:text-white">
               {sheet.hasMultiplePanes ? "← sesiones" : "✕ salir"}
@@ -688,12 +689,13 @@ export default function TerminalViewer({ agent, activePane, herdrLive, canType, 
             <span className="min-w-0 flex-1 truncate">{activePane.name || activePane.label || agent.name}</span>
             <span className="text-white/75">{statusLabel(paneStatus(activePane))}</span>
             {showLiveFit && <LiveFitButton active={liveFit.active} disabled={live.state.status === "connecting"} onToggle={liveFit.toggle} />}
+            {chat.toggle}
           </header>
         )}
 
         {/* sanitized HTML: ansiToHtml escapes all text; spans carry only numeric-derived colors */}
         {chat.view}
-        <div ref={previewRef} className="glass-well relative my-1 flex min-h-0 flex-1 flex-col overflow-hidden" style={chat.active ? { display: "none" } : renderer === "xterm" ? { fontSize: termFont, lineHeight: 1 } : undefined}>
+        <div ref={previewRef} className="glass-well relative mt-1 flex min-h-0 flex-1 flex-col overflow-hidden sm:mb-1" style={chat.active ? { display: "none" } : renderer === "xterm" ? { fontSize: termFont, lineHeight: 1 } : undefined}>
           {showLiveFallback && (
             <div role="status" aria-live="polite" className="flex shrink-0 items-center justify-between gap-2 border-b border-amber-400/20 bg-amber-400/10 px-3 py-1 font-mono text-[11px] text-amber-200/90">
               <span>en vivo no disponible</span>

@@ -368,6 +368,7 @@ function TerminalPaneTile({ slotNumber, session, focused, tickMs, onFocus, onExp
             ↓ <span className="sr-only">al final</span>
           </button>}
           {showLiveFit && <LiveFitButton active={liveFit.active} disabled={live.state.status === "connecting"} onToggle={liveFit.toggle} compact />}
+          {chat.toggle}
           <span title={pane.statusRule || statusLabel(st)} className={`rounded-full border px-2 py-0.5 font-mono text-[11px] ${TONE_CLS[tone]}`}>
             <span className="pane-state">{statusLabel(st)}</span>
             <span aria-hidden className="pane-symbol">{statusLabel(st).split(" ")[0]}</span>
