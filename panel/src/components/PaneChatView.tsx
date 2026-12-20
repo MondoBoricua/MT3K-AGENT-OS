@@ -39,18 +39,30 @@ function ChatView({ feed, pending, working }: { feed: Feed; pending: string[]; w
         setScrolledUp(!follow.current);
       }}>
       {!feed.items.length && !pending.length && <p>Aún no hay mensajes.</p>}
-      {feed.items.map(({ role, tools, text }, i) => {
+      {feed.items.map(({ role, tools, calls, resultBytes, text }, i) => {
         if (tools) {
+          const omitted = calls ? tools.reduce((sum, [, count]) => sum + count, 0) - calls.length : 0;
           const running = working && i === feed.items.length - 1;
-          return <details key={i} className="max-w-[72ch] rounded-lg border border-ink-line px-3 py-1.5 text-xs text-[var(--muted)]">
+          return <details key={i} open={running || undefined} className="max-w-[72ch] rounded-lg border border-ink-line px-3 py-1.5 text-xs text-[var(--muted)]">
             <summary className="cursor-pointer">
               <span aria-hidden className={running ? "text-[var(--warning)]" : "text-[var(--success)]"}>{running ? "◌" : "✓"}</span>
               {" ⚙ "}{toolSummary(tools)} · {running ? "en curso" : "terminado"}
             </summary>
             <ul className="space-y-1 py-1 pl-4 font-mono">
-              {tools.map(([name, count]) => <li key={name}><strong>{name}</strong> ×{count}</li>)}
+              {calls ? calls.map(({ name, detail, command }, index) =>
+                <li key={index} className="flex min-w-0 items-baseline gap-2">
+                  <span aria-hidden className={running && index === calls.length - 1 ? "text-[var(--warning)]" : "text-[var(--success)]"}>
+                    {running && index === calls.length - 1 ? "◌" : "✓"}
+                  </span>
+                  <span aria-hidden>⚙</span><strong className="shrink-0">{name}</strong>
+                  {detail && (command
+                    ? <code className="pane-chat-code truncate" title={detail}>{detail}</code>
+                    : <span className="truncate" title={detail}>{detail}</span>)}
+                </li>) : tools.map(([name, count]) => <li key={name}><strong>{name}</strong> ×{count}</li>)}
             </ul>
-            <p className="pl-4">argumentos ocultos</p>
+            {omitted > 0 && <p className="pl-4">{omitted} llamadas más</p>}
+            {Boolean(resultBytes) && <p className="pl-4">{resultBytes} bytes de resultados</p>}
+            {!calls && <p className="pl-4">argumentos ocultos</p>}
           </details>;
         }
         const user = role === "user";

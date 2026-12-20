@@ -101,7 +101,7 @@ import { gitRefs } from "./lib/git-refs.mjs";
 import { createKillTombstones } from "./lib/kill-tombstones.mjs";
 import { createLedgerStore } from "./lib/ledger-store.mjs";
 import { tmuxProcess, hcProcess, h9Process } from "./lib/chat-process.mjs";
-import { createPaneReader } from "./lib/pane-chat.mjs";
+import { createPaneReader, restrictPaneChat } from "./lib/pane-chat.mjs";
 import { findHc, isHerdrId as isHcId } from "./lib/herdr.mjs";
 import { isHerdr9Id } from "./lib/herdr9.mjs";
 import { KITTY_FILTER_MODE } from "./lib/kitty-filter.mjs";
@@ -1769,7 +1769,7 @@ async function api(req, res, path) {
       if (!check.ok) return sendJSON(res, 400, {ok:false,err:check.err});
     }
     res.setHeader("Cache-Control", "no-store");
-    return sendJSON(res, 200, await readPaneChat(id, q.get("after")));
+    return sendJSON(res, 200, await readPaneChat(id, q.get("after"), canManageDevices(req.auth) && q.get("detail") !== "0"));
   }
 
   if (path === "/api/pane") {
@@ -3377,6 +3377,8 @@ async function proxyToHost(req, res, path, hostId) {
     }
   }
 
+  const hideChatDetails = path === "/api/chat" && req.method === "GET" && !canManageDevices(req.auth);
+  if (hideChatDetails) u.searchParams.set("detail", "0");
   const target = `${baseUrl}${path}${u.searchParams.size ? `?${u.searchParams}` : ""}`;
   // uploads can be 500MB over Wi-Fi — give them 10 min instead of the usual 2
   const isLongUpload = path === "/api/upload" || path === "/api/fs/upload";
@@ -3388,6 +3390,10 @@ async function proxyToHost(req, res, path, hostId) {
   if (req.method === "POST") init.body = await rawBody(req);
   let r;
   try { r = await fetch(target, init); } catch { return sendJSON(res, 502, { ok: false, err: `${hostId} no responde` }); }
+  if (hideChatDetails) {
+    try { return sendJSON(res, r.status, restrictPaneChat(await r.json(), false)); }
+    catch { return sendJSON(res, 502, { ok: false, err: "Respuesta de chat inválida" }); }
+  }
   if ((r.headers.get("content-type") || "").includes("text/event-stream")) {
     res.writeHead(r.status, { "content-type": "text/event-stream", "cache-control": "no-cache", connection: "keep-alive", "access-control-allow-origin": "*" });
     const reader = r.body.getReader();

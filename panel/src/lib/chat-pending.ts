@@ -1,5 +1,6 @@
+type ToolCall = { name: string; detail?: string; command?: boolean };
 type Counts = [string, number][];
-export type Item = { role: "assistant" | "user" | "tool" | "result"; text: string; name?: string; tools?: Counts };
+export type Item = { role: "assistant" | "user" | "tool" | "result"; text: string; name?: string; tools?: Counts; calls?: ToolCall[]; resultBytes?: number };
 export function reconcile(pending: string[], items: Item[]) {
   const next = [...pending];
   for (const item of items) {
@@ -41,7 +42,16 @@ export function parseHistory(value: unknown): History | null {
         const safe = /^[a-zA-Z0-9_.:-]{1,80}$/.test(pair[0]) && !/sk-|bearer/i.test(pair[0]);
         counts.push([safe ? pair[0] : "Herramienta", pair[1]]);
       }
-      result.items.push({role:"tool", text:"", tools:counts});
+      const calls: ToolCall[] = [];
+      if (Array.isArray(item.calls)) {
+        for (const call of item.calls.slice(0, 100)) {
+          if (!call || typeof call.name !== "string" || !/^[a-zA-Z0-9_.:-]{1,80}$/.test(call.name) || /sk-|bearer/i.test(call.name)) continue;
+          const detail = typeof call.detail === "string" ? Array.from(call.detail).slice(0, 160).join("") : undefined;
+          calls.push({ name: call.name, detail, command: call.command === true });
+        }
+      }
+      const resultBytes = Number.isSafeInteger(item.resultBytes) && item.resultBytes > 0 ? Number(item.resultBytes) : 0;
+      result.items.push({role:"tool", text:"", tools:counts, ...(calls.length && {calls}), ...(resultBytes && {resultBytes})});
     } else {
       result.items.push({role:item.role, text:item.text.slice(0,12000), name:item.name?.slice(0,80)});
     }
@@ -64,7 +74,9 @@ export function mergeHistory(previous: Item[], incoming: Item[]): Item[] {
         const label = totals.size >= 32 && !totals.has(name) ? "Otras" : name;
         totals.set(label, (totals.get(label) ?? 0) + count);
       }
-      items[items.length - 1] = {...last, tools:[...totals]};
+      const calls = [...last.calls ?? [], ...item.calls ?? []].slice(-100);
+      const resultBytes = (last.resultBytes ?? 0) + (item.resultBytes ?? 0);
+      items[items.length - 1] = {...last, tools:[...totals], ...(calls.length && {calls}), ...(resultBytes && {resultBytes})};
     } else items.push(item);
   }
   return items.slice(-100);
