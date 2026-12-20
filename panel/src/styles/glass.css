@@ -151,8 +151,8 @@ html[data-glass="off"] :is(.glass, .glass-chrome, .glass-pop, .surface) { -webki
 .nav-item[aria-current="page"] {
   color: white;
   border-color: oklch(100% 0 0 / 0.12);
-  background: linear-gradient(120deg, oklch(62% 0.23 25 / 0.32), oklch(62% 0.23 25 / 0.08) 60%, oklch(100% 0 0 / 0.04));
-  box-shadow: inset 0 1px 0 oklch(100% 0 0 / 0.14), 0 10px 24px -16px oklch(62% 0.23 25 / 0.9);
+  background: linear-gradient(120deg, var(--nav-accent, oklch(62% 0.23 25 / 0.32)), var(--nav-accent-faint, oklch(62% 0.23 25 / 0.08)) 60%, oklch(100% 0 0 / 0.04));
+  box-shadow: inset 0 1px 0 oklch(100% 0 0 / 0.14), 0 10px 24px -16px var(--nav-accent-shadow, oklch(62% 0.23 25 / 0.9));
 }
 
 /* sidebar nav: one column; two compact columns on short screens so the agent list keeps its room */
@@ -175,7 +175,7 @@ html[data-glass="off"] :is(.glass, .glass-chrome, .glass-pop, .surface) { -webki
     --_tint: var(--glass-tint-pop); --_blur: var(--glass-blur-chrome);
   }
   .dock > button { display: grid; place-items: center; width: 52px; height: 44px; border-radius: 999px; color: oklch(100% 0 0 / 0.55); transition: background-color var(--dur-fast) ease, color var(--dur-fast) ease; }
-  .dock > button[aria-current="page"] { color: white; background: linear-gradient(140deg, oklch(62% 0.23 25 / 0.55), oklch(62% 0.23 25 / 0.2)); box-shadow: inset 0 1px 0 oklch(100% 0 0 / 0.2); }
+  .dock > button[aria-current="page"] { color: white; background: linear-gradient(140deg, var(--dock-accent, oklch(62% 0.23 25 / 0.55)), var(--dock-accent-faint, oklch(62% 0.23 25 / 0.2))); box-shadow: inset 0 1px 0 oklch(100% 0 0 / 0.2); }
   .has-dock { padding-bottom: calc(72px + env(safe-area-inset-bottom)); }
 }
 
@@ -231,19 +231,19 @@ html[data-glass="full"]:is([data-fleet="working"], [data-fleet="blocked"]) .bran
 .space-session-nested[data-nest-depth="2"]::before,
 .space-session-nested[data-nest-depth="2"]::after { left: 24px; }
 .space-selected {
-  background: linear-gradient(115deg, #ff59632b, #ffffff0d);
-  box-shadow: inset 3px 0 #ff626d, inset 0 1px #ffffff14;
-  border-color: #ff9ca347;
+  background: linear-gradient(115deg, var(--session-accent-tint, #ff59632b), #ffffff0d);
+  box-shadow: inset 3px 0 var(--session-accent-line, #ff626d), inset 0 1px #ffffff14;
+  border-color: var(--session-accent-border, #ff9ca347);
 }
 .space-compose { margin-bottom: max(8px, env(safe-area-inset-bottom)); }
 .space-drawer .space-panel, .terminal-sheet .glass-solid, .session-picker.glass-solid {
-  --_tint: oklch(19% 0.02 270);
+  --_tint: var(--sheet-tint, oklch(19% 0.02 270));
   -webkit-backdrop-filter: none;
   backdrop-filter: none;
 }
 .agent-send {
   color: white;
-  background: linear-gradient(#d33746, #ad182b);
+  background: var(--send-background, linear-gradient(#d33746, #ad182b));
   box-shadow: inset 0 1px #ffffff50;
   border-radius: 14px;
 }
@@ -253,9 +253,9 @@ html[data-glass="full"]:is([data-fleet="working"], [data-fleet="blocked"]) .bran
 /* Separate the controls from the grid. The well and gutters stay opaque. */
 .mosaic {
   background:
-    radial-gradient(65% 100px at 80% 0%, #93253c80, transparent),
+    radial-gradient(65% 100px at 80% 0%, var(--session-accent-tint, #93253c80), transparent),
     radial-gradient(65% 110px at 18% 100%, #415bad80, transparent),
-    #10111c;
+    var(--mosaic-background, #10111c);
 }
 .mosaic .mosaic-band, .mosaic > footer {
   margin: 7px clamp(6px, 1vw, 16px);

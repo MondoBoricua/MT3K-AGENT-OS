@@ -121,3 +121,24 @@ html[data-theme="navy"] .text-accent { color: var(--accent-bright); }
 html:is([data-theme="graphite"], [data-theme="navy"]) .glass-solid {
   --glass-tint-pop: var(--ink-850);
 }
+
+
+html:is([data-theme="graphite"], [data-theme="navy"]) {
+  --nav-accent: color-mix(in oklch, var(--accent) 26%, transparent);
+  --nav-accent-faint: color-mix(in oklch, var(--accent) 8%, transparent);
+  --nav-accent-shadow: color-mix(in oklch, var(--accent) 70%, transparent);
+  --dock-accent: color-mix(in oklch, var(--accent) 36%, transparent);
+  --dock-accent-faint: var(--nav-accent-faint);
+  --session-accent-tint: var(--nav-accent-faint);
+  --session-accent-line: var(--accent);
+  --session-accent-border: var(--nav-accent);
+  --send-background: linear-gradient(
+    color-mix(in oklch, var(--accent) 30%, var(--ink-850)),
+    color-mix(in oklch, var(--accent) 15%, var(--ink-850))
+  );
+  --mosaic-background: var(--ink-900);
+  --sheet-tint: var(--ink-850);
+  --room-text: var(--text);
+  --room-warning: var(--warning);
+  --room-info: var(--info);
+}
