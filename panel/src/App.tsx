@@ -28,6 +28,7 @@ function PageLoading() {
   );
 }
 import AgentTerminalSheet from "./components/AgentTerminalSheet";
+import { forgetSession, readSession, rememberSession, sessionStillOpen, RESTORE_WINDOW_MS } from "./lib/last-session";
 import Mosaic from "./components/Mosaic";
 import AgentLogo from "./components/AgentLogo";
 import { MOSAIC_QUERY, useMediaQuery } from "./lib/use-media-query";
@@ -336,6 +337,19 @@ export default function App() {
   };
   const expandFromMosaic = (a: AgentRow, paneId: string) => { setMosaicOpen(false); setSheetInitialPane(null); setSheetInitialPaneId(paneId); setSheetAgentId(agentKey(a)); };
   const localChatAgents = useMemo(() => availableLocalChatAgents(agents), [agents]);
+  // Reopening the panel lands on the session that was on screen last time. It is tried while the agent
+  // lists arrive (federated hosts answer later) and dropped once the user opens anything or the wait is over.
+  const restore = useRef({ pending: true, since: Date.now() });
+  useEffect(() => {
+    if (!restore.current.pending) return;
+    if (sheetAgentId || Date.now() - restore.current.since > RESTORE_WINDOW_MS) { restore.current.pending = false; return; }
+    const saved = readSession();
+    if (!saved) { restore.current.pending = false; return; }
+    const lists = agents.map((a) => ({ key: agentKey(a), panes: (a.panes ?? []).map((p) => p.paneId) }));
+    if (!sessionStillOpen(saved, lists)) return;
+    restore.current.pending = false;
+    setSheetInitialPane(null); setSheetInitialPaneId(saved.pane); setSheetAgentId(saved.agent);
+  }, [agents, sheetAgentId]);
   // terminal links (file paths, local branches) → Files page at that path; closes the overlays on top
   const openInFiles = useCallback((path: string, host?: string) => {
     setFilesRequest({ path, host, nonce: Date.now() });
@@ -550,7 +564,7 @@ export default function App() {
       )}
 
       {/* shared terminal/compose sheet — opened from Agents View or the sidebar quick-access list */}
-      <AgentTerminalSheet agent={sheetAgent} initialPaneId={sheetInitialPaneId} initialPane={sheetInitialPane} chatAgents={localChatAgents} onSwitchAgent={switchSheetAgent} projects={manifest?.projects ?? []} focusProjectId={focus?.id} focusPath={focus?.path} onClose={() => { setSheetAgentId(null); setSheetInitialPaneId(undefined); setSheetInitialPane(null); }} onToast={pushToast} onOpenPath={openInFiles} onActivePaneChange={(id) => { sheetActivePane.current = id; }} herdrLive={herdrLive} canType={canType} />
+      <AgentTerminalSheet agent={sheetAgent} initialPaneId={sheetInitialPaneId} initialPane={sheetInitialPane} chatAgents={localChatAgents} onSwitchAgent={switchSheetAgent} projects={manifest?.projects ?? []} focusProjectId={focus?.id} focusPath={focus?.path} onClose={() => { forgetSession(); setSheetAgentId(null); setSheetInitialPaneId(undefined); setSheetInitialPane(null); }} onToast={pushToast} onOpenPath={openInFiles} onActivePaneChange={(id) => { sheetActivePane.current = id; if (id && sheetRef.current.agentId) rememberSession({ agent: sheetRef.current.agentId, pane: id }); }} herdrLive={herdrLive} canType={canType} />
 
       <Mosaic open={mosaicOpen && canMosaic} sessions={viewSessions} onClose={() => setMosaicOpen(false)} onExpand={expandFromMosaic} onToast={pushToast} onOpenPath={openInFiles} herdrLive={herdrLive} canType={canType} />
 
