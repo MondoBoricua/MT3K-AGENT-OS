@@ -49,9 +49,9 @@ export const isDeviceToken = (t: string = getToken()) => t.startsWith("mt3k_dev_
 export const authHeaders = (): Record<string, string> => (getToken() ? { authorization: `Bearer ${getToken()}` } : {});
 const notifyUnauthorized = (r: Response) => { if (r.status === 401) window.dispatchEvent(new Event("mt3k:unauthorized")); };
 
-async function jget<T>(url: string): Promise<T | null> {
+async function jget<T>(url: string, signal?: AbortSignal): Promise<T | null> {
   try {
-    const r = await fetch(url, { headers: authHeaders() });
+    const r = await fetch(url, { headers: authHeaders(), signal });
     if (!r.ok) { notifyUnauthorized(r); return null; }
     return (await r.json()) as T;
   } catch {
@@ -69,7 +69,7 @@ async function jpost<T>(url: string, body: unknown): Promise<T | null> {
 }
 
 export const getSkills = () => jget<{ skills: SkillRow[] }>("/api/skills");
-export const getAgents = () => jget<{ agents: AgentRow[]; herdrLive?: boolean }>("/api/agents");
+export const getAgents = (signal?: AbortSignal) => jget<{ agents: AgentRow[]; herdrLive?: boolean }>("/api/agents", signal);
 // `days` = only the newest N daily logs (the full history is over a megabyte); an older server ignores it and sends all
 export const getLogs = (days?: number) => jget<{ logs: LogEntry[] }>(`/api/logs${days ? `?days=${days}` : ""}`);
 // quota per agent account on this host; `fresh` asks the server to measure again (it keeps a floor between runs)

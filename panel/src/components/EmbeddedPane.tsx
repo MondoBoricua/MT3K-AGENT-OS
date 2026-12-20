@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { agentKey, getAgents } from "../lib/api";
 import { isAcpPane } from "../lib/acp-chat";
-import type { EmbedQuery } from "../lib/embed-query";
+import { findEmbeddedAgent, type EmbedQuery } from "../lib/embed-query";
 import ChatView from "./ChatView";
 import TerminalViewer from "./TerminalViewer";
 
@@ -15,21 +15,34 @@ export default function EmbeddedPane({ query, canType, onToast }: Props) {
   const [snapshot, setSnapshot] = useState<Awaited<ReturnType<typeof getAgents>>>(null);
 
   useEffect(() => {
-    let cancelled = false;
-    let timer: ReturnType<typeof setTimeout>;
+    let request: AbortController | undefined;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const stop = () => {
+      clearTimeout(timer);
+      request?.abort();
+    };
     const poll = async () => {
-      const next = await getAgents();
-      if (cancelled) return;
+      if (document.hidden) return;
+      const controller = new AbortController();
+      request = controller;
+      const next = await getAgents(controller.signal);
+      if (controller.signal.aborted || document.hidden) return;
       if (next) setSnapshot(next);
       timer = setTimeout(poll, 3000);
     };
+    const onVisibilityChange = () => {
+      stop();
+      void poll();
+    };
+    document.addEventListener("visibilitychange", onVisibilityChange);
     void poll();
-    return () => { cancelled = true; clearTimeout(timer); };
+    return () => {
+      document.removeEventListener("visibilitychange", onVisibilityChange);
+      stop();
+    };
   }, []);
 
-  const agent = snapshot?.agents.find((row) =>
-    (row.host || null) === query.host && row.panes?.some((pane) => pane.paneId === query.paneId),
-  );
+  const agent = snapshot && findEmbeddedAgent(snapshot.agents, query);
   const pane = agent?.panes?.find((entry) => entry.paneId === query.paneId);
   if (agent && pane) {
     const key = JSON.stringify([agentKey(agent), pane.paneId]);
@@ -42,7 +55,7 @@ export default function EmbeddedPane({ query, canType, onToast }: Props) {
   return (
     <main className="grid min-w-0 flex-1 place-items-center p-4 text-center font-mono text-sm text-white/75" role="status">
       {!query.paneId ? "Falta el identificador de la terminal."
-        : snapshot ? "Esta terminal no está disponible." : "Cargando terminal…"}
+        : snapshot ? "Esta terminal no está disponible. Si está en otra máquina, añade host=<id> a la dirección." : "Cargando terminal…"}
     </main>
   );
 }
