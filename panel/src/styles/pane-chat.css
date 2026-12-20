@@ -55,7 +55,7 @@
 .chat-call summary :is(code,strong), .chat-call-label strong, .chat-call > div p { min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 .chat-call summary strong { flex-shrink: 0; max-width: 45%; }
 .chat-call > div { margin: 4px 0 4px 16px; }
-.chat-working { align-self: flex-end; display: flex; align-items: center; gap: 6px; padding: 2px 8px; margin: 4px calc(max(12px, (100% - var(--chat-width)) / 2) + 72px) 8px 12px; border: 1px solid var(--ink-line); border-radius: 99px; color: var(--muted); font-size: 12px; }
+.chat-working { align-self: flex-end; display: flex; align-items: center; gap: 6px; padding: 2px 8px; margin: 4px max(12px, calc((100% - var(--chat-width)) / 2)) 8px 12px; border: 1px solid var(--ink-line); border-radius: 99px; color: var(--muted); font-size: 12px; }
 .chat-working .chat-dot { width: 10px; height: 10px; }
 .chat-jump { position: absolute; bottom: 4px; left: 50%; transform: translateX(-50%); display: grid; place-items: center; width: 32px; height: 32px; background: var(--ink-800); border: 1px solid var(--ink-line); border-radius: 50%; }
 .chat-dock { flex: none; width: calc(100% - 24px); max-width: var(--chat-width); margin: 0 auto 8px; position: relative; }
@@ -63,10 +63,10 @@
 .chat-dock button[aria-controls="terminal-sheet-composer"] { position: relative; top: 7px; z-index: 1; min-height: 14px; height: 14px; color: var(--muted); }
 .chat-controls { padding-inline: 0 !important; overflow-y: auto; max-height: 45dvh; }
 .pane-chat-composer { background: var(--ink-850); border: 1px solid var(--ink-line); border-radius: 4px; }
-/* The pet stands on the composer's top right corner: idle, typing while the agent works, upset when it waits on a dialog.
+/* The pet stands on the composer's top edge, left of the working pill: idle, typing while the agent works, upset when it waits on a dialog.
    It hangs from the fold-handle row because the controls below scroll and would clip it. */
 .chat-dock:has(.pane-chat-composer) > div:first-child:has([aria-controls="terminal-sheet-composer"]) { position: relative; }
-.chat-dock:has(.pane-chat-composer) > div:first-child:has([aria-controls="terminal-sheet-composer"])::after { content: ""; position: absolute; right: 14px; bottom: 0; width: 58px; height: 74px; background: url(/sprites/pet-idle.webp) 0 0 / 348px 74px no-repeat; pointer-events: none; z-index: 2; }
+.chat-dock:has(.pane-chat-composer) > div:first-child:has([aria-controls="terminal-sheet-composer"])::after { content: ""; position: absolute; right: 116px; bottom: 0; width: 58px; height: 74px; background: url(/sprites/pet-idle.webp) 0 0 / 348px 74px no-repeat; pointer-events: none; z-index: 2; }
 .chat-dock:has(.pane-chat-composer[data-pet=typing]) > div:first-child::after { background-image: url(/sprites/pet-typing.webp); }
 .chat-dock:has(.pane-chat-composer[data-pet=failed]) > div:first-child::after { background-image: url(/sprites/pet-failed.webp); }
 @media (prefers-reduced-motion: no-preference) {
