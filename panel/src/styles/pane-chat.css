@@ -167,3 +167,14 @@
 .pane-chat-user.chat-queued { padding-left: 16px; border: 1px dashed color-mix(in srgb, var(--accent-bright) 70%, transparent); border-radius: 14px; background: transparent; }
 .pane-chat-user.chat-queued::before { content: none; }
 .chat-queued-note { display: block; margin: 2px 2px 6px 0; color: var(--muted); font-size: 12px; text-align: right; }
+/* "@" file picker: a short list right above the field. */
+.chat-mention { max-height: 30dvh; overflow-y: auto; margin: 0 8px; padding: 4px; border: 1px solid var(--ink-line); border-radius: 4px; background: var(--ink-800); list-style: none; }
+.chat-mention button { display: flex; gap: 8px; width: 100%; min-height: 36px; align-items: center; padding: 4px 8px; border-radius: 2px; color: var(--text); font: inherit; font-size: 13.5px; text-align: left; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.chat-mention button > span { color: var(--muted); }
+.chat-mention [aria-selected="true"] button, .chat-mention button:hover { background: color-mix(in srgb, var(--accent) 22%, transparent); }
+/* Usage of the agent's account: one slim line that never wraps. */
+.chat-usage { display: flex; flex: none; flex-wrap: nowrap; justify-content: flex-end; gap: 12px; overflow: hidden; padding: 4px 12px 0; color: var(--muted); font-family: ui-monospace, monospace; font-size: 11px; line-height: 16px; }
+.chat-usage-meter { display: inline-flex; flex: none; align-items: center; gap: 5px; }
+.chat-usage-bar { width: 32px; height: 4px; border-radius: 2px; background: var(--ink-700); overflow: hidden; }
+.chat-usage-bar > span { display: block; height: 100%; }
+@media (max-width: 479px) { .chat-usage-name { max-width: 9ch; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; } }

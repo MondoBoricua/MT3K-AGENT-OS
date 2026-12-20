@@ -1,4 +1,6 @@
 import { ChatIcon } from "../lib/chat-icon";
+import { useChatMention } from "./ChatMention";
+import { ChatUsage } from "./ChatUsage";
 import { PaneSettingChips } from "./PaneSettingChips";
 import { CLAUDE_PANE_MODES, readClaudePaneMode, type ClaudePaneMode } from "../lib/claude-pane-mode";
 import { usePaneChat } from "./PaneChatView";
@@ -490,6 +492,8 @@ export default function TerminalViewer({ agent, activePane, herdrLive, canType, 
     autosizeNarrowCompose();
   }, [text]);
 
+  const chatFieldRef = useRef<HTMLTextAreaElement>(null);
+  const mention = useChatMention({ text, setText, field: chatFieldRef, cwd: activePane.cwd, host });
   const onComposeKeyDown = (e: KeyboardEvent<HTMLTextAreaElement>) => {
     if ((e.metaKey || e.ctrlKey) && e.key === "Enter") { e.preventDefault(); void send(); }
     else if (e.key === "Enter" && !e.shiftKey && !e.altKey && enterSends && !e.nativeEvent.isComposing) { e.preventDefault(); void send(); }
@@ -746,6 +750,7 @@ export default function TerminalViewer({ agent, activePane, herdrLive, canType, 
         )}
 
         {/* sanitized HTML: ansiToHtml escapes all text; spans carry only numeric-derived colors */}
+        {chat.active && <ChatUsage agentId={agent.id} />}
         {chat.view}
         <div ref={previewRef} className="glass-well relative mt-1 flex min-h-0 flex-1 flex-col overflow-hidden sm:mb-1" style={chat.active ? { display: "none" } : renderer === "xterm" ? { fontSize: termFont, lineHeight: 1 } : undefined}>
           {showLiveFallback && (
@@ -867,8 +872,9 @@ export default function TerminalViewer({ agent, activePane, herdrLive, canType, 
                   ? "Resuelve el diálogo en la terminal" : "El modo actual no se pudo verificar en la terminal"
               }>{chat.metadata.mode}</span>}
             </div>
-            <div className="chat-entry"><span aria-hidden>❯</span><textarea className="bg-transparent" value={text} onChange={e => setText(e.target.value)} onPaste={onComposePaste}
-              onKeyDown={onComposeKeyDown} rows={2}
+            {mention.menu}
+            <div className="chat-entry"><span aria-hidden>❯</span><textarea ref={chatFieldRef} className="bg-transparent" value={text} onChange={e => setText(e.target.value)} onPaste={onComposePaste}
+              onKeyDown={event => { if (!mention.onKeyDown(event)) onComposeKeyDown(event); }} onSelect={mention.track} rows={2}
               aria-label={`Mensaje a ${agent.name} en ${host ?? "local"}`}
               placeholder="Escribe un mensaje"
               /></div>
