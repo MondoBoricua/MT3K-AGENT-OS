@@ -16,6 +16,7 @@ const routes = new Map([
   ["GET /api/wait", "read"],
   ["POST /api/send", "run"],
   ["POST /api/key", "run"],
+  ["POST /api/pane-setting", "run"],
   ["POST /api/pane-live-input", "run"],
   ["POST /api/pane-live-resize", "run"],
   ["POST /api/prompt-wait", "run"],
