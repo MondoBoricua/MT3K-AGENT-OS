@@ -72,7 +72,7 @@ function usePaneProgress(id: string, host: string | undefined, enabled: boolean)
   return progress;
 }
 
-function ChatView({ feed, pending, sent, working, progress }: { feed: Feed; pending: string[]; sent: string[]; working: boolean; progress?: PaneProgress & { activity?: string[] } }) {
+function ChatView({ feed, pending, sent, working, progress, onSteer }: { feed: Feed; pending: string[]; sent: string[]; working: boolean; progress?: PaneProgress & { activity?: string[] }; onSteer?: () => void }) {
   const [activityOpen, setActivityOpen] = useState(false);
   const box = useRef<HTMLDivElement>(null);
   const [scrolledUp, setScrolledUp] = useState(false);
@@ -124,7 +124,8 @@ function ChatView({ feed, pending, sent, working, progress }: { feed: Feed; pend
       })}
       {pending.map((text,i) => <Fragment key={i}><div className="pane-chat-user chat-queued">
         {paneMarkdown(unwrapPaneMessage(text, true).text, copy)}
-      </div><small className="chat-queued-note">En cola</small></Fragment>)}
+      </div><small className="chat-queued-note">En cola{working && onSteer && i === 0 && <button type="button" className="chat-steer"
+        title="Enviar lo encolado ahora, sin esperar a que termine" onClick={onSteer}>↳ Steer</button>}</small></Fragment>)}
       </div>
     </div>
     {working && activityOpen && Boolean(progress?.activity?.length) && <pre id="chat-activity" className="chat-activity" aria-label="Lo que muestra la terminal">{progress?.activity?.join("\n")}</pre>}
@@ -136,7 +137,7 @@ function ChatView({ feed, pending, sent, working, progress }: { feed: Feed; pend
   </section>;
 }
 
-export function usePaneChat(id: string, host?: string, working = false) {
+export function usePaneChat(id: string, host?: string, working = false, onSteer?: () => void) {
   const key = "mt3k.chat." + JSON.stringify([host,id]);
   const [selected, select] = useState("");
   const [feed, setFeed] = useState<Feed & { key: string }>();
@@ -234,6 +235,6 @@ export function usePaneChat(id: string, host?: string, working = false) {
     </button>
     {wanted && !active && <span className="sr-only" role="status">{status || "Cargando chat…"}</span>}
   </>;
-  const view = readyFeed && <ChatView feed={readyFeed} pending={pending} sent={sent} working={working} progress={progress} />;
+  const view = readyFeed && <ChatView feed={readyFeed} pending={pending} sent={sent} working={working} progress={progress} onSteer={onSteer} />;
   return { active, toggle, view, metadata: readyFeed };
 }

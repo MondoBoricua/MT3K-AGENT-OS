@@ -217,7 +217,8 @@ export default function TerminalViewer({ agent, activePane, herdrLive, canType, 
     return () => clearTimeout(timer);
   }, [sentTo, paneWorking]);
   const working = paneWorking || sentTo?.pane === paneToWatch;
-  const chat = usePaneChat(paneToWatch, host, working);
+  // "Steer" on a queued bubble is the same chord as "Send now": Claude Code delivers what is queued at once.
+  const chat = usePaneChat(paneToWatch, host, working, agent.id === "claude" && canType ? () => key("SendNow") : undefined);
   const paneState = paneStatus(activePane);
   const canSelectMode = chat.active && canType && agent.id === "claude" && paneState === "idle";
   const modeTarget = JSON.stringify([host, paneToWatch]);
