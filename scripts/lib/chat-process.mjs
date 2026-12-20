@@ -4,8 +4,8 @@ import { basename } from "node:path";
 import { readFile } from "node:fs/promises";
 
 const execute = promisify(execFile);
-export async function command(bin, args) {
-  return (await execute(bin, args, { timeout: 2500, maxBuffer: 2 ** 20,
+export async function command(bin, args, timeout = 2500) {
+  return (await execute(bin, args, { timeout, killSignal: "SIGKILL", maxBuffer: 2 ** 20,
     env: { ...process.env, LC_ALL: "C" } })).stdout;
 }
 

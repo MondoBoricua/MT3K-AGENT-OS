@@ -433,62 +433,82 @@ const hcPanes = createHerdrPanes({ enabled: process.env.MT3K_HERDR !== "0", colo
   agentMatchers: () => effectiveAgentDefs.map(({ id, proc }) => ({ id, proc: strongProcNames(proc) })).filter((m) => m.proc.length) });
 const herdr9Panes = createHerdr9Panes({ enabled: process.env.MT3K_HERDR !== "0" && process.env.MT3K_HERDR9 !== "0", color: herdrColor, tildify });
 const herdrPanes = createHerdrMulti({ hcPanes, h9Panes: herdr9Panes });
-async function lookupChatProcess(id, hcDetail) {
+async function lookupChatProcess(id, hcDetail, deadline) {
   if (isHerdrId(id)) {
     if (!hcDetail && !(await herdrPanes.has(id))) return null;
     if (isHerdr9Id(id)) return h9Process(await herdr9Panes.herdr9()?.processInfo(id));
     const detail = hcDetail ?? await getSettingHcDetail(id);
-    return detail.address === id.slice(3) && detail.state === "live" ? hcProcess(detail) : null;
+    if (detail.address !== id.slice(3) || detail.state !== "live") return null;
+    return deadline ? hcProcess(detail, async () => null) : hcProcess(detail);
   }
-  const pane = await run(TMUX_BIN, ["display-message", "-p", "-t", id,
-    PANE_KEY_FMT+"|#{pane_pid}|#{pane_tty}|#{pane_current_path}"], ROOT, 5000);
+  const args = ["display-message", "-p", "-t", id, PANE_KEY_FMT+"|#{pane_pid}|#{pane_tty}|#{pane_current_path}"];
+  if (deadline) {
+    const row = (await settingCommand(TMUX_BIN, args, deadline)).trimEnd();
+    return tmuxProcess(id, row, (bin, argv) => settingCommand(bin, argv, deadline));
+  }
+  const pane = await run(TMUX_BIN, args, ROOT, 5000);
   return pane.ok ? tmuxProcess(id,pane.out) : null;
 }
 const readPaneChat = createPaneReader(lookupChatProcess);
 
-async function getSettingHcDetail(id) {
-  const hc = findHc();
-  if (!hc) throw Error("Herdr no disponible");
-  return JSON.parse(await paneCommand(hc, ["get", id.slice(3)]));
+function settingCommand(bin, args, deadline) {
+  const remaining = deadline === undefined ? 2500 : Math.min(2500, deadline - Date.now());
+  if (remaining <= 0) throw Error("Se agotó el plazo del selector");
+  return paneCommand(bin, args, remaining);
 }
 
-async function readSettingScreen(id) {
+async function getSettingHcDetail(id, deadline) {
+  const hc = findHc();
+  if (!hc) throw Error("Herdr no disponible");
+  return JSON.parse(await settingCommand(hc, ["get", id.slice(3)], deadline));
+}
+
+async function readSettingScreen(id, deadline) {
   if (isHcId(id)) {
     const hc = findHc();
-    return hc ? paneCommand(hc, ["read", "--lines", "0", id.slice(3)]) : null;
+    return hc ? settingCommand(hc, ["read", "--lines", "0", id.slice(3)], deadline) : null;
   }
-  return paneCommand(TMUX_BIN, ["capture-pane", "-t", id, "-p"]);
+  return settingCommand(TMUX_BIN, ["capture-pane", "-t", id, "-p"], deadline);
 }
 
 const settingKeys = new Map([
   ["enter", "Enter"], ["esc", "Escape"], ["up", "Up"], ["down", "Down"],
-  ["left", "Left"], ["right", "Right"], ["s", "s"],
+  ["left", "Left"], ["right", "Right"], ["s", "s"], ["ctrl+u", "C-u"],
 ]);
+function normalizePaneSettingId(id) {
+  if (typeof id !== "string") return id;
+  return id.replace(/^(hc:t)0+(?=[a-z0-9]+$)/, "$1")
+    .replace(/^%0+(?=\d+$)/, "%")
+    .replace(/(:)0+(?=\d+\.\d+$)|([.])0+(?=\d+$)/g, "$1$2");
+}
+
 const paneSetting = createPaneSetting({
-  async inspect(id) {
-    const detail = isHcId(id) ? await getSettingHcDetail(id) : null;
-    const proc = await lookupChatProcess(id, detail);
+  normalizePaneId: normalizePaneSettingId,
+  async inspect(id, deadline) {
+    const detail = isHcId(id) ? await getSettingHcDetail(id, deadline) : null;
+    const proc = await lookupChatProcess(id, detail, deadline);
     if (!proc) return null;
     const status = detail ? mapStatus(detail.status) : readPaneWaitStatus(id)?.status;
-    return { ...proc, status, screen: status === "idle" ? await readSettingScreen(id) : null };
+    return { ...proc, status, screen: status === "idle" ? await readSettingScreen(id, deadline) : null };
   },
   read: readSettingScreen,
   async press(id, keys, identity, expected, deadline) {
     const joined = keys.join("");
     const opening = joined === "/model" || joined === "/effort";
     if (!opening && (keys.length !== 1 || !settingKeys.has(keys[0]))) return false;
-    const detail = isHcId(id) ? await getSettingHcDetail(id) : null;
-    const proc = await lookupChatProcess(id, detail);
+    if (["esc", "ctrl+u"].includes(keys[0]) && !expected) return false;
+    const detail = isHcId(id) ? await getSettingHcDetail(id, deadline) : null;
+    const proc = await lookupChatProcess(id, detail, deadline);
     if (!proc || proc.pid !== identity.pid || proc.name !== identity.name) return false;
-    if (opening && (detail ? mapStatus(detail.status) : readPaneWaitStatus(id)?.status) !== "idle") return false;
-    if (expected && !expected(await readSettingScreen(id))) return false;
+    if ((opening || keys[0] === "ctrl+u") && (detail ? mapStatus(detail.status) : readPaneWaitStatus(id)?.status) !== "idle") return false;
+    if (expected && !expected(await readSettingScreen(id, deadline))) return false;
     if (Date.now() >= deadline) return false;
     if (isHcId(id)) {
       const hc = findHc();
       if (!hc) return false;
-      await paneCommand(hc, ["keys", id.slice(3), ...(opening ? [...joined] : keys)]);
+      await settingCommand(hc, ["keys", id.slice(3), ...(opening ? [...joined] : keys)], deadline);
     } else {
-      await paneCommand(TMUX_BIN, ["send-keys", "-t", id, ...(opening ? ["-l", joined] : [settingKeys.get(keys[0])])]);
+      await settingCommand(TMUX_BIN, ["send-keys", "-t", id, ...(opening ? ["-l", joined] : [settingKeys.get(keys[0])])], deadline);
     }
     return true;
   },

@@ -4,6 +4,7 @@ const OPEN = {
 };
 const TIME_LIMIT_MS = 15000;
 const MAX_KEYS = 28;
+const LIST_COOLDOWN_MS = 2000;
 
 const screenLines = (screen) => String(screen ?? "")
   .replace(/\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)/g, "")
@@ -31,6 +32,16 @@ export function emptyPaneSettingPrompt(screen, name) {
   }
   return /^\s*›\s+(?:Ask Codex to do anything|Find and fix a bug in @filename|Improve documentation in @filename|Explain this codebase|Summarize recent commits)\s*$/.test(lines[index]) &&
     Boolean(codexFooter(lines)) && !lines.slice(Math.max(0, index - 7), index).some(line => /^\s*• Working\b/.test(line));
+}
+
+function exactCommandDraft(screen, name, command) {
+  const lines = screenLines(screen);
+  const prompt = lines.findLastIndex(line => /^\s*[❯›]/.test(line));
+  if (prompt < 0) return false;
+  const mark = name === "claude" ? "❯" : "›";
+  if (lines[prompt].trim().replace(/\s+/g, " ") !== `${mark} /${command}`) return false;
+  lines[prompt] = name === "claude" ? "❯" : "› Ask Codex to do anything";
+  return emptyPaneSettingPrompt(lines.join("\n"), name);
 }
 
 function slashSuggestion(screen, name, kind) {
@@ -100,59 +111,84 @@ class SettingFailure extends Error {}
 
 const nap = () => new Promise(resolve => setTimeout(resolve, 90));
 
-export function createPaneSetting({ inspect, read, press, now = Date.now, pause = nap }) {
+export function createPaneSetting({ inspect, read, press, now = Date.now, pause = nap, normalizePaneId = id => id }) {
   const active = new Set();
+  const listedUntil = new Map();
   const apply = async ({ paneId, kind, value } = {}) => {
     if (typeof paneId !== "string" || !paneId || !Object.hasOwn(OPEN, kind) ||
         typeof value !== "string" || !value || value.length > 100) return error("Ajuste inválido", 400);
+    paneId = normalizePaneId(paneId);
+    if (typeof paneId !== "string" || !paneId) return error("Panel inválido", 400);
     if (active.has(paneId)) return error("Ya hay un ajuste en curso en este panel");
+    if (value === "?") {
+      const time = now();
+      for (const [id, until] of listedUntil) if (until <= time) listedUntil.delete(id);
+      if (listedUntil.has(paneId)) return error("Espera dos segundos antes de volver a consultar", 429);
+      listedUntil.set(paneId, time + LIST_COOLDOWN_MS);
+    }
     active.add(paneId);
     const deadline = now() + TIME_LIMIT_MS;
+    const workDeadline = deadline - 2500;
     let steps = 0;
     let opened = false;
-    let committed = false;
+    let cleanupAttempted = false;
     let pane;
+    let stage;
+    let command;
     const tap = async (keys, expected) => {
-      if (now() >= deadline || steps + keys.length > MAX_KEYS) throw new SettingFailure("Se alcanzó el límite de navegación");
+      if (now() >= workDeadline || steps + keys.length > MAX_KEYS) throw new SettingFailure("Se alcanzó el límite de navegación");
       steps += keys.length;
-      if (!await press(paneId, keys, pane, expected, deadline)) throw new SettingFailure("No se pudo enviar una tecla al selector");
+      if (!await press(paneId, keys, pane, expected, workDeadline)) throw new SettingFailure("No se pudo enviar una tecla al selector");
     };
-    const poll = async (interpret, stopAt = deadline) => {
-      for (let i = 0; i < 5 && now() < stopAt; i++) {
-        const result = interpret(await read(paneId));
+    const poll = async (interpret, until = workDeadline) => {
+      for (let i = 0; i < 5 && now() < until; i++) {
+        const screen = await read(paneId, until);
+        if (now() >= until) break;
+        const result = interpret(screen);
         if (result) return result;
         if (i < 4) await pause();
       }
       return null;
     };
-    const dismiss = async () => {
-      const stopAt = now() + 5000;
-      if (!await press(paneId, ["esc"], pane, undefined, stopAt)) throw new SettingFailure("No se pudo cerrar el selector");
-      const returned = await poll(screen => {
-        if (emptyPaneSettingPrompt(screen, pane.name)) return "idle";
-        if (pane.name === "codex" && parsePicker(screen, "codex-model")) return "model";
-        return null;
-      }, stopAt);
-      if (returned === "model") {
-        if (!await press(paneId, ["esc"], pane, screen => parsePicker(screen, "codex-model"), stopAt)) throw new SettingFailure("No se pudo cerrar el selector de modelo");
-        if (!await poll(screen => emptyPaneSettingPrompt(screen, pane.name), stopAt)) throw new SettingFailure("La pantalla no volvió al prompt vacío");
-      } else if (!returned) {
-        await read(paneId);
-        throw new SettingFailure("La pantalla no volvió al prompt vacío");
+    const cleanupState = screen => {
+      if (emptyPaneSettingPrompt(screen, pane.name)) return "idle";
+      if (parsePicker(screen, stage)) return stage;
+      if (pane.name === "codex") {
+        if (parsePicker(screen, "codex-model")) return "codex-model";
+        if (parsePicker(screen, "codex-effort")) return "codex-effort";
       }
-      opened = false;
+      if (slashSuggestion(screen, pane.name, command)) return "suggestion";
+      if (exactCommandDraft(screen, pane.name, command)) return "draft";
+      return null;
+    };
+    const dismiss = async () => {
+      cleanupAttempted = true;
+      for (let attempt = 0; attempt < 2 && now() < deadline; attempt++) {
+        const state = cleanupState(await read(paneId, deadline));
+        if (state === "idle") { opened = false; return; }
+        if (!state || now() >= deadline) break;
+        const key = state === "draft" ? "ctrl+u" : "esc";
+        if (!await press(paneId, [key], pane, screen => cleanupState(screen) === state, deadline)) break;
+        const returned = await poll(screen => {
+          const next = cleanupState(screen);
+          return next && next !== state ? next : null;
+        }, deadline);
+        if (returned === "idle") { opened = false; return; }
+        if (returned !== "codex-model" && returned !== "draft") break;
+      }
+      throw new SettingFailure("La pantalla no volvió al prompt vacío");
     };
     try {
-      pane = await inspect(paneId);
+      pane = await inspect(paneId, workDeadline);
       if (!pane || !["claude", "codex"].includes(pane.name)) return error("No hay un agente compatible en primer plano");
       if (pane.status !== "idle") return error("La sesión no está inactiva");
       if (!emptyPaneSettingPrompt(pane.screen, pane.name)) return error("La pantalla no muestra un prompt vacío");
       const initialFooter = codexFooter(screenLines(pane.screen));
       const codex = pane.name === "codex";
-      let stage = codex ? "codex-model" : `claude-${kind}`;
-      opened = true;
-      const command = codex ? "model" : kind;
+      stage = codex ? "codex-model" : `claude-${kind}`;
+      command = codex ? "model" : kind;
       await tap(OPEN[command], screen => emptyPaneSettingPrompt(screen, pane.name));
+      opened = true;
       if (!await poll(screen => slashSuggestion(screen, pane.name, command))) {
         throw new SettingFailure("La pantalla no mostró la sugerencia del comando");
       }
@@ -182,7 +218,7 @@ export function createPaneSetting({ inspect, read, press, now = Date.now, pause 
         const targetModel = kind === "effort" ? picker.options[picker.current] : value;
         if (!targetModel) throw new SettingFailure("El selector no indicó el modelo actual");
         await move(targetModel);
-        const verifiedModel = parsePicker(await read(paneId), stage);
+        const verifiedModel = parsePicker(await read(paneId, workDeadline), stage);
         if (verifiedModel?.options[verifiedModel.selected] !== targetModel) throw new SettingFailure("La pantalla cambió antes de elegir el modelo");
         await tap(["enter"], screen => {
           const current = parsePicker(screen, "codex-model");
@@ -206,7 +242,7 @@ export function createPaneSetting({ inspect, read, press, now = Date.now, pause 
       if (!desired) throw new SettingFailure("El nuevo modelo no ofrece el esfuerzo actual");
       await move(desired);
       const expectedClaudeValue = picker.confirmations?.[picker.selected] ?? value;
-      const beforeCommit = await read(paneId);
+      const beforeCommit = await read(paneId, workDeadline);
       const verified = parsePicker(beforeCommit, stage);
       if (!verified || verified.options[verified.selected] !== desired) throw new SettingFailure("La pantalla cambió antes de confirmar");
       await tap(["s"], screen => {
@@ -214,7 +250,6 @@ export function createPaneSetting({ inspect, read, press, now = Date.now, pause 
         return current?.options[current.selected] === desired &&
           (stage !== "codex-effort" || matches(current.model, verified.model));
       });
-      committed = true;
       const confirmed = await poll(screen => {
         if (!emptyPaneSettingPrompt(screen, pane.name)) return false;
         if (codex) {
@@ -237,15 +272,24 @@ export function createPaneSetting({ inspect, read, press, now = Date.now, pause 
       if (!confirmed) throw new SettingFailure("La pantalla volvió sin una confirmación del cambio para esta sesión");
       return { ok: true, value };
     } catch (failure) {
+      const message = failure instanceof SettingFailure ? failure.message : "No se pudo verificar el estado del selector";
       if (opened) {
         try {
-          if (!committed || !emptyPaneSettingPrompt(await read(paneId), pane?.name)) await dismiss();
-        } catch { /* Keep the original bounded failure. */ }
+          if (!cleanupAttempted) await dismiss();
+          else throw new SettingFailure("No se pudo cerrar el selector");
+        } catch {
+          if (now() >= deadline) return error(`${message}. Se agotó el plazo antes de comprobar que el prompt quedó vacío`);
+          try {
+            const screen = await read(paneId, deadline);
+            if (exactCommandDraft(screen, pane.name, command)) return error(`${message}. Quedó el borrador /${command}`);
+          } catch { /* Preserve the original failure. */ }
+          return error(`${message}. No se pudo comprobar que el prompt quedó vacío`);
+        }
       }
-      return error(failure instanceof SettingFailure ? failure.message : "No se pudo verificar el estado del selector");
+      return error(message);
     } finally {
       active.delete(paneId);
     }
   };
-  return Object.assign(apply, { isActive: paneId => active.has(paneId) });
+  return Object.assign(apply, { isActive: paneId => active.has(normalizePaneId(paneId)) });
 }
