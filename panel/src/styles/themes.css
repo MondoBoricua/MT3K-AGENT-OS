@@ -1,10 +1,10 @@
 :root {
-  --ink-900: #06070c;
-  --ink-850: #0b0d14;
+  --ink-900: oklch(13% 0.012 270);
+  --ink-850: oklch(16% 0.015 270);
   --ink-800: oklch(19% 0.018 270);
-  --ink-700: #1b1f29;
-  --ink-line: #ffffff1a;
-  --accent: #f22a36;
+  --ink-700: oklch(24% 0.02 270);
+  --ink-line: oklch(100% 0 0 / 0.1);
+  --accent: oklch(62% 0.23 25);
   --accent-bright: oklch(68% 0.25 25);
   --text: oklch(95% 0.01 260);
   --muted: #a6afc0;
