@@ -225,7 +225,7 @@ export default function TerminalViewer({ agent, activePane, herdrLive, canType, 
   }, [modeTarget, canSelectMode, host, paneToWatch]);
 
   const changeMode = async (target: ClaudePaneMode) => {
-    if (!canSelectMode || !paneMode || modeChanging || settingBusy) return;
+    if (!canSelectMode || !paneMode || modeChanging || settingBusy || target === "bypass permissions on") return;
     setModeChanging(true);
     const stillIdle = () => modeGuard.current.target === modeTarget && modeGuard.current.enabled;
     const read = async () => {
@@ -852,6 +852,7 @@ export default function TerminalViewer({ agent, activePane, herdrLive, canType, 
               {paneMode && canSelectMode ? <select aria-label="Modo de permisos"
                 className="pane-chat-chip max-w-full" value={paneMode} disabled={modeChanging || settingBusy}
                 onChange={e => void changeMode(e.target.value as ClaudePaneMode)}>
+                {paneMode === "bypass permissions on" && <option value={paneMode} disabled>Omitir permisos (actual)</option>}
                 {CLAUDE_PANE_MODES.map(([value, label]) => <option key={value} value={value}>{label}</option>)}
               </select> : chat.metadata?.mode && <span className="pane-chat-chip" title={
                 working ? "La sesión está trabajando" : paneState === "blocked"

@@ -10,7 +10,14 @@ const codexHints = new Set([
 const ansi = /\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)|\x1b\[([0-?]*)([ -/]*)([@-~])/g;
 const separator = /^─{3,}\s*$/;
 const codexFooter = /^\s{2,}.+\s+·\s+\//;
-const claudeFooter = /^\s*[⏵⏸]+\s+(?:manual mode on|accept edits on|plan mode on|auto mode on)\b/;
+const claudeFooter = /^\s*[⏵⏸]+\s+(manual mode on|accept edits on|plan mode on|auto mode on|bypass permissions on)\b/;
+
+export function readClaudeFooterMode(footer) {
+  const lines = footer.filter(line => line.trim());
+  if (lines.length > 5 || lines.some(line => /enter to (?:confirm|select)|esc (?:to cancel|back)|to queue message/i.test(line))) return;
+  const modes = lines.flatMap(line => claudeFooter.exec(line)?.[1] ?? []);
+  return modes.length === 1 ? modes[0] : undefined;
+}
 
 function renderedRows(screen) {
   let dim = false, bold = false, reverse = false, foreground = "", background = "";

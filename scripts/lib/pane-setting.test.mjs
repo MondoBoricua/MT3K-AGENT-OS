@@ -1,3 +1,5 @@
+import { readFileSync } from "node:fs";
+
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { createPaneSetting } from "./pane-setting.mjs";
@@ -14,7 +16,7 @@ const claudeModel = (i) => `Select model\n${i === 0 ? "❯" : " "} 1. Fable ✔ 
 const codexModel = (i) => `Select Model and Effort\n${i === 0 ? "›" : " "} 1. GPT-A (current)  description\n${i === 1 ? "›" : " "} 2. GPT-B            description\nenter select · esc back`;
 const codexEffort = (model, i) => `Select Reasoning Level for ${model}\n${i === 0 ? "›" : " "} 1. Low (current)  description\n${i === 1 ? "›" : " "} 2. Medium         description\nenter default · s session · esc back`;
 
-function fixture(name, kind, { start, status = "idle", noPicker = false, noSuggestion = false, menuAbove = false, refuseStart = false, noConfirm = false, interruptCommit = false, expireInPicker = false } = {}) {
+function fixture(name, kind, { start, status = "idle", noPicker = false, noSuggestion = false, menuAbove = false, longMenu = false, refuseStart = false, noConfirm = false, interruptCommit = false, expireInPicker = false } = {}) {
   const codex = name === "codex";
   const idle = codex ? codexIdle() : claudeIdle;
   let screen = start ?? idle;
@@ -37,6 +39,7 @@ function fixture(name, kind, { start, status = "idle", noPicker = false, noSugge
       sent.push(keys.join(""));
       if (key === "/") {
         screen = noSuggestion ? claudeIdle.replace("❯ ", `❯ /${kind}`) : menuAbove ? "  ❯ /effort  Set the model's effort level\n    /code-review  Review the current diff\n────\n❯ /effort\n────\n  ⏵⏵ auto mode on" : slash(name, kind);
+        if (longMenu) screen += "\n" + Array.from({length: 25}, (_, i) => `    /skill-${i}   Skill description`).join("\n");
         level = "slash";
         return true;
       } else if (key === "esc" || key === "ctrl+u") {
@@ -238,4 +241,20 @@ test("Claude's slash menu may open above the composer", async () => {
   const { run, sent } = fixture("claude", "effort", {menuAbove:true});
   assert.deepEqual(await run("medium"), {ok:true, value:"medium"});
   assert.deepEqual(sent, ["/effort", "enter", "right", "s"]);
+});
+
+test("real Claude config accepts its dim hint with a custom bypass statusline, but refuses its draft", async () => {
+  const read = name => readFileSync(new URL(`./fixtures/pane-prompt/claude-real-config-${name}.ansi`, import.meta.url), "utf8");
+  const hint = fixture("claude", "effort", {start:{text:read("hint"),styled:true}});
+  assert.deepEqual(await hint.run("?"), {ok:true,options:["low","medium","high"]});
+  const draft = fixture("claude", "effort", {start:{text:read("draft"),styled:true}});
+  assert.equal((await draft.run("high")).ok, false);
+  assert.deepEqual(draft.sent, []);
+});
+
+
+test("a long Claude skill menu does not hide the selected model command from its composer", async () => {
+  const {run,sent} = fixture("claude", "model", {longMenu:true});
+  assert.equal((await run("?")).ok, true);
+  assert.deepEqual(sent, ["/model", "enter", "esc"]);
 });
