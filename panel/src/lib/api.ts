@@ -83,7 +83,7 @@ export const sendToPane = async (paneId: string, text: string, enter = true, hos
   if (result?.ok && enter) window.dispatchEvent(new CustomEvent("pane-sent", { detail: { paneId, text, host } }));
   return result;
 };
-export const getPane = (paneId: string, host?: string) => jget<{ ok: boolean; content: string; alternate?: boolean; mouse_sgr?: boolean; tui_wheel?: boolean }>(`/api/pane?id=${encodeURIComponent(paneId)}${host ? `&host=${encodeURIComponent(host)}` : ""}`);
+export const getPane = (paneId: string, host?: string, screenOnly = false) => jget<{ ok: boolean; content: string; styled?: boolean; alternate?: boolean; mouse_sgr?: boolean; tui_wheel?: boolean }>(`/api/pane?id=${encodeURIComponent(paneId)}${host ? `&host=${encodeURIComponent(host)}` : ""}${screenOnly ? "&screen=1" : ""}`);
 export const sendKey = (paneId: string, key: string, host?: string) => jpost<{ ok: boolean; paneId?: string; key?: string; err?: string }>(`/api/key${hostQ(host)}`, { paneId, key });
 export type PaneSettingKind = "model" | "effort";
 type PaneSettingReply = { ok: boolean; value?: string; options?: string[]; err?: string };

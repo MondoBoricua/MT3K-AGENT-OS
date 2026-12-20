@@ -463,12 +463,34 @@ async function getSettingHcDetail(id, deadline) {
   return JSON.parse(await settingCommand(hc, ["get", id.slice(3)], deadline));
 }
 
+async function beforeSettingDeadline(read, deadline) {
+  const remaining = deadline === undefined ? 2500 : deadline - Date.now();
+  if (remaining <= 0) throw Error("Se agotó el plazo del selector");
+  let timer;
+  try {
+    return await Promise.race([
+      read(),
+      new Promise((_, reject) => {
+        timer = setTimeout(() => reject(Error("Se agotó el plazo de lectura")), remaining);
+      }),
+    ]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 async function readSettingScreen(id, deadline) {
   if (isHcId(id)) {
+    if (herdrColor) {
+      const view = await beforeSettingDeadline(() => hcPanes.view(id, { visibleOnly: true }), deadline);
+      // If the color transport temporarily falls back to plain text, do not
+      // infer that an otherwise editable line is a placeholder from its words.
+      return view.ok ? { text: view.text, styled: true } : null;
+    }
     const hc = findHc();
-    return hc ? settingCommand(hc, ["read", "--lines", "0", id.slice(3)], deadline) : null;
+    return hc ? { text: await settingCommand(hc, ["read", "--lines", "0", id.slice(3)], deadline), styled: false } : null;
   }
-  return settingCommand(TMUX_BIN, ["capture-pane", "-t", id, "-p"], deadline);
+  return { text: await settingCommand(TMUX_BIN, ["capture-pane", "-t", id, "-p", "-e"], deadline), styled: true };
 }
 
 const settingKeys = new Map([
@@ -1849,11 +1871,28 @@ async function api(req, res, path) {
   if (path === "/api/pane") {
     const paneId = new URL(req.url, "http://x").searchParams.get("id") || "";
     if (denyAcpId(res, paneId, "sesión de chat ACP: usa /api/chat-events")) return;
+    if (req.method === "GET" && !isHerdr9Id(paneId) && new URL(req.url, "http://x").searchParams.get("screen") === "1") {
+      if (!isHcId(paneId)) {
+        const check = validatePaneId(paneId);
+        if (!check.ok) return sendJSON(res, 400, { ok: false, err: check.err });
+      } else if (process.env.MT3K_HERDR === "0") {
+        return sendJSON(res, 409, { ok: false, err: "Herdr no disponible" });
+      }
+      if (denyUnlessCap(res, SHELL_DEF, "view")) return;
+      try {
+        const frame = await readSettingScreen(paneId);
+        if (frame) {
+          res.setHeader("Cache-Control", "no-store");
+          return sendJSON(res, 200, { ok: true, content: frame.text, styled: frame.styled });
+        }
+      } catch { /* A missing or expired screen never authorizes input. */ }
+      return sendJSON(res, 409, { ok: false, err: "No se pudo leer la pantalla" });
+    }
     if (isHerdrId(paneId)) {
       if (denyUnlessCap(res, SHELL_DEF, "view")) return;
       if (!(await herdrPanes.has(paneId))) return sendJSON(res, 404, { ok: false, err: "ese pane ya no existe" });
       const hr = await herdrPanes.view(paneId);
-      return sendJSON(res, 200, { ok: hr.ok, content: hr.ok ? hr.text : "", alternate: false, mouse_sgr: false, tui_wheel: hr.ok && hr.tuiWheel === true });
+      return sendJSON(res, 200, { ok: hr.ok, content: hr.ok ? hr.text : "", styled: hr.colored === true, alternate: false, mouse_sgr: false, tui_wheel: hr.ok && hr.tuiWheel === true });
     }
     const paneCheck = validatePaneId(paneId);
     if (!paneCheck.ok) return sendJSON(res, 400, { ok: false, err: paneCheck.err });

@@ -218,8 +218,8 @@ export default function TerminalViewer({ agent, activePane, herdrLive, canType, 
     setPaneMode(undefined);
     if (!canSelectMode) return;
     let cancelled = false;
-    void getPane(paneToWatch, host).then(result => {
-      if (!cancelled && result?.ok) setPaneMode(readClaudePaneMode(result.content));
+    void getPane(paneToWatch, host, true).then(result => {
+      if (!cancelled && result?.ok) setPaneMode(readClaudePaneMode(result.content, result.styled));
     });
     return () => { cancelled = true; };
   }, [modeTarget, canSelectMode, host, paneToWatch]);
@@ -229,8 +229,8 @@ export default function TerminalViewer({ agent, activePane, herdrLive, canType, 
     setModeChanging(true);
     const stillIdle = () => modeGuard.current.target === modeTarget && modeGuard.current.enabled;
     const read = async () => {
-      const result = await getPane(paneToWatch, host);
-      return result?.ok ? readClaudePaneMode(result.content) : undefined;
+      const result = await getPane(paneToWatch, host, true);
+      return result?.ok ? readClaudePaneMode(result.content, result.styled) : undefined;
     };
     try {
       let mode = await read();

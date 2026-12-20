@@ -14,7 +14,7 @@ const claudeModel = (i) => `Select model\n${i === 0 ? "❯" : " "} 1. Fable ✔ 
 const codexModel = (i) => `Select Model and Effort\n${i === 0 ? "›" : " "} 1. GPT-A (current)  description\n${i === 1 ? "›" : " "} 2. GPT-B            description\nenter select · esc back`;
 const codexEffort = (model, i) => `Select Reasoning Level for ${model}\n${i === 0 ? "›" : " "} 1. Low (current)  description\n${i === 1 ? "›" : " "} 2. Medium         description\nenter default · s session · esc back`;
 
-function fixture(name, kind, { start, status = "idle", noPicker = false, noSuggestion = false, refuseStart = false, noConfirm = false, interruptCommit = false, expireInPicker = false } = {}) {
+function fixture(name, kind, { start, status = "idle", noPicker = false, noSuggestion = false, menuAbove = false, refuseStart = false, noConfirm = false, interruptCommit = false, expireInPicker = false } = {}) {
   const codex = name === "codex";
   const idle = codex ? codexIdle() : claudeIdle;
   let screen = start ?? idle;
@@ -36,7 +36,7 @@ function fixture(name, kind, { start, status = "idle", noPicker = false, noSugge
       if (expected && !expected(screen)) return false;
       sent.push(keys.join(""));
       if (key === "/") {
-        screen = noSuggestion ? claudeIdle.replace("❯ ", `❯ /${kind}`) : slash(name, kind);
+        screen = noSuggestion ? claudeIdle.replace("❯ ", `❯ /${kind}`) : menuAbove ? "  ❯ /effort  Set the model's effort level\n    /code-review  Review the current diff\n────\n❯ /effort\n────\n  ⏵⏵ auto mode on" : slash(name, kind);
         level = "slash";
         return true;
       } else if (key === "esc" || key === "ctrl+u") {
@@ -231,4 +231,11 @@ test("cleanup verifies the exact draft again before clearing it", async () => {
   });
   assert.equal((await run({ paneId: "%1", kind: "model", value: "Sonnet" })).ok, false);
   assert.deepEqual(keysSent, ["/"]);
+});
+
+
+test("Claude's slash menu may open above the composer", async () => {
+  const { run, sent } = fixture("claude", "effort", {menuAbove:true});
+  assert.deepEqual(await run("medium"), {ok:true, value:"medium"});
+  assert.deepEqual(sent, ["/effort", "enter", "right", "s"]);
 });
