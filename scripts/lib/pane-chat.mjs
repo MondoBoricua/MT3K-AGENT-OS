@@ -89,27 +89,25 @@ async function threadRows(db, cwd, start) {
 }
 
 const hidden = "•••";
-const shellValue = String.raw`(?:"(?:\\.|[^"\\])*"?|'[^']*'?|\\.|[^\s"'&;|\\])+`;
-const secretName = String.raw`(?:api[_-]?key|token|key|secret|password|passwd)`;
-const secretAssignment = new RegExp(String.raw`(\b${secretName}\b["']?\s*(?:[=:]\s*|\s+))${shellValue}`, "gi");
-const quotedSecretEnv = /["'][\w]*(?:TOKEN|KEY|SECRET|PASS|AUTH|COOKIE)\w*\s*=/i;
-const secretEnv = new RegExp(String.raw`(\b[\w]*?(?:TOKEN|KEY|SECRET|PASS|AUTH|COOKIE)\w*\s*=\s*)${shellValue}`, "gi");
+// Credential-bearing commands retain only a known program and fixed subcommand.
+const credentialMarker = /\b(?:authorization|bearer|(?:set-)?cookie)\b|(?:^|[\s"'?&#])(?:[\w-]*(?:token|key|secret|pass(?:word|wd|phrase)?|auth|cookie|sig|pwd)[\w-]*)["']?\s*[:=]|(?:^|[\s"'`])--[\w-]*(?:token|key|secret|pass(?:word|wd|phrase)?|auth|cookie|sig|pwd|user)[\w-]*\b|\b(?:token|key|secret|password|passwd|passphrase|pwd)\s+|_authToken\b|\b[a-z][\w+.-]*:\/\/[^\s/]+:[^\s/]*@|(?:^|[\s"'`])-(?!-)[a-z]*(?:u|p|a|b)\S*/i;
+const safePrograms = new Set(["curl", "wget", "mysql", "mysqldump", "sshpass", "docker", "redis-cli", "htpasswd", "npm", "git", "aws", "export"]);
+const safeSubcommands = new Set(["docker login", "npm config", "git remote"]);
 
 export function redactToolDetail(value) {
   const line = value.split(/[\r\n\u0085\u2028\u2029]/u, 1)[0]
     .replace(/\x1b\[[0-?]*[ -/]*[@-~]/g, "")
     .replace(/\t/g, " ")
-    .replace(/[\p{Cc}\p{Cf}]/gu, "");
-  // Header and quoted assignment syntax varies across shells and JSON. Mask the
-  // whole line when the credential boundary is ambiguous.
-  if (/\bauthorization\b|\bbearer\b/i.test(line) || quotedSecretEnv.test(line)) return hidden;
+    .replace(/[\p{Cc}\p{Cf}]/gu, "").trim();
+  if (credentialMarker.test(line)) {
+    const [program, subcommand] = line.split(/\s+/, 2);
+    const pair = program + " " + subcommand;
+    const prefix = safeSubcommands.has(pair) ? pair : safePrograms.has(program) ? program : "";
+    return prefix ? prefix + " " + hidden : hidden;
+  }
   return Array.from(line
-    .replace(/(\b[a-z][a-z\d+.-]*:\/\/)[^\s/"']+:[^\s/"']*@/gi, "$1" + hidden + "@")
-    .replace(secretEnv, "$1" + hidden)
-    .replace(secretAssignment, "$1" + hidden)
-    .replace(/\b(?:sk-|ghp_|gho_|github_pat_|xox[abp]-|AKIA)[\w-]+/gi, hidden)
-    .replace(/[a-z\d+/_-]{32,}={0,2}/gi, hidden)
-    .trim()).slice(0, 160).join("");
+    .replace(/\b(?:sk-|ghp_|gho_|github_pat_|npm_|xox[abp]-|AKIA)[\w-]+/gi, hidden)
+    .replace(/[a-z\d+/_-]{32,}={0,2}/gi, hidden)).slice(0, 160).join("");
 }
 
 function toolCall(block, name) {
@@ -119,18 +117,52 @@ function toolCall(block, name) {
   }
   const command = [args?.command, args?.cmd, block.type === "custom_tool_call" ? block.input : null]
     .find(value => typeof value === "string" && value.trim());
-  const candidate = [block.description, args?.description, command, args?.file_path, args?.path, args?.query, args?.pattern]
+  const description = [block.description, args?.description]
     .find(value => typeof value === "string" && value.trim());
-  const detail = candidate ? redactToolDetail(candidate) : "";
-  return { name, ...(detail && { detail, ...(candidate === command && { command: true }) }) };
+  const candidate = command ?? description ?? [args?.file_path, args?.path, args?.query, args?.pattern]
+    .find(value => typeof value === "string" && value.trim());
+  return {
+    name,
+    ...(candidate && { detail: redactToolDetail(candidate) }),
+    ...(command && { command: true, ...(description && { description: redactToolDetail(description) }) }),
+  };
+}
+
+function safeToolName(name) {
+  return typeof name === "string" && /^[a-zA-Z0-9_.:-]{1,80}$/.test(name)
+    && !/sk-|token=|bearer/i.test(name) && redactToolDetail(name) === name ? name : "Herramienta";
 }
 
 export function restrictPaneChat(result, owner) {
-  if (owner || !Array.isArray(result?.items)) return result;
-  return {
-    ...result,
-    items: result.items.map(({ calls, detail, resultBytes, ...item }) => item),
-  };
+  if (result?.available !== true || !Array.isArray(result.items) ||
+      typeof result.cursor !== "string" || result.cursor.length > 128) return unavailable;
+  const projected = { available: true, reset: result.reset === true, cursor: result.cursor, items: [] };
+  for (const field of ["model", "effort", "mode"]) {
+    if (typeof result[field] === "string") projected[field] = result[field].slice(0, 100);
+  }
+  for (const item of result.items.slice(-100)) {
+    if (item?.role === "user" || item?.role === "assistant") {
+      if (typeof item.text === "string") projected.items.push({role:item.role, text:item.text.slice(0,12000)});
+      continue;
+    }
+    if (item?.role !== "tool" && item?.role !== "result") continue;
+    const tools = Array.isArray(item.tools) ? item.tools.slice(0,33)
+      .filter(entry => Array.isArray(entry) && Number.isSafeInteger(entry[1]) && entry[1] > 0 && entry[1] <= 2097152)
+      .map(([name,count]) => [safeToolName(name),count]) : [];
+    const tool = {role:"tool", text:"", tools};
+    if (owner) {
+      if (Array.isArray(item.calls)) tool.calls = item.calls.slice(0,100).filter(call => call && typeof call.name === "string")
+        .map(call => ({
+          name: safeToolName(call.name),
+          ...(typeof call.detail === "string" && {detail:redactToolDetail(call.detail)}),
+          ...(call.command === true && {command:true}),
+          ...(call.command === true && typeof call.description === "string" && {description:redactToolDetail(call.description)}),
+        }));
+      if (Number.isSafeInteger(item.resultBytes) && item.resultBytes > 0 && item.resultBytes <= 2097152) tool.resultBytes = item.resultBytes;
+    }
+    projected.items.push(tool);
+  }
+  return projected;
 }
 
 function parse(row, meta, add, includeDetails) {
@@ -155,8 +187,7 @@ function parse(row, meta, add, includeDetails) {
     if (!b) continue;
     if (message && ["text","input_text","output_text"].includes(b.type)) add(role,b.text);
     if (["tool_use","function_call","custom_tool_call"].includes(b.type)) {
-      const name = typeof b.name === "string" && /^[a-zA-Z0-9_.:-]{1,80}$/.test(b.name)
-        && !/sk-|token=|bearer/i.test(b.name) ? b.name : "Herramienta";
+      const name = safeToolName(b.name);
       add("tool","",name,includeDetails ? toolCall(b, name) : undefined);
     }
     if (["tool_result","function_call_output","custom_tool_call_output"].includes(b.type)) {

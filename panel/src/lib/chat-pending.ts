@@ -1,4 +1,4 @@
-type ToolCall = { name: string; detail?: string; command?: boolean };
+type ToolCall = { name: string; detail?: string; description?: string; command?: boolean };
 type Counts = [string, number][];
 export type Item = { role: "assistant" | "user" | "tool" | "result"; text: string; name?: string; tools?: Counts; calls?: ToolCall[]; resultBytes?: number };
 export function reconcile(pending: string[], items: Item[]) {
@@ -47,7 +47,8 @@ export function parseHistory(value: unknown): History | null {
         for (const call of item.calls.slice(0, 100)) {
           if (!call || typeof call.name !== "string" || !/^[a-zA-Z0-9_.:-]{1,80}$/.test(call.name) || /sk-|bearer/i.test(call.name)) continue;
           const detail = typeof call.detail === "string" ? Array.from(call.detail).slice(0, 160).join("") : undefined;
-          calls.push({ name: call.name, detail, command: call.command === true });
+          const description = call.command === true && typeof call.description === "string" ? Array.from(call.description).slice(0, 160).join("") : undefined;
+          calls.push({ name: call.name, detail, description, command: call.command === true });
         }
       }
       const resultBytes = Number.isSafeInteger(item.resultBytes) && item.resultBytes > 0 ? Number(item.resultBytes) : 0;

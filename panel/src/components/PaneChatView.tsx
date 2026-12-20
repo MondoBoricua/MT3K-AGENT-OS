@@ -49,8 +49,9 @@ function ChatView({ feed, pending, working }: { feed: Feed; pending: string[]; w
               {" ⚙ "}{toolSummary(tools)} · {running ? "en curso" : "terminado"}
             </summary>
             <ul className="space-y-1 py-1 pl-4 font-mono">
-              {calls ? calls.map(({ name, detail, command }, index) =>
-                <li key={index} className="flex min-w-0 items-baseline gap-2">
+              {calls ? calls.map(({ name, detail, description, command }, index) =>
+                <li key={index}>
+                  <div className="flex min-w-0 items-baseline gap-2">
                   <span aria-hidden className={running && index === calls.length - 1 ? "text-[var(--warning)]" : "text-[var(--success)]"}>
                     {running && index === calls.length - 1 ? "◌" : "✓"}
                   </span>
@@ -58,6 +59,8 @@ function ChatView({ feed, pending, working }: { feed: Feed; pending: string[]; w
                   {detail && (command
                     ? <code className="pane-chat-code truncate" title={detail}>{detail}</code>
                     : <span className="truncate" title={detail}>{detail}</span>)}
+                  </div>
+                  {description && <p className="ml-6 break-words text-[var(--muted)]">descripción del agente: {description}</p>}
                 </li>) : tools.map(([name, count]) => <li key={name}><strong>{name}</strong> ×{count}</li>)}
             </ul>
             {omitted > 0 && <p className="pl-4">{omitted} llamadas más</p>}

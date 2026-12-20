@@ -202,6 +202,26 @@ test("tool detail redacts credentials before truncation", () => {
     ['echo Bearer "mockSecret"', "mockSecret"],
     ['export "SESSION_COOKIE=mock secret"', "mock secret", "secret"],
     ['postgres://name:with@password@example.test/db', "with", "password"],
+    ["curl -u admin:hunter2", "admin:hunter2"],
+    ["curl --user admin:hunter2", "admin:hunter2"],
+    ['curl "--user" "dummy:example" https://example.org', "dummy:example"],
+    ["mysql '-pexample'", "example"],
+    ["curl -sSu dummy:example https://example.org", "dummy:example"],
+    ['curl -H "Cookie: session=hunter2"', "hunter2"],
+    ['curl -b "session=hunter2"', "hunter2"],
+    ["curl --cookie sid=hunter2", "hunter2"],
+    ['curl -H "Set-Cookie: sid=hunter2"', "hunter2"],
+    ["mysql -uroot -phunter2", "hunter2"],
+    ["mysql --user=root -p hunter2", "hunter2"],
+    ["sshpass -p xx ssh example.org", "xx"],
+    ["docker login -p zz", "zz"],
+    ["redis-cli -a yy", "yy"],
+    ["htpasswd -b file user ww", "ww"],
+    ["cmd --pwd xx", "xx"],
+    ["cmd --passphrase xx", "xx"],
+    ["cmd --sig=xx", "xx"],
+    ["curl https://example.org/?sig=xx", "xx"],
+    ["npm config set //registry.example/:_authToken npm_short", "npm_short"],
     ["cmd --pass\x1b[31mword\tvalue", "value"],
   ];
   for (const [input, ...secrets] of cases) {
@@ -216,20 +236,39 @@ test("tool detail redacts credentials before truncation", () => {
 test("concurrent owner and device readers share counts but never detail", async t => {
   const {home,proc,file} = await fixture(t);
   await writeFile(file,line({type:"assistant",message:{content:[
-    {type:"tool_use",name:"Bash",input:{description:"Read the config",command:"hidden command"}},
+    {type:"tool_use",name:"Bash",input:{description:"Read the config",command:"git status"}},
     {type:"tool_use",name:"Bash",input:{command:"curl --token privateValue\necho hidden"}},
     {type:"tool_use",name:"Read",input:{file_path:"/tmp/config"}},
+    {type:"tool_use",name:"Search",input:{query:"https://example.org/path?token=privateValue"}},
   ]}})+line({type:"user",message:{content:[{type:"tool_result",content:"hidden output"}]}}));
   const read = createPaneReader(async () => proc, home, Date.now, async () => Date.now() - 500);
   const [owner, device] = await Promise.all([read("pane", null, true), read("pane", null, false)]);
   assert.deepEqual(owner.items[0].calls, [
-    {name:"Bash",detail:"Read the config"},
-    {name:"Bash",detail:"curl --token •••",command:true},
+    {name:"Bash",detail:"git status",command:true,description:"Read the config"},
+    {name:"Bash",detail:"curl •••",command:true},
     {name:"Read",detail:"/tmp/config"},
+    {name:"Search",detail:"•••"},
   ]);
   assert.equal(owner.items[0].resultBytes, 13);
-  assert.deepEqual(device.items, [{role:"tool",text:"",tools:[["Bash",2],["Read",1]]}]);
+  assert.deepEqual(device.items, [{role:"tool",text:"",tools:[["Bash",2],["Read",1],["Search",1]]}]);
   assert.deepEqual(restrictPaneChat(owner, false).items, device.items);
-  assert.equal(restrictPaneChat(owner, true), owner);
+  assert.deepEqual(restrictPaneChat(owner, true), owner);
   assert.ok(!JSON.stringify(owner).includes("hidden"));
+});
+
+
+test("federated replies allowlist fields and redact remote tool details again", () => {
+  const response = {available:true,cursor:"fixture:1",reset:true,extra:"discard",items:[
+    {role:"tool",text:"discard",tools:[["Bash",1]],extra:"discard",calls:[
+      {name:"Bash",detail:"docker login -p short",description:"Cookie: sid=short",command:true,extra:"discard"},
+    ]},
+    {role:"assistant",text:"a".repeat(12001),extra:"discard"},
+  ]};
+  const summary = restrictPaneChat(response, false);
+  assert.deepEqual(summary.items[0],{role:"tool",text:"",tools:[["Bash",1]]});
+  const owner = restrictPaneChat(response, true);
+  assert.deepEqual(owner.items[0].calls,[{name:"Bash",detail:"docker login •••",command:true,description:"•••"}]);
+  assert.equal(owner.items[1].text.length,12000);
+  assert.ok(!JSON.stringify(owner).includes("discard"));
+  assert.ok(!JSON.stringify(owner).includes("short"));
 });

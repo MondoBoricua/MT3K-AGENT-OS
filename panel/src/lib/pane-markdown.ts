@@ -1,7 +1,7 @@
 import { createElement as h, type ReactNode } from "react";
 
 export function unwrapPaneMessage(text: string, user: boolean) {
-  text = text.replace(/<system-reminder>(?:(?!<\/?system-reminder>)[\s\S])*<\/system-reminder>/g, "");
+  if (user) text = text.replace(/<system-reminder>(?:(?!<\/?system-reminder>)[\s\S])*<\/system-reminder>/g, "");
   const pasted = user && /^\s*<pasted_content id="[^"<>\r\n]+">((?:(?!<\/?pasted_content\b)[\s\S])*)<\/pasted_content>\s*$/.exec(text);
   return pasted ? { text: pasted[1].trim(), pasted: true } : { text, pasted: false };
 }
@@ -18,7 +18,7 @@ function inline(text: string): ReactNode[] {
     else if (bold || underscoreBold) nodes.push(h("strong", { key }, bold || underscoreBold));
     else if (italic || underscoreItalic) nodes.push(h("em", { key }, italic || underscoreItalic));
     else if (/^https?:\/\//i.test(url) && URL.canParse(url)) {
-      nodes.push(h("a", { key, href: url, rel: "noopener", target: "_blank", className: "underline text-[var(--info)]" }, label));
+      nodes.push(h("a", { key, href: url, rel: "noopener noreferrer", title: url, target: "_blank", className: "underline text-[var(--info)]" }, label));
     } else nodes.push(raw);
     end = key + raw.length;
   }

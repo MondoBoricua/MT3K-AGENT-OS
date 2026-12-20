@@ -427,6 +427,8 @@ screen and receives a token of its own.
   network and updates stay owner-only. A permission can be removed later, never added: pair again.
 - **Scope:** a paired device acts on that host only; none of its requests are forwarded to
   federated hosts.
+- **Chat tool details:** redacted details are owner-only. Without a master token, only loopback
+  requests count as owner. A phone on the LAN sees tool names and counts.
 - **Codes:** 10 characters, single use, 10 minutes, 5 wrong tries per minute per address.
 - **Storage:** `data/devices.json` (mode 0600) keeps SHA-256 hashes only. The device token is never
   put in a URL: live streams use a 30-second, single-use ticket.

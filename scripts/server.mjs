@@ -3377,8 +3377,9 @@ async function proxyToHost(req, res, path, hostId) {
     }
   }
 
-  const hideChatDetails = path === "/api/chat" && req.method === "GET" && !canManageDevices(req.auth);
-  if (hideChatDetails) u.searchParams.set("detail", "0");
+  const chatHistory = path === "/api/chat" && req.method === "GET";
+  const chatOwner = chatHistory && canManageDevices(req.auth);
+  if (chatHistory && !chatOwner) u.searchParams.set("detail", "0");
   const target = `${baseUrl}${path}${u.searchParams.size ? `?${u.searchParams}` : ""}`;
   // uploads can be 500MB over Wi-Fi — give them 10 min instead of the usual 2
   const isLongUpload = path === "/api/upload" || path === "/api/fs/upload";
@@ -3390,8 +3391,8 @@ async function proxyToHost(req, res, path, hostId) {
   if (req.method === "POST") init.body = await rawBody(req);
   let r;
   try { r = await fetch(target, init); } catch { return sendJSON(res, 502, { ok: false, err: `${hostId} no responde` }); }
-  if (hideChatDetails) {
-    try { return sendJSON(res, r.status, restrictPaneChat(await r.json(), false)); }
+  if (chatHistory) {
+    try { return sendJSON(res, r.status, restrictPaneChat(await r.json(), chatOwner && u.searchParams.get("detail") !== "0")); }
     catch { return sendJSON(res, 502, { ok: false, err: "Respuesta de chat inválida" }); }
   }
   if ((r.headers.get("content-type") || "").includes("text/event-stream")) {
