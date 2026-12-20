@@ -32,12 +32,21 @@ export function readPaneActivity(screen: string): string[] {
   return lines.slice(0, promptTop).filter(line => line.trim() && line.trim() !== "[-]").slice(-ACTIVITY_LINES);
 }
 
-const TAIL_LINES = 14;
+const TAIL_LINES = 30;
+const SOLID_RULE = /^\s*[─━═]{8,}\s*$/;
+const MIN_DIALOG_LINES = 4;
 
-/** The last lines on screen, prompt box included: what a blocked session is asking (a permission, a question with options). */
+/**
+ * What a blocked session is asking (a permission, a question with options): the dialog at the bottom of the
+ * screen. Claude Code draws a solid rule right above it, so the text starts after the last one; without a
+ * rule it is simply the last lines.
+ */
 export function readPaneTail(screen: string): string[] {
-  return screen.replace(ANSI, "").split("\n").map(line => line.replace(UNDRAWABLE, "").trimEnd())
+  const lines = screen.replace(ANSI, "").split("\n").map(line => line.replace(UNDRAWABLE, "").trimEnd())
     .filter(line => line.trim() && line.trim() !== "[-]").slice(-TAIL_LINES);
+  const rule = lines.map(line => SOLID_RULE.test(line)).lastIndexOf(true);
+  const dialog = rule >= 0 ? lines.slice(rule + 1) : lines;
+  return dialog.length >= MIN_DIALOG_LINES ? dialog : lines; // a rule near the very end is not the top of a dialog
 }
 
 export function progressLabel(progress?: PaneProgress): string {

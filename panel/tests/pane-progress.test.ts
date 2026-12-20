@@ -39,8 +39,13 @@ test("shows at most the last ten lines and copes with a screen that has no promp
 test("the tail of a blocked screen keeps the dialog and its options", () => {
   const screen = "⏺ Bash(touch x)\n\n────────\n Bash command\n   touch x\n Do you want to proceed?\n ❯ 1. Yes\n   2. No\n────────\n Esc to cancel · Tab to amend";
   const tail = readPaneTail(screen);
-  assert.ok(tail.includes(" ❯ 1. Yes") && tail.includes("   2. No") && tail.at(-1) === " Esc to cancel · Tab to amend");
-  assert.equal(readPaneTail(Array.from({ length: 30 }, (_, i) => "l" + i).join("\n")).length, 14);
+  assert.ok(tail.includes(" ❯ 1. Yes") && tail.includes("   2. No") && tail.at(-1) === " Esc to cancel · Tab to amend", "a rule right above the footer is not the top of the dialog");
+  assert.equal(readPaneTail(Array.from({ length: 50 }, (_, i) => "l" + i).join("\n")).length, 30);
+});
+
+test("the dialog starts after the last solid rule and keeps dashed separators", () => {
+  const screen = "old output\n● Working… (ctrl+o to expand)\n────────────\n Ask  Vista  Submit\n ¿Cómo se ve?\n ❯ 1. Completa\n   2. Cortada\n╌╌╌╌╌╌╌╌╌╌╌╌\n Enter to select · Esc to cancel";
+  assert.deepEqual(readPaneTail(screen), [" Ask  Vista  Submit", " ¿Cómo se ve?", " ❯ 1. Completa", "   2. Cortada", "╌╌╌╌╌╌╌╌╌╌╌╌", " Enter to select · Esc to cancel"]);
 });
 
 test("labels the pill with what was read", () => {
