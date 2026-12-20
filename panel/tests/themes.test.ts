@@ -56,5 +56,6 @@ test("Neón keeps the original panel color functions and precision", () => {
     accent: "oklch(62% 0.23 25)",
     "accent-bright": "oklch(68% 0.25 25)",
     text: "oklch(95% 0.01 260)",
+    "terminal-selection": "rgba(255, 255, 255, 0.3)",
   })) assert.ok(neon.includes(`--${role}: ${value};`), role);
 });
