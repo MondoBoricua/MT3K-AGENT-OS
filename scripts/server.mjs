@@ -100,7 +100,7 @@ import { tmuxServerAbsent } from "./lib/tmux-absent.mjs";
 import { gitRefs } from "./lib/git-refs.mjs";
 import { createKillTombstones } from "./lib/kill-tombstones.mjs";
 import { createLedgerStore } from "./lib/ledger-store.mjs";
-import { foreground, hcProcess, h9Process } from "./lib/chat-process.mjs";
+import { tmuxProcess, hcProcess, h9Process } from "./lib/chat-process.mjs";
 import { createPaneReader } from "./lib/pane-chat.mjs";
 import { findHc, isHerdrId as isHcId } from "./lib/herdr.mjs";
 import { isHerdr9Id } from "./lib/herdr9.mjs";
@@ -441,12 +441,9 @@ const readPaneChat = createPaneReader(async id => {
     const result = await run(hc, ["get", id.slice(3)], ROOT, 3000);
     return hcProcess(JSON.parse(result.out));
   }
-  const panes = await run(TMUX_BIN, ["list-panes", "-a", "-F", PANE_KEY_FMT+"|#{pane_pid}|#{pane_current_path}"], ROOT, 5000);
-  const row = panes.out.split("\n").find(line => line.startsWith(id+"|"));
-  if (!row) return null;
-  const [,pid,...cwd] = row.split("|");
-  const proc = await foreground(pid);
-  return proc && { ...proc, cwd: cwd.join("|") };
+  const pane = await run(TMUX_BIN, ["display-message", "-p", "-t", id,
+    PANE_KEY_FMT+"|#{pane_pid}|#{pane_tty}|#{pane_current_path}"], ROOT, 5000);
+  return pane.ok ? tmuxProcess(id,pane.out) : null;
 });
 
 // el único `hc connect` (vistas en color) no sobrevive al servidor

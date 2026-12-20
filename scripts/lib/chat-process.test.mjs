@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { foreground, hcProcess, h9Process } from "./chat-process.mjs";
+import { foreground, hcProcess, h9Process, tmuxProcess } from "./chat-process.mjs";
 
 const rows = async () => [
   " 300 100 300 310 /bin/sh",
@@ -30,4 +30,17 @@ test("h9 selects a unique foreground process or falls back to shell PID",async()
   assert.equal(await h9Process({...info,foreground_processes:[proc,proc]},lookup),null);
   assert.deepEqual(await h9Process({...info,foreground_processes:[{...proc,name:"2.1"}]},lookup),
     {pid:310,name:"claude",cwd:"/repo"});
+});
+
+test("tmux only probes the selected tty and refuses mismatched targets", async () => {
+  for (const tty of ["/dev/ttys069","/dev/pts/12"]) {
+    const proc = await tmuxProcess("%0", `%0|300|${tty}|/a|b`, async (bin,args) => {
+      assert.equal(bin,"ps");
+      assert.deepEqual(args.slice(0,3),["-ww","-t",tty]);
+      return rows();
+    });
+    assert.deepEqual(proc,{pid:310,name:"claude",cwd:"/a|b"});
+  }
+  assert.equal(await tmuxProcess("%0","%1|300|/dev/ttys069|/a",rows),null);
+  assert.equal(await tmuxProcess("%0","%0|300|-a|/a",rows),null);
 });

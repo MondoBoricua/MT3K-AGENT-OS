@@ -3,7 +3,6 @@ import { promisify } from "node:util";
 import { basename } from "node:path";
 import { readFile } from "node:fs/promises";
 
-
 const execute = promisify(execFile);
 export async function command(bin, args) {
   return (await execute(bin, args, { timeout: 2500, maxBuffer: 2 ** 20,
@@ -47,7 +46,16 @@ export function candidates(output, root) {
   });
 }
 
-const processes = async () => command("ps", ["-axww", "-o", "pid=,ppid=,pgid=,tpgid=,comm="]);
+const columns = "pid=,ppid=,pgid=,tpgid=,comm=";
+const processes = async () => command("ps", ["-axww", "-o", columns]);
+
+export async function tmuxProcess(id, row, run = command) {
+  const [pane,pid,tty,...cwd] = row.split("|");
+  if (pane !== id || !/^\/dev\/(?:tty[\w.-]+|pts\/\d+)$/.test(tty)) return null;
+  const proc = await foreground(pid, () => run("ps", ["-ww", "-t", tty, "-o", columns]));
+  return proc && { ...proc, cwd:cwd.join("|") };
+}
+
 export async function foreground(root, list = processes) {
   if (!/^[1-9]\d*$/.test(String(root))) return null;
   const matches = candidates(await list(), root);
