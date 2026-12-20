@@ -113,11 +113,10 @@ function parse(row, meta, add) {
       // Arguments, descriptions and paths can all contain credentials.
       const name = typeof b.name === "string" && /^[a-zA-Z0-9_.:-]{1,80}$/.test(b.name)
         && !/sk-|token=|bearer/i.test(b.name) ? b.name : "Herramienta";
-      add("tool","Argumentos ocultos",name);
+      add("tool","",name);
     }
     if (["tool_result","function_call_output","custom_tool_call_output"].includes(b.type)) {
-      const value = b.output ?? b.content ?? "";
-      add("result",Buffer.byteLength(typeof value === "string" ? value : JSON.stringify(value))+" B");
+      add("result","");
     }
   }
 }
@@ -142,18 +141,38 @@ async function history(session,after,identity) {
     const end = buf.subarray(0,bytesRead).lastIndexOf(10)+1;
     const items = [], meta = {model,effort};
     let bytes = 0;
-    function add(role,text,name) {
-      if (typeof text !== "string") return;
-      const item = {role,text:text.slice(0,12000),name};
+    function push(item) {
       bytes += Buffer.byteLength(JSON.stringify(item));
       items.push(item);
       while (items.length > 100 || bytes > 120000) bytes -= Buffer.byteLength(JSON.stringify(items.shift()));
+    }
+    // Collapse a run before either cap. A result-only delta extends the
+    // previous group in the browser without counting a call twice.
+    let tools;
+    function flushTools() {
+      if (!tools) return;
+      push({role:"tool", text:"", tools:[...tools]});
+      tools = undefined;
+    }
+    function add(role,text,name) {
+      if (role === "tool" || role === "result") {
+        tools ??= new Map();
+        if (role === "tool") {
+          const label = tools.size >= 32 && !tools.has(name) ? "Otras" : name;
+          tools.set(label,(tools.get(label) ?? 0)+1);
+        }
+        return;
+      }
+      if (typeof text !== "string" || !text.trim()) return;
+      flushTools();
+      push({role,text:text.slice(0,12000)});
     }
     const lines = buf.toString("utf8",0,end).split("\n");
     if (reset && start) lines.shift();
     for (const line of lines) if (line) {
       try { parse(JSON.parse(line),meta,add); } catch { /* malformed history row */ }
     }
+    flushTools();
     for (const k in meta) if (typeof meta[k] !== "string" || meta[k].length > 100) delete meta[k];
     return {available:true,items,...meta,reset,cursor:key+":"+(start+end)};
   } finally { await file.close(); }

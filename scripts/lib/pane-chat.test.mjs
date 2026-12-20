@@ -27,7 +27,8 @@ test("Claude reports complete public blocks and resumes at the last newline",asy
     line({type:"user",message:{content:[{type:"tool_result",content:"secret"}]}})+
     line({type:"assistant",message:{model:"<synthetic>",content:"secret"}}));
   const first = await read();
-  assert.deepEqual(first.items.map(i=>i.text),["hi","hello","Argumentos ocultos","6 B"]);
+  assert.deepEqual(first.items.map(i=>i.text),["hi","hello",""]);
+  assert.deepEqual(first.items[2].tools,[["Read",1]]);
   assert.equal(first.model,"m");
   assert.equal(first.effort,"high");
   assert.ok(!JSON.stringify(first).includes("secret"));
@@ -82,7 +83,7 @@ test("tool descriptions, paths, commands, queries and Codex arguments stay priva
   await writeFile(file,line({type:"assistant",message:{content:[{type:"tool_use",name:"Bash",input}]}})+
     line({type:"response_item",payload:{type:"function_call",name:"shell",arguments:JSON.stringify(input)}}));
   const {items} = await read();
-  assert.deepEqual(items.map(i=>i.name),["Bash","shell"]);
+  assert.deepEqual(items[0].tools,[["Bash",1],["shell",1]]);
   assert.doesNotMatch(JSON.stringify(items),/private|secret|curl|token|key=|sk-test/);
 });
 
@@ -153,4 +154,32 @@ test("a pane swap or PID reuse invalidates the binding before TTL expiry", async
   assert.equal((await poll("pane")).available,false);
   current = null;
   assert.equal((await poll("pane")).available,false);
+});
+
+test("tool runs count calls before capping and keep the preceding conversation", async t => {
+  const {file,read} = await fixture(t);
+  const call = name => line({type:"assistant",message:{content:[{type:"tool_use",name}]}});
+  const result = line({type:"user",message:{content:[{type:"tool_result",content:"secret"}]}});
+  await writeFile(file,Array.from({length:99},(_,i)=>user(String(i))).join("") +
+    (call("Bash")+result).repeat(120) + (call("Read")+result).repeat(4) + call("sk-secret"));
+  const initial = await read();
+  assert.equal(initial.items.length,100);
+  assert.equal(initial.items[0].text,"0");
+  assert.deepEqual(initial.items.at(-1).tools,[["Bash",120],["Read",4],["Herramienta",1]]);
+  assert.doesNotMatch(JSON.stringify(initial),/secret|Argumentos ocultos|0 B/);
+  await appendFile(file,result + user("next") + call("Edit"));
+  const delta = await read(initial.cursor);
+  assert.deepEqual(delta.items.map(i=>i.role),["tool","user","tool"]);
+  assert.deepEqual(delta.items[0].tools,[]);
+  assert.deepEqual(delta.items[2].tools,[["Edit",1]]);
+});
+
+test("many distinct tool names stay bounded without losing call totals", async t => {
+  const {file,read} = await fixture(t);
+  await writeFile(file,Array.from({length:500},(_,i)=>line({type:"response_item",payload:{type:"function_call",name:"name"+i}})).join(""));
+  const data = await read();
+  assert.equal(data.items.length,1);
+  assert.equal(data.items[0].tools.length,33);
+  assert.equal(data.items[0].tools.reduce((n,[,count])=>n+count,0),500);
+  assert.ok(Buffer.byteLength(JSON.stringify(data))<121000);
 });

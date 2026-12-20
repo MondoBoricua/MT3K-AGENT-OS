@@ -1,4 +1,5 @@
-export type Item = { role: "assistant" | "user" | "tool" | "result"; text: string; name?: string };
+type Counts = [string, number][];
+export type Item = { role: "assistant" | "user" | "tool" | "result"; text: string; name?: string; tools?: Counts };
 export function reconcile(pending: string[], items: Item[]) {
   const next = [...pending];
   for (const item of items) {
@@ -29,7 +30,21 @@ export function parseHistory(value: unknown): History | null {
     if (!item || typeof item !== "object" || typeof item.role !== "string" ||
         !["user","assistant","tool","result"].includes(item.role) ||
         typeof item.text !== "string" || (item.name !== undefined && typeof item.name !== "string")) return null;
-    result.items.push({role:item.role, text:item.text.slice(0,12000), name:item.name?.slice(0,80)});
+    if (item.role === "tool" || item.role === "result") {
+      // Older peers send one item per call or result. Never render their arguments.
+      const tools = item.tools === undefined ? (item.role === "tool" ? [[item.name ?? "Herramienta",1]] : []) : item.tools;
+      if (!Array.isArray(tools) || tools.length > 33) return null;
+      const counts: Counts = [];
+      for (const pair of tools) {
+        if (!Array.isArray(pair) || pair.length !== 2 || typeof pair[0] !== "string" ||
+            !Number.isSafeInteger(pair[1]) || pair[1] < 1 || pair[1] > 2097152) return null;
+        const safe = /^[a-zA-Z0-9_.:-]{1,80}$/.test(pair[0]) && !/sk-|bearer/i.test(pair[0]);
+        counts.push([safe ? pair[0] : "Herramienta", pair[1]]);
+      }
+      result.items.push({role:"tool", text:"", tools:counts});
+    } else {
+      result.items.push({role:item.role, text:item.text.slice(0,12000), name:item.name?.slice(0,80)});
+    }
   }
   return result;
 }
@@ -37,4 +52,33 @@ export function parseHistory(value: unknown): History | null {
 export function pollDelay(previous: number, cursor: string, next: string) {
   if (!next) return 4500;
   return cursor === next ? Math.min(previous * 2, 12000) : 1500;
+}
+
+export function mergeHistory(previous: Item[], incoming: Item[]): Item[] {
+  const items = [...previous];
+  for (const item of incoming) {
+    const last = items[items.length - 1];
+    if (last?.tools && item.tools) {
+      const totals = new Map(last.tools);
+      for (const [name, count] of item.tools) {
+        const label = totals.size >= 32 && !totals.has(name) ? "Otras" : name;
+        totals.set(label, (totals.get(label) ?? 0) + count);
+      }
+      items[items.length - 1] = {...last, tools:[...totals]};
+    } else items.push(item);
+  }
+  return items.slice(-100);
+}
+
+export function toolSummary(tools: Counts) {
+  const total = tools.reduce((n,[,count]) => n + count,0);
+  if (!total) return "Resultados de herramientas";
+  const labels = tools.map(([name,count]) => count === 1 ? name : `${name} ×${count}`);
+  return `${total} ${total === 1 ? "herramienta" : "herramientas"}: ${labels.join(", ")}`;
+}
+
+export function userBubble(text: string): {text: string; from?: string} {
+  const match = /^<hc from="(t[0-9a-z]{1,8})">([\s\S]*)<\/hc>$/.exec(text);
+  if (!match || /<\/?hc\b/.test(match[2])) return {text};
+  return {text:match[2], from:match[1]};
 }

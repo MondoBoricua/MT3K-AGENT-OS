@@ -1,6 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { getHistory } from "../lib/api";
-import { parseHistory, pollDelay, reconcile, type Item } from "../lib/chat-pending";
+import { mergeHistory, toolSummary, userBubble, parseHistory, pollDelay, reconcile, type Item } from "../lib/chat-pending";
 
 type Feed = { items: Item[]; model?: string; effort?: string; mode?: string };
 function ChatView({ feed, pending }: { feed: Feed; pending: string[] }) {
@@ -18,11 +18,17 @@ function ChatView({ feed, pending }: { feed: Feed; pending: string[] }) {
     <div ref={box} className="min-h-0 flex-1 space-y-2 overflow-y-auto overscroll-contain p-3 text-sm [overflow-wrap:anywhere]"
       onScroll={({ currentTarget: el }) => { follow.current = el.scrollHeight - el.clientHeight - el.scrollTop < 40; }}>
       {!feed.items.length && !pending.length && <p>Aún no hay mensajes.</p>}
-      {feed.items.map(({ role, name, text }, i) => {
-        if (role === "tool") return <details key={i} className="text-xs text-sky-200"><summary className="cursor-pointer">{name}</summary>{text}</details>;
-        if (role === "result") return <p key={i} className="text-xs text-white/60">Resultado · {text}</p>;
+      {feed.items.map(({ role, tools, text }, i) => {
+        if (tools) return <details key={i} className="text-xs text-sky-200">
+          <summary className="cursor-pointer truncate">{toolSummary(tools)}</summary>
+          {tools.map(([name,count]) => <p className="pl-4" key={name}>{name} ×{count}</p>)}
+        </details>;
+        const bubble = role === "user" ? userBubble(text) : null;
         return <div key={i} className={`w-fit max-w-[94%] whitespace-pre-wrap rounded-xl px-3 py-2 ${role === "user" ? "ml-auto bg-sky-500/25" : "bg-white/10"}`}>
-          {role === "user" ? text : text.split("```").map((s,j) => j%2
+          {bubble ? <>
+            {bubble.from && <small className="block text-sky-200">de {bubble.from}</small>}
+            {bubble.text}
+          </> : text.split("```").map((s,j) => j%2
             ? <pre key={j} className="overflow-x-auto rounded bg-black/40 p-2 text-xs">{s}</pre> : s)}
         </div>;
       })}
@@ -65,17 +71,19 @@ export function usePaneChat(id: string, host?: string) {
         delay = pollDelay(delay, cursor, data?.cursor ?? "");
         if (!data) {
           setFeed(undefined);
+          if (cursor) setPending([]);
           setStatus("Chat no disponible");
           cursor = "";
         } else {
           setStatus("");
           if (cursor !== data.cursor || data.reset) {
+            const switched = !!cursor && data.reset;
             cursor = data.cursor;
             setFeed(prev => {
               const base = data.reset ? undefined : prev;
-              return { ...base, ...data, key, items: [...(base?.items ?? []), ...data.items].slice(-300) };
+              return { ...base, ...data, key, items: mergeHistory(base?.items ?? [], data.items) };
             });
-            setPending(prev => reconcile(prev, data.items));
+            setPending(prev => switched ? [] : reconcile(prev, data.items));
           }
         }
       }
@@ -93,7 +101,10 @@ export function usePaneChat(id: string, host?: string) {
       window.removeEventListener("pane-sent",sent);
     };
   }, [wanted,key,id,host]);
-  const active = wanted && feed?.key === key;
+  // Selection starts polling. Keep the live terminal mounted and visible
+  // until a validated response for this exact pane can replace it.
+  const readyFeed = wanted && feed?.key === key ? feed : undefined;
+  const active = !!readyFeed;
   const view = <>
     <div ref={bar} className="flex shrink-0 items-center gap-2 px-2 text-xs">
       {["Terminal","Chat"].map((label,i) => <button key={label} type="button" aria-pressed={wanted === !!i}
@@ -105,7 +116,7 @@ export function usePaneChat(id: string, host?: string) {
         }}>{label}</button>)}
       {wanted && !active && <span role="status">{status || "Cargando…"}</span>}
     </div>
-    {active && <ChatView feed={feed} pending={pending} />}
+    {readyFeed && <ChatView feed={readyFeed} pending={pending} />}
   </>;
   return { active, view };
 }
