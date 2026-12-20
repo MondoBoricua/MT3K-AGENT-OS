@@ -1,4 +1,4 @@
-import { readPanePrompt } from "./pane-prompt.mjs";
+import { readClaudeFooterMode, readPanePrompt } from "./pane-prompt.mjs";
 
 const OPEN = {
   effort: ["/", "e", "f", "f", "o", "r", "t"],
@@ -27,10 +27,8 @@ export function emptyPaneSettingPrompt(screen, name) {
   if (!prompt?.empty) return false;
   const { lines, index } = prompt;
   const footer = lines.slice(index + 1).filter(line => line.trim());
+  if (name === "claude") return Boolean(readClaudeFooterMode(footer));
   if (footer.length > 5 || footer.some(line => /enter to (?:confirm|select)|esc (?:to cancel|back)|to queue message/i.test(line))) return false;
-  if (name === "claude") {
-    return footer.some(line => /^\s*[⏵⏸]+\s+(?:manual mode on|accept edits on|plan mode on|auto mode on)\b/.test(line));
-  }
   return Boolean(codexFooter(lines)) && !lines.slice(Math.max(0, index - 7), index).some(line => /^\s*• Working\b/.test(line));
 }
 
@@ -45,22 +43,25 @@ function exactCommandDraft(screen, name, command) {
 }
 
 function slashSuggestion(screen, name, kind) {
-  const lines = screenLines(screen).slice(-17).filter(line => line.trim());
+  const lines = screenLines(screen).filter(line => line.trim());
   const command = `/${kind}`;
   if (name === "codex") {
     const prompt = lines.findLastIndex(line => /^\s*›\s+\/model\s*$/.test(line));
     return prompt > 0 && /^\s*›\s+\/model\s+choose what model and reasoning effort to use\s*$/i.test(lines[prompt - 1]) &&
       Boolean(codexFooter(lines));
   }
-  const selected = lines.findLastIndex(line => /^\s{2,}❯\s+/.test(line));
-  const prompt = lines.findLastIndex(line => /^❯\s+\/\w+\s*$/.test(line));
+  const prompt = lines.findLastIndex(line => /^❯/.test(line));
+  if (prompt < 0 || lines[prompt].trim().replace(/\s+/g, " ") !== `❯ ${command}`) return false;
   const description = kind === "effort" ? "Set the model's effort level" : "Switch model";
-  if (selected < 0 || prompt < 0 || lines[prompt].trim().replace(/\s+/g, " ") !== `❯ ${command}` ||
-      !lines[selected].trim().startsWith(`❯ ${command} `) || !lines[selected].includes(description)) return false;
-  if (selected === prompt + 2) return /^\s*─{3,}\s*$/.test(lines[prompt + 1]);
-  // Claude can render the filtered menu above its composer when it is pinned
-  // to the bottom. Require the separator and only neighboring slash entries.
-  return selected < prompt - 1 && /^\s*─{3,}\s*$/.test(lines[prompt - 1]) &&
+  const matchingEntry = line => /^\s{2,}❯\s+/.test(line ?? "") &&
+    line.trim().startsWith(`❯ ${command} `) && line.includes(description);
+  const separator = line => /^\s*─{3,}\s*$/.test(line ?? "");
+  // The user's skill list can run the rest of the viewport; the selected
+  // entry stays immediately beside its composer, independent of list length.
+  if (separator(lines[prompt + 1]) && matchingEntry(lines[prompt + 2])) return true;
+  if (!separator(lines[prompt - 1])) return false;
+  const selected = lines.findLastIndex((line, index) => index < prompt - 1 && matchingEntry(line));
+  return selected >= 0 &&
     lines.slice(selected + 1, prompt - 1).every(line => /^\s{2,}\/[\w-]+\s+/.test(line));
 }
 
