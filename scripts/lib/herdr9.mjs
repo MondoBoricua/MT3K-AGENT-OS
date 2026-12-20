@@ -241,6 +241,14 @@ export function createHerdr9({
     return rows.map((r) => (ownedBy({ terminalId: r.terminalId, pane: r.address, tab: r.tabId, label: labels.get(r.tabId) }) ? { ...r, killable: true } : r));
   }
 
+  async function processInfo(id) {
+    const pane = paneOf(id);
+    if (!pane) return null;
+    const r = await execH(["pane", "process-info", "--pane", pane]);
+    const info = r.ok && parseJson(r.out)?.result?.process_info;
+    return info?.pane_id === pane ? info : null;
+  }
+
   /** `pane get` + etiqueta de su pestaña → forma de `hc get` (labels[mt3k.panel] = "1" solo si es del panel). */
   async function get(id) {
     const v = validPane(id);
@@ -349,5 +357,5 @@ export function createHerdr9({
   /** { ok:true } | { ok:false, err }: estado del último `list` (nunca lanza ni ejecuta nada). */
   const getHealth = () => health;
 
-  return { health: getHealth, running: alive, coreAlive: alive, coreUp: alive, invalidate, list, get, read, send, keys, openTab, killTerminal };
+  return { health: getHealth, running: alive, coreAlive: alive, coreUp: alive, invalidate, list, get, processInfo, read, send, keys, openTab, killTerminal };
 }

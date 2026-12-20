@@ -62,7 +62,7 @@ export const LIVE_CLOSING_CHANNELS_MAX = 256;
 export const LIVE_CLOSE_REASON_MAX_CHARS = 64;
 export const LIVE_CLOSE_SIGNAL_MAX_CHARS = 32;
 
-const ADDRESS_RE = /^t[0-9]{1,6}[a-z]?$/;
+const ADDRESS_RE = /^t[0-9a-z]{1,8}$/;
 const AUTO_FIT_TOKEN_RE = /^[a-f0-9]{32}$/;
 const ALLOWED_RPC_METHODS = new Set(["hello", "terminal.get", "terminal.attach"]);
 const BASE64_RE = /^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/;

@@ -681,3 +681,12 @@ test("parseHcGet: optional session title and activity", () => {
     assert.equal(Object.hasOwn(parse({ status_ms }), "statusMs"), false);
   }
 });
+
+test("Herdr addresses allow one to eight lowercase alphanumeric characters", () => {
+  const accepted = ["t1cq", "t1b0", "t3", "ta", "tab12cd34"];
+  const rejected = ["T1", "t", "t-1", "-t1", "t1_2", "t123456789", "t1/2", "box/t1", "tA"];
+  const terminals = [...accepted, ...rejected].map(address => ({ address, state: "live" }));
+  assert.deepEqual(parseHcLs(JSON.stringify({ terminals })).map(row => row.address), accepted);
+  for (const address of accepted) assert.equal(addressOf("hc:" + address), address);
+  for (const address of rejected) assert.equal(addressOf("hc:" + address), null);
+});

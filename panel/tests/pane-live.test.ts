@@ -352,3 +352,10 @@ test("observeWheelAction handles both scrollback (baseY > 0) and alternate scree
     "wrap-scroll",
   );
 });
+
+test("Herdr addresses allow one to eight lowercase alphanumeric characters", () => {
+  const accepted = ["t1cq", "t1b0", "t3", "ta", "tab12cd34"];
+  const rejected = ["T1", "t", "t-1", "-t1", "t1_2", "t123456789", "t1/2", "box/t1", "tA"];
+  for (const address of accepted) assert.equal(isLocalHcPaneId("hc:" + address), true);
+  for (const address of rejected) assert.equal(isLocalHcPaneId("hc:" + address), false);
+});

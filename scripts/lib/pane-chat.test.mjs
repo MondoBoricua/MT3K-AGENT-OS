@@ -1,0 +1,185 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { mkdtemp, mkdir, writeFile, appendFile, rm, symlink, rename, utimes } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { execFileSync } from "node:child_process";
+import { createPaneReader, historyRoot, paneChat } from "./pane-chat.mjs";
+
+async function fixture(t) {
+  const home = await mkdtemp(join(tmpdir(),"chat-"));
+  t.after(()=>rm(home,{recursive:true,force:true}));
+  const proc = {pid:process.pid,name:"claude",cwd:"/demo"};
+  await mkdir(join(home,".claude/sessions"),{recursive:true});
+  await mkdir(join(home,".claude/projects/-demo"),{recursive:true});
+  const pointer = join(home,".claude/sessions",proc.pid+".json");
+  await writeFile(pointer,JSON.stringify({pid:proc.pid,sessionId:"abc",cwd:proc.cwd}));
+  return {home,proc,pointer,read:after=>paneChat(proc,after,home),file:join(home,".claude/projects/-demo/abc.jsonl")};
+}
+const line = o => JSON.stringify(o)+"\n";
+const user = text => line({type:"user",message:{content:text}});
+
+test("Claude reports complete public blocks and resumes at the last newline",async t=>{
+  const {file,read} = await fixture(t);
+  await writeFile(file,user("hi")+line({type:"assistant",effort:"high",message:{model:"m",content:[
+    {type:"thinking",thinking:"secret"},{type:"text",text:"hello"},
+    {type:"tool_use",name:"Read",input:{file_path:"file\nsecret"}}]}})+
+    line({type:"user",message:{content:[{type:"tool_result",content:"secret"}]}})+
+    line({type:"assistant",message:{model:"<synthetic>",content:"secret"}}));
+  const first = await read();
+  assert.deepEqual(first.items.map(i=>i.text),["hi","hello",""]);
+  assert.deepEqual(first.items[2].tools,[["Read",1]]);
+  assert.equal(first.model,"m");
+  assert.equal(first.effort,"high");
+  assert.ok(!JSON.stringify(first).includes("secret"));
+  await appendFile(file,user("new").trim());
+  assert.deepEqual((await read(first.cursor)).items,[]);
+  await appendFile(file,"\n");
+  assert.deepEqual((await read(first.cursor)).items.map(i=>i.text),["new"]);
+});
+
+test("no history, unrelated process and symlink escape fail closed",async t=>{
+  const {home,file,read} = await fixture(t);
+  assert.equal((await read()).available,false);
+  await writeFile(join(home,"outside"),user("secret"));
+  await symlink(join(home,"outside"),file);
+  assert.equal((await read()).available,false);
+  assert.equal((await paneChat({pid:1,name:"bash"},null,home)).available,false);
+});
+
+test("large history returns a bounded tail",async t=>{
+  const {file,read} = await fixture(t);
+  await writeFile(file,user("first")+user("x".repeat(20000)).repeat(120)+user("last"));
+  const result = await read();
+  assert.equal(result.items.at(-1).text,"last");
+  assert.ok(result.items.length<=100 && Buffer.byteLength(JSON.stringify(result))<121000);
+});
+
+test("Codex requires one same-folder TUI in the process start window",async t=>{
+  const {DatabaseSync} = await import("node:sqlite");
+  const {home} = await fixture(t);
+  const dir = join(home,".codex/sessions");
+  await mkdir(dir,{recursive:true});
+  const file = join(dir,"rollout.jsonl");
+  await writeFile(file,line({type:"response_item",payload:{type:"message",role:"assistant",content:[{type:"output_text",text:"ok"}]}}));
+  const proc = {name:"codex",pid:process.pid,cwd:home};
+  const start = Date.parse(execFileSync("ps",["-o","lstart=","-p",String(process.pid)],{env:{...process.env,LC_ALL:"C"}}).toString().trim());
+  const db = new DatabaseSync(join(home,".codex/state_5.sqlite"));
+  t.after(()=>db.close());
+  db.exec("CREATE TABLE threads(cwd,originator,source,archived,created_at_ms,rollout_path,model,reasoning_effort)");
+  const insert = db.prepare("INSERT INTO threads VALUES(?,'codex-tui','cli',0,?,?,'model','low')");
+  const read = ()=>paneChat(proc,null,home);
+  insert.run(home,start+30001,file);
+  assert.equal((await read()).available,false);
+  insert.run(home,start+30000,file);
+  assert.equal((await read()).items[0].text,"ok");
+  insert.run(home,start,file);
+  assert.equal((await read()).available,false);
+});
+
+test("tool descriptions, paths, commands, queries and Codex arguments stay private", async t => {
+  const {file,read} = await fixture(t);
+  const input = {description:"private",file_path:"/secret",command:"curl -H 'Authorization: Bearer token' --token sk-test",query:"key=123"};
+  await writeFile(file,line({type:"assistant",message:{content:[{type:"tool_use",name:"Bash",input}]}})+
+    line({type:"response_item",payload:{type:"function_call",name:"shell",arguments:JSON.stringify(input)}}));
+  const {items} = await read();
+  assert.deepEqual(items[0].tools,[["Bash",1],["shell",1]]);
+  assert.doesNotMatch(JSON.stringify(items),/private|secret|curl|token|key=|sk-test/);
+});
+
+test("symlinked account under home works, external account and wrong project fail closed", async t => {
+  const {home,file,read,pointer,proc} = await fixture(t);
+  await writeFile(file,user("hello"));
+  await rename(join(home,".claude"),join(home,"account"));
+  await symlink("account",join(home,".claude"));
+  assert.equal((await read()).items[0].text,"hello");
+  await assert.rejects(historyRoot(home,tmpdir()));
+  await symlink(tmpdir(),join(home,"external"));
+  await assert.rejects(historyRoot(home,join(home,"external")));
+  await writeFile(pointer,JSON.stringify({pid:proc.pid,sessionId:"abc",cwd:"/other"}));
+  assert.equal((await read()).available,false);
+});
+
+test("recycled PID cannot use an older session record or stale pointer",async t=>{
+  const {file,pointer,proc,read} = await fixture(t);
+  await writeFile(file,user("old"));
+  await utimes(pointer,1,1);
+  assert.equal((await read()).available,false);
+  await writeFile(pointer,JSON.stringify({pid:proc.pid,sessionId:"abc",startedAt:1}));
+  assert.equal((await read()).available,false);
+});
+
+test("one flight per pane, independent cursors, expiry and replacement protection",async t=>{
+  const {file,home,proc} = await fixture(t);
+  await writeFile(file,user("hi"));
+  let calls = 0, clock = 0;
+  const poll = createPaneReader(async ()=>{ calls++; return proc; },home,()=>clock);
+  const [a,b] = await Promise.all([poll("x"),poll("x")]);
+  assert.equal(a.available,true);
+  assert.equal(a,b);
+  assert.equal(calls,1);
+  await appendFile(file,user("two"));
+  const [full,delta] = await Promise.all([poll("x"),poll("x",a.cursor)]);
+  assert.equal(full.items.length,2);
+  assert.deepEqual(delta.items.map(i=>i.text),["two"]);
+  assert.equal(calls,3);
+  clock = 5001;
+  await poll("x");
+  assert.equal(calls,4);
+  await rename(file,file+".saved");
+  await writeFile(file,user("replaced"));
+  assert.equal((await poll("x")).available,false);
+  await poll("x");
+  await rm(file);
+  await symlink(file+".saved",file);
+  assert.equal((await poll("x")).available,false);
+});
+
+test("a pane swap or PID reuse invalidates the binding before TTL expiry", async t => {
+  const {home,proc,file,pointer} = await fixture(t);
+  await writeFile(file,user("previous"));
+  let current = proc;
+  let start = 1000;
+  const poll = createPaneReader(async () => current,home,()=>0,async()=>start);
+  const first = await poll("pane");
+  assert.equal(first.items[0].text,"previous");
+  await writeFile(pointer,JSON.stringify({pid:proc.pid,sessionId:"new",cwd:proc.cwd}));
+  await writeFile(join(home,".claude/projects/-demo/new.jsonl"),user("replacement"));
+  assert.equal((await poll("pane")).items[0].text,"previous"); // same binding is cached
+  start++;
+  const reused = await poll("pane",first.cursor);
+  assert.equal(reused.reset,true);
+  assert.deepEqual(reused.items.map(i=>i.text),["replacement"]);
+  current = {...proc,pid:proc.pid+1};
+  assert.equal((await poll("pane")).available,false);
+  current = null;
+  assert.equal((await poll("pane")).available,false);
+});
+
+test("tool runs count calls before capping and keep the preceding conversation", async t => {
+  const {file,read} = await fixture(t);
+  const call = name => line({type:"assistant",message:{content:[{type:"tool_use",name}]}});
+  const result = line({type:"user",message:{content:[{type:"tool_result",content:"secret"}]}});
+  await writeFile(file,Array.from({length:99},(_,i)=>user(String(i))).join("") +
+    (call("Bash")+result).repeat(120) + (call("Read")+result).repeat(4) + call("sk-secret"));
+  const initial = await read();
+  assert.equal(initial.items.length,100);
+  assert.equal(initial.items[0].text,"0");
+  assert.deepEqual(initial.items.at(-1).tools,[["Bash",120],["Read",4],["Herramienta",1]]);
+  assert.doesNotMatch(JSON.stringify(initial),/secret|Argumentos ocultos|0 B/);
+  await appendFile(file,result + user("next") + call("Edit"));
+  const delta = await read(initial.cursor);
+  assert.deepEqual(delta.items.map(i=>i.role),["tool","user","tool"]);
+  assert.deepEqual(delta.items[0].tools,[]);
+  assert.deepEqual(delta.items[2].tools,[["Edit",1]]);
+});
+
+test("many distinct tool names stay bounded without losing call totals", async t => {
+  const {file,read} = await fixture(t);
+  await writeFile(file,Array.from({length:500},(_,i)=>line({type:"response_item",payload:{type:"function_call",name:"name"+i}})).join(""));
+  const data = await read();
+  assert.equal(data.items.length,1);
+  assert.equal(data.items[0].tools.length,33);
+  assert.equal(data.items[0].tools.reduce((n,[,count])=>n+count,0),500);
+  assert.ok(Buffer.byteLength(JSON.stringify(data))<121000);
+});

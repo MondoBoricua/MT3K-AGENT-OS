@@ -21,7 +21,7 @@ export default {
         amber: { ...colors.amber, DEFAULT: "oklch(80% 0.15 75 / <alpha-value>)" },
       },
       fontFamily: {
-        mono: ["ui-monospace", "SF Mono", "JetBrains Mono", "Symbols Nerd Font Mono", "monospace"],
+        mono: ["ui-monospace", "SF Mono", "JetBrains Mono", "Panel Terminal Symbols", "Symbols Nerd Font Mono", "monospace"],
       },
     },
   },
