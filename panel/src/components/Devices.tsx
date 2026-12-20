@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from "react";
 import { cancelPairing, createPairing, getDevices, revokeDevice, setDeviceGate, setDeviceScopes, type DeviceScope, type DevicesState, type PairingOffer } from "../lib/api";
+import { pairingQr } from "../lib/pairing-qr";
 import { formatPairCode, pairingLink, reachableOrigin } from "../lib/pairing";
 
 const SCOPE_INFO: { id: DeviceScope; label: string; hint: string }[] = [
@@ -35,6 +36,12 @@ export function Devices({ lanUrls }: Props) {
   // the shown code disappears once it is used, cancelled or expired
   const offerOpen = offer && state?.pairings?.some((p) => p.id === offer.id) ? offer : null;
 
+  useEffect(() => {
+    if (!offer) return;
+    const timer = window.setTimeout(() => setOffer(null), Math.max(0, offer.expiresAt - Date.now()));
+    return () => clearTimeout(timer);
+  }, [offer]);
+
   const run = async (action: () => Promise<{ ok: boolean; err?: string } | null>, done = "") => {
     if (busy) return;
     setBusy(true); setMsg("");
@@ -67,6 +74,7 @@ export function Devices({ lanUrls }: Props) {
     );
   }
   const link = offerOpen?.code ? pairingLink(reachableOrigin(window.location.origin, lanUrls), offerOpen.code) : "";
+  const qr = link ? pairingQr(link) : null;
   const gate = state.gate;
 
   return (
@@ -112,6 +120,11 @@ export function Devices({ lanUrls }: Props) {
         {offerOpen?.code && (
           <div className="mt-3 rounded-xl border border-accent/30 bg-accent/[0.07] p-3">
             <div className="glass-num text-2xl font-semibold tracking-[0.18em] text-white">{formatPairCode(offerOpen.code)}</div>
+            {qr && <svg className="mt-2 h-40 w-40" viewBox={`0 0 ${qr.size} ${qr.size}`}
+              role="img" aria-label="Código QR de emparejamiento" shapeRendering="crispEdges">
+              <rect width={qr.size} height={qr.size} fill="#fff" />
+              <path d={qr.path} fill="#000" />
+            </svg>}
             <p className="mt-1 break-all font-mono text-[11px] text-white/60">{link}</p>
             <p className="mt-1 text-xs text-white/45">Un solo uso. Caduca a las {new Date(offerOpen.expiresAt).toLocaleTimeString()}. Abre el enlace en el dispositivo, o escribe el código en su pantalla de acceso.</p>
             <div className="mt-2 flex gap-2">
