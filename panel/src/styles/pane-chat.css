@@ -94,6 +94,9 @@
 .chat-entry { display: flex; align-items: baseline; gap: 8px; padding: 8px 12px; }
 .chat-entry > span { color: var(--accent-bright); }
 .chat-entry textarea { flex: 1; min-width: 0; resize: none; background: transparent; color: var(--text); font: inherit; }
+/* The focus ring sat on top of the first letter of each row; the whole composer shows focus instead. */
+.chat-dock .chat-entry textarea:focus-visible { outline: none; }
+.pane-chat-composer:has(.chat-entry textarea:focus-visible) { border-color: var(--accent-bright); }
 .chat-entry textarea::placeholder { color: var(--muted); }
 .chat-toolbar { display: flex; align-items: center; gap: 4px; padding: 4px 8px; border-top: 1px solid var(--ink-line); }
 .chat-toolbar button { display: inline-grid; place-items: center; padding: 4px 8px; min-height: 32px; border: 0; border-radius: 2px; background: transparent; color: var(--muted); font-family: inherit; font-size: 12px; }
