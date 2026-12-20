@@ -32,6 +32,14 @@ export function readPaneActivity(screen: string): string[] {
   return lines.slice(0, promptTop).filter(line => line.trim() && line.trim() !== "[-]").slice(-ACTIVITY_LINES);
 }
 
+const TAIL_LINES = 14;
+
+/** The last lines on screen, prompt box included: what a blocked session is asking (a permission, a question with options). */
+export function readPaneTail(screen: string): string[] {
+  return screen.replace(ANSI, "").split("\n").map(line => line.replace(UNDRAWABLE, "").trimEnd())
+    .filter(line => line.trim() && line.trim() !== "[-]").slice(-TAIL_LINES);
+}
+
 export function progressLabel(progress?: PaneProgress): string {
   const parts = [progress?.elapsed, progress?.tokens && `${progress.tokens} tokens`].filter(Boolean);
   return parts.length ? `Trabajando… ${parts.join(" · ")}` : "Trabajando…";

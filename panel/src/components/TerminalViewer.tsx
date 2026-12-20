@@ -218,7 +218,8 @@ export default function TerminalViewer({ agent, activePane, herdrLive, canType, 
   }, [sentTo, paneWorking]);
   const working = paneWorking || sentTo?.pane === paneToWatch;
   // "Steer" on a queued bubble is the same chord as "Send now": Claude Code delivers what is queued at once.
-  const chat = usePaneChat(paneToWatch, host, working, agent.id === "claude" && canType ? () => key("SendNow") : undefined);
+  const chat = usePaneChat(paneToWatch, host, working, agent.id === "claude" && canType ? () => key("SendNow") : undefined,
+    paneStatus(activePane) === "blocked");
   const paneState = paneStatus(activePane);
   // "done" is a finished turn nobody has opened yet: the prompt is as free as when the status says "idle".
   const paneSettled = paneState === "idle" || paneState === "done";
@@ -875,6 +876,8 @@ export default function TerminalViewer({ agent, activePane, herdrLive, canType, 
                   ? "Resuelve el diálogo en la terminal" : "El modo actual no se pudo verificar en la terminal"
               }>{chat.metadata.mode}</span>}
             </div>
+            {/* A blocked session waits on a dialog: its keys come up on their own, without opening the extras. */}
+            {paneState === "blocked" && !working && canType && <div className="agent-keys chat-blocked-keys flex items-center gap-1.5 overflow-x-auto">{sheetAgentKeys}</div>}
             {mention.menu}
             <div className="chat-entry"><span aria-hidden>❯</span><textarea ref={chatFieldRef} className="bg-transparent" value={text} onChange={e => setText(e.target.value)} onPaste={onComposePaste}
               onKeyDown={event => { if (!mention.onKeyDown(event)) onComposeKeyDown(event); }} onSelect={mention.track} rows={2}

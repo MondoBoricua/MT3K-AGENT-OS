@@ -2,7 +2,7 @@ import "../styles/pane-chat.css";
 import { Fragment, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { paneMarkdown, unwrapPaneMessage } from "../lib/pane-markdown";
 import { getHistory, getPane } from "../lib/api";
-import { progressLabel, readPaneActivity, readPaneProgress, type PaneProgress } from "../lib/pane-progress";
+import { progressLabel, readPaneActivity, readPaneProgress, readPaneTail, type PaneProgress } from "../lib/pane-progress";
 import { mergeHistory, userBubble, parseHistory, pollDelay, reconcile, type Item } from "../lib/chat-pending";
 
 import { ChatIcon } from "../lib/chat-icon";
@@ -57,13 +57,13 @@ const PROGRESS_POLL_MS = 3000;
 
 /** While the agent works, reads its status line off the screen every few seconds. */
 function usePaneProgress(id: string, host: string | undefined, enabled: boolean) {
-  const [progress, setProgress] = useState<PaneProgress & { activity?: string[] }>();
+  const [progress, setProgress] = useState<PaneProgress & { activity?: string[]; tail?: string[] }>();
   useEffect(() => {
     setProgress(undefined);
     if (!enabled) return;
     let cancelled = false;
     const read = () => void getPane(id, host, true).then(result => {
-      if (!cancelled && result?.ok) setProgress({ ...readPaneProgress(result.content), activity: readPaneActivity(result.content) });
+      if (!cancelled && result?.ok) setProgress({ ...readPaneProgress(result.content), activity: readPaneActivity(result.content), tail: readPaneTail(result.content) });
     }).catch(() => { /* the pill falls back to its plain label */ });
     read();
     const timer = setInterval(read, PROGRESS_POLL_MS);
@@ -72,7 +72,7 @@ function usePaneProgress(id: string, host: string | undefined, enabled: boolean)
   return progress;
 }
 
-function ChatView({ feed, pending, sent, working, progress, onSteer }: { feed: Feed; pending: string[]; sent: string[]; working: boolean; progress?: PaneProgress & { activity?: string[] }; onSteer?: () => void }) {
+function ChatView({ feed, pending, sent, working, blocked, progress, onSteer }: { feed: Feed; pending: string[]; sent: string[]; working: boolean; blocked: boolean; progress?: PaneProgress & { activity?: string[]; tail?: string[] }; onSteer?: () => void }) {
   const [activityOpen, setActivityOpen] = useState(false);
   const box = useRef<HTMLDivElement>(null);
   const [scrolledUp, setScrolledUp] = useState(false);
@@ -129,6 +129,10 @@ function ChatView({ feed, pending, sent, working, progress, onSteer }: { feed: F
       </div>
     </div>
     {working && activityOpen && Boolean(progress?.activity?.length) && <pre id="chat-activity" className="chat-activity" aria-label="Lo que muestra la terminal">{progress?.activity?.join("\n")}</pre>}
+    {blocked && <>
+      <p className="chat-blocked-note" role="status">⏳ La sesión espera tu respuesta. Contesta con las teclas de abajo.</p>
+      {Boolean(progress?.tail?.length) && <pre className="chat-activity chat-blocked-screen" aria-label="Lo que pregunta la terminal">{progress?.tail?.join("\n")}</pre>}
+    </>}
     {working && <button type="button" className="chat-working" aria-expanded={activityOpen} aria-controls="chat-activity"
       title={activityOpen ? "Ocultar lo que hace la sesión" : "Ver lo que hace la sesión"} onClick={() => setActivityOpen(open => !open)}>
       <StatusDot running /><span role="status">{progressLabel(progress)}</span><ChatIcon name={activityOpen ? "down" : "next"} />
@@ -137,7 +141,7 @@ function ChatView({ feed, pending, sent, working, progress, onSteer }: { feed: F
   </section>;
 }
 
-export function usePaneChat(id: string, host?: string, working = false, onSteer?: () => void) {
+export function usePaneChat(id: string, host?: string, working = false, onSteer?: () => void, blocked = false) {
   const key = "mt3k.chat." + JSON.stringify([host,id]);
   const [selected, select] = useState("");
   const [feed, setFeed] = useState<Feed & { key: string }>();
@@ -212,7 +216,7 @@ export function usePaneChat(id: string, host?: string, working = false, onSteer?
   // until a validated response for this exact pane can replace it.
   const readyFeed = wanted && feed?.key === key ? feed : undefined;
   const active = !!readyFeed;
-  const progress = usePaneProgress(id, host, active && working);
+  const progress = usePaneProgress(id, host, active && (working || blocked));
   const label = wanted ? "Cambiar a Terminal" : "Cambiar a Chat";
   const toggle = <>
     <button ref={toggleRef} type="button" aria-label={label} aria-pressed={wanted}
@@ -235,6 +239,6 @@ export function usePaneChat(id: string, host?: string, working = false, onSteer?
     </button>
     {wanted && !active && <span className="sr-only" role="status">{status || "Cargando chat…"}</span>}
   </>;
-  const view = readyFeed && <ChatView feed={readyFeed} pending={pending} sent={sent} working={working} progress={progress} onSteer={onSteer} />;
+  const view = readyFeed && <ChatView feed={readyFeed} pending={pending} sent={sent} working={working} blocked={blocked && !working} progress={progress} onSteer={onSteer} />;
   return { active, toggle, view, metadata: readyFeed };
 }

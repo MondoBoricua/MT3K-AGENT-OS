@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { progressLabel, readPaneActivity, readPaneProgress } from "../src/lib/pane-progress.ts";
+import { progressLabel, readPaneActivity, readPaneProgress, readPaneTail } from "../src/lib/pane-progress.ts";
 
 const footer = "\n\n────────\n❯ \n────────\n  ⏵⏵ bypass permissions on (shift+tab to cycle) · esc to interrupt";
 
@@ -34,6 +34,13 @@ test("shows at most the last ten lines and copes with a screen that has no promp
   const lines = readPaneActivity(screen);
   assert.equal(lines.length, 10);
   assert.equal(lines.at(-1), "line 13");
+});
+
+test("the tail of a blocked screen keeps the dialog and its options", () => {
+  const screen = "⏺ Bash(touch x)\n\n────────\n Bash command\n   touch x\n Do you want to proceed?\n ❯ 1. Yes\n   2. No\n────────\n Esc to cancel · Tab to amend";
+  const tail = readPaneTail(screen);
+  assert.ok(tail.includes(" ❯ 1. Yes") && tail.includes("   2. No") && tail.at(-1) === " Esc to cancel · Tab to amend");
+  assert.equal(readPaneTail(Array.from({ length: 30 }, (_, i) => "l" + i).join("\n")).length, 14);
 });
 
 test("labels the pill with what was read", () => {

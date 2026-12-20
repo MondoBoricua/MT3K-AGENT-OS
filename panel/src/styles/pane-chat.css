@@ -63,6 +63,10 @@
 .chat-tools summary .chat-tools-last { flex: 0 1 auto; min-width: 0; max-width: 55%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .chat-tools[open] summary .chat-tools-last { display: none; }
 .chat-tools summary > span:not(.chat-dot) { flex: none; }
+.chat-blocked-note { flex: none; margin: 6px max(12px, calc((100% - var(--chat-width)) / 2)) 0; color: var(--warning); font-size: 12.5px; }
+.chat-blocked-screen { margin-bottom: var(--pet-clearance, 62px); color: var(--text); }
+@media (pointer: coarse) { .chat-blocked-screen { --pet-clearance: 40px; } }
+.chat-blocked-keys { padding: 8px 10px 0; }
 .chat-working .chat-dot { width: 10px; height: 10px; }
 .chat-jump { position: absolute; bottom: 4px; left: 50%; transform: translateX(-50%); display: grid; place-items: center; width: 32px; height: 32px; background: var(--ink-800); border: 1px solid var(--ink-line); border-radius: 50%; }
 .chat-dock { flex: none; width: calc(100% - 24px); max-width: var(--chat-width); margin: 0 auto 8px; position: relative; }
