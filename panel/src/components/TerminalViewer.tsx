@@ -59,6 +59,7 @@ type Props = {
 // Narrow screens, HTML renderer: lines keep their terminal width (pan sideways) instead of
 // wrapping, so the font may shrink below the old 11 px floor before the pan kicks in.
 const HTML_MIN_FONT_NARROW_PX = 8;
+const SENT_GRACE_MS = 10000; // how long a sent message counts as work before the polled status confirms it
 
 
 export default function TerminalViewer({ agent, activePane, herdrLive, canType, onToast, onOpenPath, sheet }: Props) {
@@ -203,7 +204,17 @@ export default function TerminalViewer({ agent, activePane, herdrLive, canType, 
       return 13;
     }
   });
-  const working = paneStatus(activePane) === "working";
+  // The pane status arrives by polling, so right after a send the chat would look idle for a few seconds.
+  // A sent message counts as work until the real status says so, or the grace period runs out.
+  const paneWorking = paneStatus(activePane) === "working";
+  const [sentTo, setSentTo] = useState<{ pane: string; at: number }>();
+  useEffect(() => {
+    if (!sentTo) return;
+    if (paneWorking) { setSentTo(undefined); return; }
+    const timer = setTimeout(() => setSentTo(undefined), Math.max(0, SENT_GRACE_MS - (Date.now() - sentTo.at)));
+    return () => clearTimeout(timer);
+  }, [sentTo, paneWorking]);
+  const working = paneWorking || sentTo?.pane === paneToWatch;
   const chat = usePaneChat(paneToWatch, host, working);
   const paneState = paneStatus(activePane);
   const canSelectMode = chat.active && canType && agent.id === "claude" && paneState === "idle";
@@ -437,8 +448,10 @@ export default function TerminalViewer({ agent, activePane, herdrLive, canType, 
   const send = async () => {
     if (!activePane || !text.trim() || sending || settingBusy) return;
     setSending(true);
-    const r = await sendToPane(activePane.paneId, text, enterOnSend || isHerdrPane(activePane), host); // hc send siempre pulsa Enter
+    const submits = enterOnSend || isHerdrPane(activePane); // hc send siempre pulsa Enter
+    const r = await sendToPane(activePane.paneId, text, submits, host);
     setSending(false);
+    if (r?.ok && submits) setSentTo({ pane: paneToWatch, at: Date.now() });
     if (r?.ok) { onToast?.(`enviado a ${agent?.name} · ${activePane.label}`, true); setText(""); }
     else { onToast?.(r?.err ? `error: ${r.err}` : `no se pudo enviar a ${agent?.name}`, false); }
   };
@@ -449,6 +462,7 @@ export default function TerminalViewer({ agent, activePane, herdrLive, canType, 
     setSending(true);
     const r = await sendToPane(activePane.paneId, m, true, host);
     setSending(false);
+    if (r?.ok) setSentTo({ pane: paneToWatch, at: Date.now() });
     if (!r?.ok) onToast?.(r?.err ? `error: ${r.err}` : "no se pudo enviar", false);
   };
 
