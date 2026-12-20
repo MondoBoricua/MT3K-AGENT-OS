@@ -50,7 +50,7 @@ import { spawn, spawnSync, execFile } from "node:child_process";
 import { sessionCookie } from "./lib/web-session.mjs";
 import { createDevices } from "./lib/devices.mjs";
 import { createFileStore } from "./lib/device-store.mjs";
-import { requiredScope } from "./lib/device-policy.mjs";
+import { canSeeChatDetail, requiredScope } from "./lib/device-policy.mjs";
 import { createStaticCompressor } from "./lib/static-compress.mjs";
 import { resolveInside } from "./lib/static-path.mjs";
 import { keyArgs } from "./lib/keys.mjs";
@@ -1863,7 +1863,7 @@ async function api(req, res, path) {
       if (!check.ok) return sendJSON(res, 400, {ok:false,err:check.err});
     }
     res.setHeader("Cache-Control", "no-store");
-    return sendJSON(res, 200, await readPaneChat(id, q.get("after"), canManageDevices(req.auth) && q.get("detail") !== "0"));
+    return sendJSON(res, 200, await readPaneChat(id, q.get("after"), canSeeChatDetail(req.auth) && q.get("detail") !== "0"));
   }
 
   if (path === "/api/pane") {

@@ -7,6 +7,7 @@ const SCOPE_INFO: { id: DeviceScope; label: string; hint: string }[] = [
   { id: "read", label: "Ver", hint: "estado y salida de las sesiones de este equipo" },
   { id: "run", label: "Escribir", hint: "enviar texto y teclas a una sesión: equivale a un shell en este equipo" },
   { id: "terminal", label: "Abrir sesiones", hint: "lanzar y reanudar agentes" },
+  { id: "detail", label: "Detalle de herramientas", hint: "ver en el chat los comandos, rutas y búsquedas que usó el agente" },
 ];
 const REFRESH_MS = 5000;
 const ago = (ms: number) => {

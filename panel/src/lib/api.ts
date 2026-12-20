@@ -184,7 +184,7 @@ export interface NetworkState {
 export const getNetwork = () => jget<NetworkState>("/api/network");
 
 // ── paired devices ──
-export type DeviceScope = "read" | "run" | "terminal";
+export type DeviceScope = "read" | "run" | "terminal" | "detail";
 export interface DeviceGate { required: boolean; tokenSet: boolean; effective: boolean }
 export interface PairedDevice { id: string; label: string; scopes: DeviceScope[]; createdAt: number; lastSeenAt: number }
 export interface PairingOffer { id: string; label: string; scopes: DeviceScope[]; createdAt: number; expiresAt: number; code?: string }

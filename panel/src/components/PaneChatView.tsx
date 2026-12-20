@@ -24,8 +24,10 @@ function resultSize(bytes: number) {
 function ToolGroup({ item, running }: { item: Item; running: boolean }) {
   const { tools = [], calls, failed, resultBytes } = item;
   const count = tools.reduce((sum, [, n]) => sum + n, 0);
+  const lastDetail = calls?.filter(call => call.detail).pop()?.detail;
   return <details className="chat-tools" open={running || undefined}>
     <summary><StatusDot failed={Boolean(failed)} running={running} /><ChatIcon name="wrench" />
+      {lastDetail && <code className="pane-chat-code chat-tools-last" title={lastDetail}>{lastDetail}</code>}
       <span>{count ? `${count} tool call${count === 1 ? "" : "s"}` : "Resultados"}{failed ? ` · ${failed} failed` : ""}</span><ChatIcon name="next" />
     </summary>
     <div className="chat-calls">

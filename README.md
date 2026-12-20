@@ -425,6 +425,10 @@ screen and receives a token of its own.
 - **Permissions:** `read` (status and session output), `run` (send text and keys: equal to a shell
   on that machine), `terminal` (launch and resume sessions). Files, uploads, web tools, hosts,
   network and updates stay owner-only. A permission can be removed later, never added: pair again.
+- **Tool detail:** the chat view shows the tool calls an agent made. Their redacted arguments
+  (commands, paths, queries) go to the machine itself, to the master token, and to a paired device
+  granted **Detalle de herramientas** (`detail`) when it was paired. The permission unlocks no route
+  and cannot be added to a device later: pair it again. Other network clients see tool names only.
 - **Scope:** a paired device acts on that host only; none of its requests are forwarded to
   federated hosts.
 - **Chat tool details:** redacted details are owner-only. Without a master token, only loopback

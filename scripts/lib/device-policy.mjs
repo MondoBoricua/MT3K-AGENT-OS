@@ -1,6 +1,7 @@
 // Explicit device allowlist from server.mjs. Everything else, including file
 // access, uploads, web proxies, broadcast, kill and settings, stays owner-only.
-export const GRANTABLE_SCOPES = Object.freeze(["read", "run", "terminal"]);
+// "detail" unlocks no route: it only adds the redacted tool arguments (commands, paths, queries) to GET /api/chat.
+export const GRANTABLE_SCOPES = Object.freeze(["read", "run", "terminal", "detail"]);
 
 // GET status and agents must use local results only in the HTTP handler.
 // GET pane, pane-explain, pane-stream and wait observe an existing pane.
@@ -32,6 +33,16 @@ const routes = new Map([
   ["POST /api/chat-start", "terminal"],
   ["POST /api/chat-resume", "terminal"],
 ]);
+
+// The redacted tool detail of a chat goes to whoever may manage devices, and to a paired device
+// the owner granted the "detail" scope to. An open or trusted network client never gets it.
+export function canSeeChatDetail(ctx) {
+  if (!ctx) return false;
+  if (ctx.kind === "owner") return true;
+  if (ctx.kind !== "device") return ctx.local === true;
+  const scopes = ctx.device?.scopes;
+  return Array.isArray(scopes) && scopes.every((scope) => typeof scope === "string") && scopes.includes("detail");
+}
 
 export function requiredScope(method, pathname, searchParams) {
   if (searchParams?.has("host")) return "owner";
