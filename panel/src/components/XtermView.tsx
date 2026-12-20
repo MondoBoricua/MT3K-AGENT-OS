@@ -1090,7 +1090,7 @@ const XtermView = forwardRef<XtermViewHandle, Props>(function XtermView(props, r
       onClick={props.onLinkClick}
       data-live={isLive ? "1" : undefined}
       style={{ backgroundColor: canvasBg }}
-      className={`flex-1 min-h-0 min-w-0 px-3 py-2 font-mono ${isLive ? "live-term-scroll overflow-x-auto overflow-y-hidden overscroll-contain" : "overflow-x-auto overflow-y-hidden"}`}
+      className={`flex-1 min-h-0 min-w-0 px-3 pt-2 pb-0 font-mono sm:pb-2 ${isLive ? "live-term-scroll overflow-x-auto overflow-y-hidden overscroll-contain" : "overflow-x-auto overflow-y-hidden"}`}
     >
       <div ref={container} className={isLive ? "min-h-full min-w-full w-max" : "h-full w-full"} />
     </div>

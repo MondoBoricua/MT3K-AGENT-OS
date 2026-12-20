@@ -202,6 +202,26 @@ test("tool detail redacts credentials before truncation", () => {
     ['echo Bearer "mockSecret"', "mockSecret"],
     ['export "SESSION_COOKIE=mock secret"', "mock secret", "secret"],
     ['postgres://name:with@password@example.test/db', "with", "password"],
+    ["curl -u admin:hunter2", "admin:hunter2"],
+    ["curl --user admin:hunter2", "admin:hunter2"],
+    ['curl "--user" "dummy:example" https://example.org', "dummy:example"],
+    ["mysql '-pexample'", "example"],
+    ["curl -sSu dummy:example https://example.org", "dummy:example"],
+    ['curl -H "Cookie: session=hunter2"', "hunter2"],
+    ['curl -b "session=hunter2"', "hunter2"],
+    ["curl --cookie sid=hunter2", "hunter2"],
+    ['curl -H "Set-Cookie: sid=hunter2"', "hunter2"],
+    ["mysql -uroot -phunter2", "hunter2"],
+    ["mysql --user=root -p hunter2", "hunter2"],
+    ["sshpass -p xx ssh example.org", "xx"],
+    ["docker login -p zz", "zz"],
+    ["redis-cli -a yy", "yy"],
+    ["htpasswd -b file user ww", "ww"],
+    ["cmd --pwd xx", "xx"],
+    ["cmd --passphrase xx", "xx"],
+    ["cmd --sig=xx", "xx"],
+    ["curl https://example.org/?sig=xx", "xx"],
+    ["npm config set //registry.example/:_authToken npm_short", "npm_short"],
     ["cmd --pass\x1b[31mword\tvalue", "value"],
   ];
   for (const [input, ...secrets] of cases) {
@@ -213,23 +233,90 @@ test("tool detail redacts credentials before truncation", () => {
   assert.equal(redactToolDetail("ab ".repeat(100)).length, 160);
 });
 
+test("ordinary short flags remain readable outside credential-taking commands", () => {
+  for (const command of [
+    "ls -la /tmp", "mkdir -p demo", "git push -u origin branch", "grep -a needle sample",
+    "cp -a src dst", "tar -p -xf backup.tar", "ssh -p 22 example.org", "rsync -a src dst",
+    "docker run -p 80:80 example", "curl -XPUT https://example.org", "curl -zu https://example.org",
+  ]) assert.equal(redactToolDetail(command), command);
+});
+
+test("credential flags retain recognizable command prefixes", () => {
+  for (const [command, prefix] of [
+    ["curl -sSu sample:fixture", "curl"],
+    ["curl -4u sample:fixture", "curl"],
+    ["curl -gu sample:fixture", "curl"],
+    ["mysql -vvpfixture", "mysql"],
+    ["curl -b fixture", "curl"],
+    ["mysql -pfixture", "mysql"],
+    ["mariadb -pfixture", "mariadb"],
+    ["psql -p fixture", "psql"],
+    ["sshpass -p fixture", "sshpass"],
+    ["docker login -u fixture", "docker login"],
+    ["docker login -p fixture", "docker login"],
+    ["redis-cli -a fixture", "redis-cli"],
+    ["htpasswd -b names user fixture", "htpasswd"],
+    ["mongo -p fixture", "mongo"],
+    ["mongosh -u fixture", "mongosh"],
+    ["mongosh -p x", "mongosh"],
+    ["smbclient -U user%pass", "smbclient"],
+    ["ftp -u fixture", "ftp"],
+    ["lftp -u fixture", "lftp"],
+    ["wget --password fixture", "wget"],
+    ["wget --user fixture", "wget"],
+    ["custom-cli --password fixture", "custom-cli"],
+    ["export GH_TOKEN=fixture", "export"],
+    ["sudo -n curl -u sample:fixture", "curl"],
+    ["sudo -u root mysql -pfixture", "mysql"],
+    ["docker --config /tmp login -p fixture", "docker login"],
+    ["docker --context staging login -p fixture", "docker login"],
+    ["FOO=bar curl -u sample:fixture", "curl"],
+    ["AWS_SECRET_ACCESS_KEY=synthetic/path/FRAGMENT aws s3 ls", "aws s3"],
+    ['TOKEN="synthetic/path/quoted fragment" env sudo -u nobody time -f elapsed nohup curl example.org', "curl"],
+    ["ONE=alpha/key TOKEN=beta/path/SUFFIX THREE=yes /usr/bin/redis-cli -a x", "redis-cli"],
+    ["git config --password fixture", "git config"],
+    ["echo `curl -u sample:fixture`", "echo"],
+    ["echo x | curl -u sample:fixture", "echo"],
+  ]) assert.equal(redactToolDetail(command), prefix + " •••", command);
+  assert.equal(redactToolDetail('{"Authorization":"Basic fixture"}'), "•••");
+});
+
 test("concurrent owner and device readers share counts but never detail", async t => {
   const {home,proc,file} = await fixture(t);
   await writeFile(file,line({type:"assistant",message:{content:[
-    {type:"tool_use",name:"Bash",input:{description:"Read the config",command:"hidden command"}},
+    {type:"tool_use",name:"Bash",input:{description:"Read the config",command:"git status"}},
     {type:"tool_use",name:"Bash",input:{command:"curl --token privateValue\necho hidden"}},
     {type:"tool_use",name:"Read",input:{file_path:"/tmp/config"}},
+    {type:"tool_use",name:"Search",input:{query:"https://example.org/path?token=privateValue"}},
   ]}})+line({type:"user",message:{content:[{type:"tool_result",content:"hidden output"}]}}));
   const read = createPaneReader(async () => proc, home, Date.now, async () => Date.now() - 500);
   const [owner, device] = await Promise.all([read("pane", null, true), read("pane", null, false)]);
   assert.deepEqual(owner.items[0].calls, [
-    {name:"Bash",detail:"Read the config"},
-    {name:"Bash",detail:"curl --token •••",command:true},
+    {name:"Bash",detail:"git status",command:true,description:"Read the config"},
+    {name:"Bash",detail:"curl •••",command:true},
     {name:"Read",detail:"/tmp/config"},
+    {name:"Search",detail:"•••"},
   ]);
   assert.equal(owner.items[0].resultBytes, 13);
-  assert.deepEqual(device.items, [{role:"tool",text:"",tools:[["Bash",2],["Read",1]]}]);
+  assert.deepEqual(device.items, [{role:"tool",text:"",tools:[["Bash",2],["Read",1],["Search",1]]}]);
   assert.deepEqual(restrictPaneChat(owner, false).items, device.items);
-  assert.equal(restrictPaneChat(owner, true), owner);
+  assert.deepEqual(restrictPaneChat(owner, true), owner);
   assert.ok(!JSON.stringify(owner).includes("hidden"));
+});
+
+
+test("federated replies allowlist fields and redact remote tool details again", () => {
+  const response = {available:true,cursor:"fixture:1",reset:true,extra:"discard",items:[
+    {role:"tool",text:"discard",tools:[["Bash",1]],extra:"discard",calls:[
+      {name:"Bash",detail:"docker login -p short",description:"Cookie: sid=short",command:true,extra:"discard"},
+    ]},
+    {role:"assistant",text:"a".repeat(12001),extra:"discard"},
+  ]};
+  const summary = restrictPaneChat(response, false);
+  assert.deepEqual(summary.items[0],{role:"tool",text:"",tools:[["Bash",1]]});
+  const owner = restrictPaneChat(response, true);
+  assert.deepEqual(owner.items[0].calls,[{name:"Bash",detail:"docker login •••",command:true,description:"•••"}]);
+  assert.equal(owner.items[1].text.length,12000);
+  assert.ok(!JSON.stringify(owner).includes("discard"));
+  assert.ok(!JSON.stringify(owner).includes("short"));
 });

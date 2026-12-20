@@ -28,10 +28,6 @@ function ChatView({ feed, pending, working }: { feed: Feed; pending: string[]; w
     if (follow.current) jump();
   }, [feed, pending, working]);
   return <section className="pane-chat relative flex min-h-0 flex-1 flex-col overflow-hidden">
-    <div className="flex flex-wrap gap-1.5 px-3 py-1 font-mono text-[11px] text-[var(--muted)]">
-      {[feed.model, feed.effort, feed.mode].map((value, i) => value &&
-        <span key={i} className="glass-chip px-2 py-0.5">{value}</span>)}
-    </div>
     {feedback && <p className="px-3 text-xs text-[var(--muted)]" role="status">{feedback}</p>}
     <div ref={box} className="min-h-0 flex-1 space-y-3 overflow-y-auto overscroll-contain p-3 text-sm leading-relaxed [overflow-wrap:anywhere]"
       onScroll={({ currentTarget: el }) => {
@@ -49,8 +45,9 @@ function ChatView({ feed, pending, working }: { feed: Feed; pending: string[]; w
               {" ⚙ "}{toolSummary(tools)} · {running ? "en curso" : "terminado"}
             </summary>
             <ul className="space-y-1 py-1 pl-4 font-mono">
-              {calls ? calls.map(({ name, detail, command }, index) =>
-                <li key={index} className="flex min-w-0 items-baseline gap-2">
+              {calls ? calls.map(({ name, detail, description, command }, index) =>
+                <li key={index}>
+                  <div className="flex min-w-0 items-baseline gap-2">
                   <span aria-hidden className={running && index === calls.length - 1 ? "text-[var(--warning)]" : "text-[var(--success)]"}>
                     {running && index === calls.length - 1 ? "◌" : "✓"}
                   </span>
@@ -58,6 +55,8 @@ function ChatView({ feed, pending, working }: { feed: Feed; pending: string[]; w
                   {detail && (command
                     ? <code className="pane-chat-code truncate" title={detail}>{detail}</code>
                     : <span className="truncate" title={detail}>{detail}</span>)}
+                  </div>
+                  {description && <p className="ml-6 break-words text-[var(--muted)]">descripción del agente: {description}</p>}
                 </li>) : tools.map(([name, count]) => <li key={name}><strong>{name}</strong> ×{count}</li>)}
             </ul>
             {omitted > 0 && <p className="pl-4">{omitted} llamadas más</p>}
@@ -93,9 +92,12 @@ export function usePaneChat(id: string, host?: string, working = false) {
   const [feed, setFeed] = useState<Feed & { key: string }>();
   const [pending, setPending] = useState<string[]>([]);
   const [status, setStatus] = useState("");
-  const bar = useRef<HTMLDivElement>(null);
+  const toggleRef = useRef<HTMLButtonElement>(null);
   useEffect(() => {
-    const sync = () => select(localStorage.getItem(key) ? key : "");
+    const sync = () => {
+      try { select(localStorage.getItem(key) ? key : ""); }
+      catch { /* storage is optional */ }
+    };
     sync();
     window.addEventListener("chat-mode", sync);
     window.addEventListener("storage", sync);
@@ -115,7 +117,7 @@ export function usePaneChat(id: string, host?: string, working = false) {
     let timer: number;
     let delay = 1500;
     const poll = async () => {
-      if (!document.hidden && bar.current?.getClientRects().length) {
+      if (!document.hidden && toggleRef.current?.getClientRects().length) {
         const data = parseHistory(await getHistory(id, host, cursor, controller.signal));
         if (controller.signal.aborted) return;
         delay = pollDelay(delay, cursor, data?.cursor ?? "");
@@ -155,18 +157,31 @@ export function usePaneChat(id: string, host?: string, working = false) {
   // until a validated response for this exact pane can replace it.
   const readyFeed = wanted && feed?.key === key ? feed : undefined;
   const active = !!readyFeed;
-  const view = <>
-    <div ref={bar} className="flex shrink-0 items-center gap-2 px-2 text-xs">
-      {["Terminal","Chat"].map((label,i) => <button key={label} type="button" aria-pressed={wanted === !!i}
-        className={`rounded-lg px-3 py-2 text-white/70 ${i ? "aria-pressed:bg-accent/20 aria-pressed:text-white" : "aria-pressed:bg-sky-400/20 aria-pressed:text-sky-100"}`}
-        onClick={e => {
-          e.stopPropagation();
-          if (i) localStorage.setItem(key,"1"); else localStorage.removeItem(key);
+  const label = wanted ? "Cambiar a Terminal" : "Cambiar a Chat";
+  const toggle = <>
+    <button ref={toggleRef} type="button" aria-label={label} aria-pressed={wanted}
+      title={wanted && !active ? status || "Cargando chat…" : label}
+      className={`grid h-8 w-8 shrink-0 place-items-center rounded-lg border transition focus-visible:ring-2 focus-visible:ring-accent ${wanted ? "border-accent/60 bg-accent/20 text-accent" : "border-ink-line text-white/70 hover:text-white"}`}
+      onClick={e => {
+        e.stopPropagation();
+        try {
+          if (wanted) localStorage.removeItem(key); else localStorage.setItem(key, "1");
           window.dispatchEvent(new Event("chat-mode"));
-        }}>{label}</button>)}
-      {wanted && !active && <span role="status">{status || "Cargando…"}</span>}
-    </div>
-    {readyFeed && <ChatView feed={readyFeed} pending={pending} working={working} />}
+        } catch {
+          select(wanted ? "" : key);
+        }
+      }}>
+      {wanted ? <svg aria-hidden viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="1.75" strokeLinecap="round" strokeLinejoin="round">
+        <rect x="3" y="5" width="18" height="14" rx="2" /><path d="m7 9 3 3-3 3m6 0h4" />
+      </svg> : <svg aria-hidden viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="1.75" strokeLinecap="round" strokeLinejoin="round">
+        <path d="M5 5h14a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H9l-4 3v-3a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2Z" /><path d="M8 10h8m-8 3h5" />
+      </svg>}
+    </button>
+    {active && <span role="img" tabIndex={0} className="grid h-6 w-5 shrink-0 place-items-center text-xs text-[var(--muted)]"
+      title="El historial del chat puede tardar unos segundos en actualizarse"
+      aria-label="El historial del chat puede tardar unos segundos en actualizarse">ⓘ</span>}
+    {wanted && !active && <span className="sr-only" role="status">{status || "Cargando chat…"}</span>}
   </>;
-  return { active, view, metadata: readyFeed };
+  const view = readyFeed && <ChatView feed={readyFeed} pending={pending} working={working} />;
+  return { active, toggle, view, metadata: readyFeed };
 }

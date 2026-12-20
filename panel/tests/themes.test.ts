@@ -43,3 +43,19 @@ test("alternate palette text roles have at least 4.5:1 contrast", () => {
     }
   }
 });
+
+test("Neón keeps the original panel color functions and precision", () => {
+  const css = readFileSync(new URL("../src/styles/themes.css", import.meta.url), "utf8");
+  const neon = css.split("}")[0];
+  for (const [role, value] of Object.entries({
+    "ink-900": "oklch(13% 0.012 270)",
+    "ink-850": "oklch(16% 0.015 270)",
+    "ink-800": "oklch(19% 0.018 270)",
+    "ink-700": "oklch(24% 0.02 270)",
+    "ink-line": "oklch(100% 0 0 / 0.1)",
+    accent: "oklch(62% 0.23 25)",
+    "accent-bright": "oklch(68% 0.25 25)",
+    text: "oklch(95% 0.01 260)",
+    "terminal-selection": "rgba(255, 255, 255, 0.3)",
+  })) assert.ok(neon.includes(`--${role}: ${value};`), role);
+});

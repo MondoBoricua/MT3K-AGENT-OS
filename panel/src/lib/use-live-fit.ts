@@ -10,6 +10,7 @@ import {
   createDebouncedLiveResize,
   initialLiveFitSession,
   isLiveFitSessionActive,
+  isNarrowViewport,
   liveFitFontSize,
   pageAutoFitOptOut,
   reconcileLiveFitSession,
@@ -29,15 +30,16 @@ function measureLiveBox(container: HTMLElement | null): { availW: number; availH
   const liveWrap = container.querySelector<HTMLElement>('[data-live="1"]');
   const target = liveWrap ?? container;
   const cs = getComputedStyle(target);
+  const winW = typeof window !== "undefined" && window.innerWidth > 0 ? window.innerWidth : target.clientWidth;
+  const viewportW = Math.min(winW, target.clientWidth);
   const padL = parseFloat(cs.paddingLeft) || (liveWrap ? 0 : 12);
   const padR = parseFloat(cs.paddingRight) || (liveWrap ? 0 : 12);
   const padT = parseFloat(cs.paddingTop) || (liveWrap ? 0 : 8);
-  const padB = parseFloat(cs.paddingBottom) || (liveWrap ? 0 : 8);
+  const padB = parseFloat(cs.paddingBottom) || (liveWrap || isNarrowViewport(viewportW) ? 0 : 8);
   const availW = Math.max(0, target.clientWidth - padL - padR);
   const availH = Math.max(0, target.clientHeight - padT - padB);
   if (availW <= 0 || availH <= 0) return null;
-  const winW = typeof window !== "undefined" && window.innerWidth > 0 ? window.innerWidth : target.clientWidth;
-  return { availW, availH, viewportW: Math.min(winW, target.clientWidth) };
+  return { availW, availH, viewportW };
 }
 
 export type LiveFitController = {

@@ -100,9 +100,10 @@ import { tmuxServerAbsent } from "./lib/tmux-absent.mjs";
 import { gitRefs } from "./lib/git-refs.mjs";
 import { createKillTombstones } from "./lib/kill-tombstones.mjs";
 import { createLedgerStore } from "./lib/ledger-store.mjs";
-import { tmuxProcess, hcProcess, h9Process } from "./lib/chat-process.mjs";
+import { command as paneCommand, tmuxProcess, hcProcess, h9Process } from "./lib/chat-process.mjs";
+import { createPaneSetting } from "./lib/pane-setting.mjs";
 import { createPaneReader, restrictPaneChat } from "./lib/pane-chat.mjs";
-import { findHc, isHerdrId as isHcId } from "./lib/herdr.mjs";
+import { findHc, mapStatus, isHerdrId as isHcId } from "./lib/herdr.mjs";
 import { isHerdr9Id } from "./lib/herdr9.mjs";
 import { KITTY_FILTER_MODE } from "./lib/kitty-filter.mjs";
 import {
@@ -432,19 +433,92 @@ const hcPanes = createHerdrPanes({ enabled: process.env.MT3K_HERDR !== "0", colo
   agentMatchers: () => effectiveAgentDefs.map(({ id, proc }) => ({ id, proc: strongProcNames(proc) })).filter((m) => m.proc.length) });
 const herdr9Panes = createHerdr9Panes({ enabled: process.env.MT3K_HERDR !== "0" && process.env.MT3K_HERDR9 !== "0", color: herdrColor, tildify });
 const herdrPanes = createHerdrMulti({ hcPanes, h9Panes: herdr9Panes });
-const readPaneChat = createPaneReader(async id => {
+async function lookupChatProcess(id, hcDetail, deadline) {
   if (isHerdrId(id)) {
-    if (!(await herdrPanes.has(id))) return null;
+    if (!hcDetail && !(await herdrPanes.has(id))) return null;
     if (isHerdr9Id(id)) return h9Process(await herdr9Panes.herdr9()?.processInfo(id));
-    const hc = findHc();
-    if (!hc) return null;
-    const result = await run(hc, ["get", id.slice(3)], ROOT, 3000);
-    return hcProcess(JSON.parse(result.out));
+    const detail = hcDetail ?? await getSettingHcDetail(id);
+    if (detail.address !== id.slice(3) || detail.state !== "live") return null;
+    return deadline ? hcProcess(detail, async () => null) : hcProcess(detail);
   }
-  const pane = await run(TMUX_BIN, ["display-message", "-p", "-t", id,
-    PANE_KEY_FMT+"|#{pane_pid}|#{pane_tty}|#{pane_current_path}"], ROOT, 5000);
+  const args = ["display-message", "-p", "-t", id, PANE_KEY_FMT+"|#{pane_pid}|#{pane_tty}|#{pane_current_path}"];
+  if (deadline) {
+    const row = (await settingCommand(TMUX_BIN, args, deadline)).trimEnd();
+    return tmuxProcess(id, row, (bin, argv) => settingCommand(bin, argv, deadline));
+  }
+  const pane = await run(TMUX_BIN, args, ROOT, 5000);
   return pane.ok ? tmuxProcess(id,pane.out) : null;
+}
+const readPaneChat = createPaneReader(lookupChatProcess);
+
+function settingCommand(bin, args, deadline) {
+  const remaining = deadline === undefined ? 2500 : Math.min(2500, deadline - Date.now());
+  if (remaining <= 0) throw Error("Se agotó el plazo del selector");
+  return paneCommand(bin, args, remaining);
+}
+
+async function getSettingHcDetail(id, deadline) {
+  const hc = findHc();
+  if (!hc) throw Error("Herdr no disponible");
+  return JSON.parse(await settingCommand(hc, ["get", id.slice(3)], deadline));
+}
+
+async function readSettingScreen(id, deadline) {
+  if (isHcId(id)) {
+    const hc = findHc();
+    return hc ? settingCommand(hc, ["read", "--lines", "0", id.slice(3)], deadline) : null;
+  }
+  return settingCommand(TMUX_BIN, ["capture-pane", "-t", id, "-p"], deadline);
+}
+
+const settingKeys = new Map([
+  ["enter", "Enter"], ["esc", "Escape"], ["up", "Up"], ["down", "Down"],
+  ["left", "Left"], ["right", "Right"], ["s", "s"], ["ctrl+u", "C-u"],
+]);
+function normalizePaneSettingId(id) {
+  if (typeof id !== "string") return id;
+  return id.replace(/^(hc:t)0+(?=[a-z0-9]+$)/, "$1")
+    .replace(/^%0+(?=\d+$)/, "%")
+    .replace(/(:)0+(?=\d+\.\d+$)|([.])0+(?=\d+$)/g, "$1$2");
+}
+
+const paneSetting = createPaneSetting({
+  normalizePaneId: normalizePaneSettingId,
+  async inspect(id, deadline) {
+    const detail = isHcId(id) ? await getSettingHcDetail(id, deadline) : null;
+    const proc = await lookupChatProcess(id, detail, deadline);
+    if (!proc) return null;
+    const status = detail ? mapStatus(detail.status) : readPaneWaitStatus(id)?.status;
+    return { ...proc, status, screen: status === "idle" ? await readSettingScreen(id, deadline) : null };
+  },
+  read: readSettingScreen,
+  async press(id, keys, identity, expected, deadline) {
+    const joined = keys.join("");
+    const opening = joined === "/model" || joined === "/effort";
+    if (!opening && (keys.length !== 1 || !settingKeys.has(keys[0]))) return false;
+    if (["esc", "ctrl+u"].includes(keys[0]) && !expected) return false;
+    const detail = isHcId(id) ? await getSettingHcDetail(id, deadline) : null;
+    const proc = await lookupChatProcess(id, detail, deadline);
+    if (!proc || proc.pid !== identity.pid || proc.name !== identity.name) return false;
+    if ((opening || keys[0] === "ctrl+u") && (detail ? mapStatus(detail.status) : readPaneWaitStatus(id)?.status) !== "idle") return false;
+    if (expected && !expected(await readSettingScreen(id, deadline))) return false;
+    if (Date.now() >= deadline) return false;
+    if (isHcId(id)) {
+      const hc = findHc();
+      if (!hc) return false;
+      await settingCommand(hc, ["keys", id.slice(3), ...(opening ? [...joined] : keys)], deadline);
+    } else {
+      await settingCommand(TMUX_BIN, ["send-keys", "-t", id, ...(opening ? ["-l", joined] : [settingKeys.get(keys[0])])], deadline);
+    }
+    return true;
+  },
 });
+
+function denyPaneSettingInput(res, paneId) {
+  if (!paneSetting.isActive(paneId)) return false;
+  sendJSON(res, 409, { ok: false, err: "Hay un selector de sesión abierto" });
+  return true;
+}
 
 // el único `hc connect` (vistas en color) no sobrevive al servidor
 process.on("exit", () => herdrPanes.close());
@@ -1918,12 +1992,14 @@ async function api(req, res, path) {
   // send text to an agent's tmux pane (tmux-only, LAN-only). text is untrusted input → no shell, literal paste.
   if (path === "/api/send" && req.method === "POST") {
     const { paneId, text, enter = true } = await body(req);
+    if (denyPaneSettingInput(res, paneId)) return;
     if (denyAcpId(res, paneId, "sesión de chat ACP: usa /api/chat-prompt")) return;
     if (isHerdrId(paneId)) {
       if (typeof text !== "string" || !text.trim()) return sendJSON(res, 400, { ok: false, err: "texto vacío" });
       if (enter === false) return sendJSON(res, 400, { ok: false, err: "enviar sin Enter: " + herdrUnavailableBody().err }); // hc send siempre pulsa Enter
       if (denyUnlessCap(res, SHELL_DEF, "send")) return;
       if (!(await herdrPanes.has(paneId))) return sendJSON(res, 404, { ok: false, err: "ese pane ya no existe" });
+      if (denyPaneSettingInput(res, paneId)) return;
       const hs = await herdrPanes.send(paneId, text);
       if (!hs.ok) { const f = herdrPanes.failure(hs); return sendJSON(res, f.status, f.body); }
       logEvent(`send · ${paneId} · "${text.slice(0, 80).replace(/\s+/g, " ").trim()}"`);
@@ -1937,6 +2013,7 @@ async function api(req, res, path) {
     // confirm the pane still exists before sending
     const live = (await run(TMUX_BIN, ["list-panes", "-a", "-F", PANE_KEY_FMT], ROOT, 5000)).out.split("\n");
     if (!live.includes(paneId)) return sendJSON(res, 404, { ok: false, err: "ese pane ya no existe" });
+    if (denyPaneSettingInput(res, paneId)) return;
     const r = await pasteToPane(paneId, text, enter);
     if (!r.ok) return sendJSON(res, 500, { ok: false, err: r.err });
     markPaneSeen(paneId);
@@ -1984,6 +2061,7 @@ async function api(req, res, path) {
   // send a prompt like /api/send then wait like /api/wait (only after manifest working is seen or 10 s elapsed)
   if (path === "/api/prompt-wait" && req.method === "POST") {
     const { paneId, text, enter = true, until: rawUntil, timeout: rawTimeout, baseline: rawBaseline } = await body(req);
+    if (denyPaneSettingInput(res, paneId)) return;
     if (denyAcpId(res, paneId)) return;
     const herdrTarget = isHerdrId(paneId);
     const paneCheck = herdrTarget ? { ok: true } : validatePaneId(paneId);
@@ -2001,6 +2079,7 @@ async function api(req, res, path) {
     if (herdrTarget) {
       if (enter === false) return sendJSON(res, 400, { ok: false, err: "enviar sin Enter: " + herdrUnavailableBody().err });
       if (!(await herdrPanes.has(paneId))) return sendJSON(res, 404, { ok: false, err: "ese pane ya no existe" });
+      if (denyPaneSettingInput(res, paneId)) return;
       const hs = await herdrPanes.send(paneId, text);
       if (!hs.ok) { const f = herdrPanes.failure(hs); return sendJSON(res, f.status, f.body); }
       const herdrSentAt = Date.now();
@@ -2010,6 +2089,7 @@ async function api(req, res, path) {
     }
     const live = (await run(TMUX_BIN, ["list-panes", "-a", "-F", PANE_KEY_FMT], ROOT, 5000)).out.split("\n");
     if (!live.includes(paneId)) return sendJSON(res, 404, { ok: false, err: "ese pane ya no existe" });
+    if (denyPaneSettingInput(res, paneId)) return;
     const r = await pasteToPane(paneId, text, enter);
     if (!r.ok) return sendJSON(res, 500, { ok: false, err: r.err });
     const sentAt = Date.now(); // the gate only trusts a manifest `working` sampled after this
@@ -2319,7 +2399,10 @@ async function api(req, res, path) {
     const inPrefix = (cwd) => typeof cwdPrefix !== "string" || !cwdPrefix || cwd === cwdPrefix || cwd.startsWith(cwdPrefix + "/");
     const locals = (await detectAgents()).flatMap((a) => a.panes).filter((p) => inPrefix(p.cwd));
     let sent = 0;
-    for (const p of locals) { if ((await pasteToPane(p.paneId, text, true)).ok) { sent++; markPaneTurnStarted(p.paneId); } }
+    for (const p of locals) {
+      if (paneSetting.isActive(p.paneId)) continue;
+      if ((await pasteToPane(p.paneId, text, true)).ok) { sent++; markPaneTurnStarted(p.paneId); }
+    }
     const flat = new URL(req.url, "http://x").searchParams.get("flat");
     if (!flat) {
       for (const h of readHosts()) {
@@ -2540,15 +2623,35 @@ async function api(req, res, path) {
     return sendJSON(res, 200, { macros });
   }
 
+  if (path === "/api/pane-setting" && req.method === "POST") {
+    const input = await smallBody(req, 1024);
+    if (!input) return sendJSON(res, 413, { ok: false, err: "Petición demasiado grande" });
+    const id = input?.paneId;
+    if (denyAcpId(res, id, "no aplica a sesiones de chat ACP")) return;
+    if (isHerdr9Id(id) || (isHcId(id) && process.env.MT3K_HERDR === "0")) {
+      return sendJSON(res, 409, { ok: false, err: "Selector no disponible en este backend de Herdr" });
+    }
+    if (!isHcId(id)) {
+      const check = validatePaneId(id);
+      if (!check.ok) return sendJSON(res, 400, { ok: false, err: check.err });
+    }
+    if (denyUnlessCap(res, SHELL_DEF, "keys") || denyUnlessCap(res, SHELL_DEF, "view")) return;
+    const { status, ...result } = await paneSetting(input);
+    res.setHeader("Cache-Control", "no-store");
+    return sendJSON(res, status ?? 200, result);
+  }
+
   // send a single named key to a tmux pane (arrow-key nav in TUI menus: Codex/Claude pickers, etc.)
   // allowlisted to tmux key names only → never raw shell, never arbitrary keystrokes
   if (path === "/api/key" && req.method === "POST") {
     const { paneId, key } = await body(req);
+    if (denyPaneSettingInput(res, paneId)) return;
     if (denyAcpId(res, paneId, "no aplica a sesiones de chat ACP")) return;
     if (isHerdrId(paneId)) {
       if (!herdrKeyArgs(key)) return sendJSON(res, 400, { ok: false, err: "tecla no permitida" });
       if (denyUnlessCap(res, SHELL_DEF, "keys")) return;
       if (!(await herdrPanes.has(paneId))) return sendJSON(res, 404, { ok: false, err: "ese pane ya no existe" });
+      if (denyPaneSettingInput(res, paneId)) return;
       const hk = await herdrPanes.keys(paneId, key);
       if (!hk.ok) { const f = herdrPanes.failure(hk); return sendJSON(res, f.status, f.body); }
       logEvent(`key · ${paneId} · ${key}`);
@@ -2561,6 +2664,7 @@ async function api(req, res, path) {
     if (denyUnlessCap(res, SHELL_DEF, "keys")) return;
     const live = (await run(TMUX_BIN, ["list-panes", "-a", "-F", PANE_KEY_FMT], ROOT, 5000)).out.split("\n");
     if (!live.includes(paneId)) return sendJSON(res, 404, { ok: false, err: "ese pane ya no existe" });
+    if (denyPaneSettingInput(res, paneId)) return;
     const r = await run(TMUX_BIN, ["send-keys", "-t", paneId, ...args], ROOT, 5000);
     if (!r.ok) return sendJSON(res, 500, { ok: false, err: r.err || "send-keys falló" });
     markPaneSeen(paneId);
@@ -3377,8 +3481,9 @@ async function proxyToHost(req, res, path, hostId) {
     }
   }
 
-  const hideChatDetails = path === "/api/chat" && req.method === "GET" && !canManageDevices(req.auth);
-  if (hideChatDetails) u.searchParams.set("detail", "0");
+  const chatHistory = path === "/api/chat" && req.method === "GET";
+  const chatOwner = chatHistory && canManageDevices(req.auth);
+  if (chatHistory && !chatOwner) u.searchParams.set("detail", "0");
   const target = `${baseUrl}${path}${u.searchParams.size ? `?${u.searchParams}` : ""}`;
   // uploads can be 500MB over Wi-Fi — give them 10 min instead of the usual 2
   const isLongUpload = path === "/api/upload" || path === "/api/fs/upload";
@@ -3390,8 +3495,8 @@ async function proxyToHost(req, res, path, hostId) {
   if (req.method === "POST") init.body = await rawBody(req);
   let r;
   try { r = await fetch(target, init); } catch { return sendJSON(res, 502, { ok: false, err: `${hostId} no responde` }); }
-  if (hideChatDetails) {
-    try { return sendJSON(res, r.status, restrictPaneChat(await r.json(), false)); }
+  if (chatHistory) {
+    try { return sendJSON(res, r.status, restrictPaneChat(await r.json(), chatOwner && u.searchParams.get("detail") !== "0")); }
     catch { return sendJSON(res, 502, { ok: false, err: "Respuesta de chat inválida" }); }
   }
   if ((r.headers.get("content-type") || "").includes("text/event-stream")) {
@@ -3713,6 +3818,9 @@ const mainServer = createServer(async (req, res) => {
       // server's address (loopback when a host lists itself), so it is never forwarded
       if (targetHost && path === "/api/network" && req.method !== "GET") {
         return sendJSON(res, 403, { ok: false, err: "solo se puede cambiar desde el propio equipo" });
+      }
+      if (targetHost && path === "/api/pane-setting" && !canManageDevices(auth)) {
+        return sendJSON(res, 403, { ok: false, err: "Se requiere acceso de propietario", code: "owner_required" });
       }
       if (targetHost) return await proxyToHost(req, res, path, targetHost);
       return await api(req, res, path);

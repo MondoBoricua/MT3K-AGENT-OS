@@ -85,6 +85,10 @@ export const sendToPane = async (paneId: string, text: string, enter = true, hos
 };
 export const getPane = (paneId: string, host?: string) => jget<{ ok: boolean; content: string; alternate?: boolean; mouse_sgr?: boolean; tui_wheel?: boolean }>(`/api/pane?id=${encodeURIComponent(paneId)}${host ? `&host=${encodeURIComponent(host)}` : ""}`);
 export const sendKey = (paneId: string, key: string, host?: string) => jpost<{ ok: boolean; paneId?: string; key?: string; err?: string }>(`/api/key${hostQ(host)}`, { paneId, key });
+export type PaneSettingKind = "model" | "effort";
+type PaneSettingReply = { ok: boolean; value?: string; options?: string[]; err?: string };
+export const paneSetting = (paneId: string, kind: PaneSettingKind, value: string, host?: string) =>
+  jpost<PaneSettingReply>(`/api/pane-setting${hostQ(host)}`, { paneId, kind, value });
 export const killPane = (paneId: string, host?: string, force?: boolean) =>
   jpost<{ ok: boolean; err?: string; needsConfirm?: boolean }>(`/api/kill${hostQ(host)}`, force === true ? { paneId, force: true } : { paneId });
 export const launchAgent = (agentId: string, opts: { projectId?: string; cwd?: string; create?: boolean; firstPrompt?: string; host?: string; fresh?: boolean }) => {
