@@ -1,7 +1,8 @@
+import { CLAUDE_PANE_MODES, readClaudePaneMode, type ClaudePaneMode } from "../lib/claude-pane-mode";
 import { usePaneChat } from "./PaneChatView";
 import { lazy, Suspense, useEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
 import type { AgentRow, PaneRef, PaneEvent } from "../lib/api";
-import { sendToPane, sendKey, getMacros, uploadFile, UPLOAD_MAX_MB, paneResize } from "../lib/api";
+import { sendToPane, sendKey, getPane, getMacros, uploadFile, UPLOAD_MAX_MB, paneResize } from "../lib/api";
 import { applyPaneEvent } from "../lib/pane-stream";
 import { HERDR_UNAVAILABLE_TITLE, isHerdrPane, isHerdrPaneId, killPlan } from "../lib/herdr-pane";
 import { HerdrBadge } from "./HerdrBadge";
@@ -24,7 +25,7 @@ import { PathPreviewCard } from "./PathPreviewCard";
 
 import { useTermRenderer, useHerdrLive, useKittyImages, TerminalBoundary, type TermRenderer } from "../lib/term-renderer";
 import { LIVE_SCROLLBACK, isLiveViewActive, shouldShowLiveFallback, shouldUseHerdrLive } from "../lib/pane-live";
-import { TERMINAL_DEFAULT_CANVAS_BG, detectTerminalCanvasBgFromLines, resolvedTerminalCanvasBg } from "../lib/terminal-canvas-bg";
+import { detectTerminalCanvasBgFromLines } from "../lib/terminal-canvas-bg";
 import { useLiveFit, useLiveFitSync } from "../lib/use-live-fit";
 import { isNarrowViewport } from "../lib/live-fit";
 import { usePaneLive } from "../lib/use-pane-live";
@@ -88,8 +89,8 @@ export default function TerminalViewer({ agent, activePane, herdrLive, canType, 
   const [failed, setFailed] = useState(false);
   const renderer: TermRenderer = failed ? "html" : preference;
   const htmlCanvasBg = useMemo(() => {
-    if (renderer !== "html") return TERMINAL_DEFAULT_CANVAS_BG;
-    return resolvedTerminalCanvasBg(detectTerminalCanvasBgFromLines(term));
+    if (renderer !== "html") return undefined;
+    return detectTerminalCanvasBgFromLines(term) ?? "var(--terminal-bg)";
   }, [term, renderer]);
   const previewRef = useRef<HTMLDivElement>(null);
   useEffect(() => setFailed(false), [preference]);
@@ -187,7 +188,53 @@ export default function TerminalViewer({ agent, activePane, herdrLive, canType, 
       return 13;
     }
   });
-  const chat = usePaneChat(paneToWatch, host);
+  const working = paneStatus(activePane) === "working";
+  const chat = usePaneChat(paneToWatch, host, working);
+  const paneState = paneStatus(activePane);
+  const canSelectMode = chat.active && canType && agent.id === "claude" && paneState === "idle";
+  const modeTarget = JSON.stringify([host, paneToWatch]);
+  const modeGuard = useRef({ target: modeTarget, enabled: canSelectMode });
+  modeGuard.current = { target: modeTarget, enabled: canSelectMode };
+  useEffect(() => () => { modeGuard.current.enabled = false; }, []);
+  const [paneMode, setPaneMode] = useState<ClaudePaneMode>();
+  const [modeChanging, setModeChanging] = useState(false);
+  useEffect(() => {
+    setPaneMode(undefined);
+    if (!canSelectMode) return;
+    let cancelled = false;
+    void getPane(paneToWatch, host).then(result => {
+      if (!cancelled && result?.ok) setPaneMode(readClaudePaneMode(result.content));
+    });
+    return () => { cancelled = true; };
+  }, [modeTarget, canSelectMode, host, paneToWatch]);
+
+  const changeMode = async (target: ClaudePaneMode) => {
+    if (!canSelectMode || !paneMode || modeChanging) return;
+    setModeChanging(true);
+    const stillIdle = () => modeGuard.current.target === modeTarget && modeGuard.current.enabled;
+    const read = async () => {
+      const result = await getPane(paneToWatch, host);
+      return result?.ok ? readClaudePaneMode(result.content) : undefined;
+    };
+    try {
+      let mode = await read();
+      const visited = new Set<ClaudePaneMode>();
+      while (mode && mode !== target && !visited.has(mode) && stillIdle()) {
+        visited.add(mode);
+        const sent = await sendKey(paneToWatch, "ShiftTab", host);
+        if (!sent?.ok) break;
+        const previous = mode;
+        for (let attempt = 0; attempt < 4 && mode === previous && stillIdle(); attempt++) {
+          await new Promise(resolve => window.setTimeout(resolve, 180));
+          mode = await read();
+        }
+      }
+      if (stillIdle()) setPaneMode(mode);
+      if (mode !== target || !stillIdle()) onToast?.("No se pudo confirmar el modo de permisos", false);
+    } finally {
+      setModeChanging(false);
+    }
+  };
   const liveEligible = !chat.active && !!(
     paneToWatch &&
     shouldUseHerdrLive({
@@ -658,7 +705,7 @@ export default function TerminalViewer({ agent, activePane, herdrLive, canType, 
           )}
           {renderer === "xterm" ? (
             <TerminalBoundary onFailure={() => setFailed(true)}>
-            <Suspense fallback={<div className="flex-1 bg-black" />}>
+            <Suspense fallback={<div className="flex-1 bg-[var(--terminal-bg)]" />}>
               {liveActive ? (
                 <XtermView
                   ref={xtermCopyRef}
@@ -723,6 +770,49 @@ export default function TerminalViewer({ agent, activePane, herdrLive, canType, 
           {/* hidden file input behind 📎 — image/* opens galería/cámara on the phone; pdf/audio add Archivos */}
           <input ref={fileRef} type="file" accept="image/*,application/pdf,.pdf,audio/*,.mp3,.m4a,.wav" className="hidden"
             onChange={(e) => { const f = e.target.files?.[0]; if (f) void attachFile(f); e.target.value = ""; }} />
+          {chat.active ? <div className="pane-chat-composer">
+            <div className="flex flex-wrap items-center gap-1 font-mono text-[11px]">
+              <span className="pane-chat-chip pane-chat-agent">{agent.name}</span>
+              {chat.metadata?.model && <span className="pane-chat-chip" title={agent.id === "claude"
+                ? "cambiar el modelo aquí cambiaría tu modelo por defecto" : "Usa /model en la terminal para cambiar de modelo"}>
+                {chat.metadata.model}
+              </span>}
+              {chat.metadata?.effort && <span className="pane-chat-chip ml-auto" title="Cambia el esfuerzo para esta sesión desde la terminal">
+                {chat.metadata.effort}
+              </span>}
+            </div>
+            <textarea value={text} onChange={e => setText(e.target.value)} onPaste={onComposePaste}
+              onKeyDown={onComposeKeyDown} rows={2}
+              aria-label={`Mensaje a ${agent.name} en ${host ?? "local"}`}
+              placeholder="Escribe un mensaje"
+              className="w-full resize-none bg-transparent px-2 py-2 text-base text-white placeholder:text-[var(--muted)] focus:outline-none sm:text-sm" />
+            <div className="flex flex-wrap items-center gap-2 border-t border-ink-line pt-2">
+              {sheetAttachButton}
+              {paneMode && canSelectMode ? <select aria-label="Modo de permisos"
+                className="pane-chat-chip max-w-full" value={paneMode} disabled={modeChanging}
+                onChange={e => void changeMode(e.target.value as ClaudePaneMode)}>
+                {CLAUDE_PANE_MODES.map(([value, label]) => <option key={value} value={value}>{label}</option>)}
+              </select> : chat.metadata?.mode && <span className="pane-chat-chip" title={
+                working ? "La sesión está trabajando" : paneState === "blocked"
+                  ? "Resuelve el diálogo en la terminal" : "El modo actual no se pudo verificar en la terminal"
+              }>{chat.metadata.mode}</span>}
+              <button type="button" className="glass-chip px-2 py-1 text-xs" aria-expanded={sheetExtrasOpen}
+                aria-controls="chat-compose-extras" onClick={toggleSheetExtras}>extras</button>
+              <div className="ml-auto flex items-center gap-2">
+                {working && agent.id === "claude" && <button type="button" onClick={() => key("SendNow")}
+                  className="glass-chip px-2 py-1 text-xs" title="Enviar lo encolado ahora">⚡ ya</button>}
+                <button type="button" onClick={() => void send()} disabled={!text.trim() || sending || uploading}
+                  className="agent-send px-3 py-1.5 text-sm disabled:opacity-40">
+                  {sending ? "enviando…" : uploading ? "subiendo…" : "enviar"}
+                </button>
+              </div>
+            </div>
+            <div id="chat-compose-extras" hidden={!sheetExtrasOpen}>
+              <div className="agent-keys flex gap-1.5 overflow-x-auto py-2">{sheetAgentKeys}</div>
+              {sheetMacroRow}
+              <div className="flex flex-wrap gap-3">{sheetEnterChecks}</div>
+            </div>
+          </div> : <>
           {/* ≥640 px: mismo bloque de controles que antes del encargo compacto */}
           <div className="hidden sm:block">
             <div className="agent-keys mb-1 flex items-center gap-1.5 overflow-x-auto">
@@ -788,6 +878,7 @@ export default function TerminalViewer({ agent, activePane, herdrLive, canType, 
               </button>
             </div>
           </div>
+          </>}
         </div>
       </div>
     );

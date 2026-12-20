@@ -435,7 +435,8 @@ screen and receives a token of its own.
   switched from the machine itself; loopback and `MT3K_TRUST_CIDR` keep full access.
 - **Other sites:** a request whose `Origin` is another site is refused for every write, and for
   reads too once access is required. Tools and federated panels send no `Origin` and are unaffected.
-- **Not covered yet:** QR code, HTTPS (pair on a network you trust), federated hosts and web-tool
+- **Scan the QR code** beside the pairing link in Settings to open it on your device.
+- **Not covered yet:** HTTPS (pair on a network you trust), federated hosts and web-tool
   proxies for devices. A device that may open sessions cannot create folders, and needs `run` to
   send a first message.
 

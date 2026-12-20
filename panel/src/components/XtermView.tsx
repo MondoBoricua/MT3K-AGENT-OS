@@ -33,10 +33,8 @@ import {
 } from "../lib/kitty-images";
 import { snapshotLine, snapshotCols, trimTrailingSnapshotBlankLines, xtermFrame } from "../lib/xterm-frame";
 import {
-  TERMINAL_DEFAULT_CANVAS_BG,
   createCanvasBgThrottle,
   detectTerminalCanvasBgFromBuffer,
-  resolvedTerminalCanvasBg,
 } from "../lib/terminal-canvas-bg";
 
 /** Imperativo pa'l botón 📋: selección de xterm o pantalla visible. */
@@ -70,12 +68,23 @@ type Props = {
 };
 
 const XTERM_THEME = {
-  background: "#000000", foreground: "#e6e6e6",
   black: "#1c1c1c", red: "#cd3131", green: "#0dbc79", yellow: "#e5e510",
   blue: "#2472c8", magenta: "#bc3fbc", cyan: "#11a8cd", white: "#cccccc",
   brightBlack: "#666666", brightRed: "#f14c4c", brightGreen: "#23d18b", brightYellow: "#f5f543",
   brightBlue: "#3b8eea", brightMagenta: "#d670d6", brightCyan: "#29b8db", brightWhite: "#ffffff",
 };
+
+function terminalTheme(background?: string | null) {
+  const css = getComputedStyle(document.documentElement);
+  const color = (name: string) => css.getPropertyValue(`--terminal-${name}`).trim();
+  return {
+    ...XTERM_THEME,
+    background: background ?? color("bg"),
+    foreground: color("fg"),
+    cursor: color("cursor"),
+    selectionBackground: color("selection"),
+  };
+}
 
 const XtermView = forwardRef<XtermViewHandle, Props>(function XtermView(props, ref) {
   const wrapper = useRef<HTMLDivElement>(null);
@@ -83,8 +92,8 @@ const XtermView = forwardRef<XtermViewHandle, Props>(function XtermView(props, r
   const isLive = Boolean(props.live);
   const liveChannel = props.live?.channel;
   const [ready, setReady] = useState(false);
-  const [canvasBg, setCanvasBg] = useState(TERMINAL_DEFAULT_CANVAS_BG);
-  const canvasBgRef = useRef(TERMINAL_DEFAULT_CANVAS_BG);
+  const [canvasBg, setCanvasBg] = useState(() => terminalTheme().background);
+  const canvasBgRef = useRef(canvasBg);
   useEffect(() => {
     const el = wrapper.current!;
     const check = () => { if (el.clientWidth > 0 && el.clientHeight > 0) setReady(true); };
@@ -94,6 +103,19 @@ const XtermView = forwardRef<XtermViewHandle, Props>(function XtermView(props, r
     return () => observer.disconnect();
   }, []);
   const termApi = useRef<Terminal | null>(null);
+  const detectedBackground = useRef<string | null>(null);
+  const applyTerminalTheme = (detected: string | null) => {
+    detectedBackground.current = detected;
+    const theme = terminalTheme(detected);
+    canvasBgRef.current = theme.background;
+    setCanvasBg(theme.background);
+    if (termApi.current) termApi.current.options.theme = theme;
+  };
+  useEffect(() => {
+    const observer = new MutationObserver(() => applyTerminalTheme(detectedBackground.current));
+    observer.observe(document.documentElement, { attributes: true, attributeFilter: ["data-theme"] });
+    return () => observer.disconnect();
+  }, []);
   const latest = useRef(props);
   latest.current = props;
   const update = useRef<() => void>(() => {});
@@ -165,16 +187,11 @@ const XtermView = forwardRef<XtermViewHandle, Props>(function XtermView(props, r
         fontFamily: getComputedStyle(el).fontFamily,
         fontSize: initFont,
         fontWeightBold: "600",
-        theme: { ...XTERM_THEME, background: canvasBgRef.current },
+        theme: terminalTheme(detectedBackground.current),
       });
       termApi.current = term;
       let cleanup: (() => void) | undefined;
-      const canvasThrottle = createCanvasBgThrottle((detected) => {
-        const resolved = resolvedTerminalCanvasBg(detected);
-        canvasBgRef.current = resolved;
-        setCanvasBg((prev) => (prev === resolved ? prev : resolved));
-        term.options.theme = { ...XTERM_THEME, background: resolved };
-      });
+      const canvasThrottle = createCanvasBgThrottle(applyTerminalTheme);
       const scheduleCanvasBg = () => {
         canvasThrottle.schedule(() =>
           detectTerminalCanvasBgFromBuffer(term.buffer.active, { rows: term.rows, cols: term.cols }),
@@ -849,16 +866,11 @@ const XtermView = forwardRef<XtermViewHandle, Props>(function XtermView(props, r
       fontFamily: getComputedStyle(el).fontFamily,
       fontSize: latest.current.fontSize,
       fontWeightBold: "600",
-      theme: { ...XTERM_THEME, background: canvasBgRef.current },
+      theme: terminalTheme(detectedBackground.current),
     });
     termApi.current = term;
     let cleanup: (() => void) | undefined;
-    const canvasThrottle = createCanvasBgThrottle((detected) => {
-      const resolved = resolvedTerminalCanvasBg(detected);
-      canvasBgRef.current = resolved;
-      setCanvasBg((prev) => (prev === resolved ? prev : resolved));
-      term.options.theme = { ...XTERM_THEME, background: resolved };
-    });
+    const canvasThrottle = createCanvasBgThrottle(applyTerminalTheme);
     const scheduleCanvasBg = () => {
       canvasThrottle.schedule(() =>
         detectTerminalCanvasBgFromBuffer(term.buffer.active, { rows: term.rows, cols: term.cols }),

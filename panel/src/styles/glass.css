@@ -55,10 +55,10 @@ html[data-glass="off"] {
 
 /* ── ambient backdrop: three soft lights behind everything ── */
 .app-root { isolation: isolate; }
-.ambient { position: fixed; inset: 0; z-index: -1; overflow: hidden; pointer-events: none; background: oklch(12% 0.014 270); }
+.ambient { position: fixed; inset: 0; z-index: -1; overflow: hidden; pointer-events: none; background: var(--ambient); }
 .ambient > i { position: absolute; display: block; border-radius: 50%; }
 .ambient > .orb-a { width: 70vmax; height: 70vmax; right: -22vmax; top: -30vmax;
-  background: radial-gradient(closest-side, oklch(58% 0.22 25 / 0.42), oklch(58% 0.22 25 / 0.12) 55%, transparent); }
+  background: radial-gradient(closest-side, var(--ambient-glow), var(--ambient-glow-faint) 55%, transparent); }
 .ambient > .orb-b { width: 78vmax; height: 78vmax; left: -30vmax; bottom: -38vmax;
   background: radial-gradient(closest-side, oklch(46% 0.16 285 / 0.5), oklch(46% 0.16 285 / 0.14) 55%, transparent); }
 .ambient > .orb-c { width: 56vmax; height: 56vmax; left: 28vw; top: 30vh; opacity: 0.55;
@@ -120,7 +120,7 @@ html[data-glass="off"] :is(.glass, .glass-chrome, .glass-pop, .surface) { -webki
 .glass-well {
   border: 1px solid oklch(100% 0 0 / 0.07);
   border-radius: var(--r-card);
-  background: oklch(12.5% 0.012 270);
+  background: var(--well);
   box-shadow: inset 0 1px 12px oklch(0% 0 0 / 0.55);
 }
 
@@ -132,7 +132,7 @@ html[data-glass="off"] :is(.glass, .glass-chrome, .glass-pop, .surface) { -webki
   box-shadow: inset 0 1px 3px oklch(0% 0 0 / 0.45);
   transition: border-color var(--dur-fast) ease, box-shadow var(--dur-fast) ease;
 }
-.glass-field:focus, .glass-field:focus-within { outline: none; border-color: oklch(62% 0.23 25 / 0.6); box-shadow: inset 0 1px 3px oklch(0% 0 0 / 0.45), 0 0 0 3px oklch(62% 0.23 25 / 0.16); }
+.glass-field:focus, .glass-field:focus-within { outline: none; border-color: var(--accent-focus); box-shadow: inset 0 1px 3px oklch(0% 0 0 / 0.45), 0 0 0 3px var(--accent-ring); }
 
 /* every text field in the app is a glass field, whatever utility classes it carries */
 :where(.app-root) :is(input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="file"]), textarea, select):not(.bg-transparent):not(.xterm-helper-textarea) {
@@ -142,8 +142,8 @@ html[data-glass="off"] :is(.glass, .glass-chrome, .glass-pop, .surface) { -webki
   box-shadow: inset 0 1px 3px oklch(0% 0 0 / 0.45);
 }
 :where(.app-root) :is(input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="file"]), textarea, select):not(.bg-transparent):not(.xterm-helper-textarea):focus {
-  outline: none; border-color: oklch(62% 0.23 25 / 0.6);
-  box-shadow: inset 0 1px 3px oklch(0% 0 0 / 0.45), 0 0 0 3px oklch(62% 0.23 25 / 0.16);
+  outline: none; border-color: var(--accent-focus);
+  box-shadow: inset 0 1px 3px oklch(0% 0 0 / 0.45), 0 0 0 3px var(--accent-ring);
 }
 
 /* nav item */
@@ -151,8 +151,8 @@ html[data-glass="off"] :is(.glass, .glass-chrome, .glass-pop, .surface) { -webki
 .nav-item[aria-current="page"] {
   color: white;
   border-color: oklch(100% 0 0 / 0.12);
-  background: linear-gradient(120deg, oklch(62% 0.23 25 / 0.32), oklch(62% 0.23 25 / 0.08) 60%, oklch(100% 0 0 / 0.04));
-  box-shadow: inset 0 1px 0 oklch(100% 0 0 / 0.14), 0 10px 24px -16px oklch(62% 0.23 25 / 0.9);
+  background: linear-gradient(120deg, var(--nav-accent, oklch(62% 0.23 25 / 0.32)), var(--nav-accent-faint, oklch(62% 0.23 25 / 0.08)) 60%, oklch(100% 0 0 / 0.04));
+  box-shadow: inset 0 1px 0 oklch(100% 0 0 / 0.14), 0 10px 24px -16px var(--nav-accent-shadow, oklch(62% 0.23 25 / 0.9));
 }
 
 /* sidebar nav: one column; two compact columns on short screens so the agent list keeps its room */
@@ -175,7 +175,7 @@ html[data-glass="off"] :is(.glass, .glass-chrome, .glass-pop, .surface) { -webki
     --_tint: var(--glass-tint-pop); --_blur: var(--glass-blur-chrome);
   }
   .dock > button { display: grid; place-items: center; width: 52px; height: 44px; border-radius: 999px; color: oklch(100% 0 0 / 0.55); transition: background-color var(--dur-fast) ease, color var(--dur-fast) ease; }
-  .dock > button[aria-current="page"] { color: white; background: linear-gradient(140deg, oklch(62% 0.23 25 / 0.55), oklch(62% 0.23 25 / 0.2)); box-shadow: inset 0 1px 0 oklch(100% 0 0 / 0.2); }
+  .dock > button[aria-current="page"] { color: white; background: linear-gradient(140deg, var(--dock-accent, oklch(62% 0.23 25 / 0.55)), var(--dock-accent-faint, oklch(62% 0.23 25 / 0.2))); box-shadow: inset 0 1px 0 oklch(100% 0 0 / 0.2); }
   .has-dock { padding-bottom: calc(72px + env(safe-area-inset-bottom)); }
 }
 
@@ -231,19 +231,19 @@ html[data-glass="full"]:is([data-fleet="working"], [data-fleet="blocked"]) .bran
 .space-session-nested[data-nest-depth="2"]::before,
 .space-session-nested[data-nest-depth="2"]::after { left: 24px; }
 .space-selected {
-  background: linear-gradient(115deg, #ff59632b, #ffffff0d);
-  box-shadow: inset 3px 0 #ff626d, inset 0 1px #ffffff14;
-  border-color: #ff9ca347;
+  background: linear-gradient(115deg, var(--session-accent-tint, #ff59632b), #ffffff0d);
+  box-shadow: inset 3px 0 var(--session-accent-line, #ff626d), inset 0 1px #ffffff14;
+  border-color: var(--session-accent-border, #ff9ca347);
 }
 .space-compose { margin-bottom: max(8px, env(safe-area-inset-bottom)); }
 .space-drawer .space-panel, .terminal-sheet .glass-solid, .session-picker.glass-solid {
-  --_tint: oklch(19% 0.02 270);
+  --_tint: var(--sheet-tint, oklch(19% 0.02 270));
   -webkit-backdrop-filter: none;
   backdrop-filter: none;
 }
 .agent-send {
   color: white;
-  background: linear-gradient(#d33746, #ad182b);
+  background: var(--send-background, linear-gradient(#d33746, #ad182b));
   box-shadow: inset 0 1px #ffffff50;
   border-radius: 14px;
 }
@@ -253,9 +253,9 @@ html[data-glass="full"]:is([data-fleet="working"], [data-fleet="blocked"]) .bran
 /* Separate the controls from the grid. The well and gutters stay opaque. */
 .mosaic {
   background:
-    radial-gradient(65% 100px at 80% 0%, #93253c80, transparent),
+    radial-gradient(65% 100px at 80% 0%, var(--session-accent-tint, #93253c80), transparent),
     radial-gradient(65% 110px at 18% 100%, #415bad80, transparent),
-    #10111c;
+    var(--mosaic-background, #10111c);
 }
 .mosaic .mosaic-band, .mosaic > footer {
   margin: 7px clamp(6px, 1vw, 16px);

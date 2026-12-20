@@ -17,7 +17,7 @@ const RESTORE_DISMISS_KEY = "mt3k.restore.dismissed";
 
 const HACKER = "/sprites/hacker.webp"; // standing/idle (row 2 = running-left, full frames)
 const LAPTOP = "/sprites/laptop.png"; // coding-on-laptop strip (6 good frames)
-const CODE_COLORS = ["#34d399", "#e6edf3", "#fb923c", "#60a5fa"];
+const CODE_COLORS = ["var(--success, #34d399)", "var(--room-text, #e6edf3)", "var(--room-warning, #fb923c)", "var(--room-info, #60a5fa)"];
 const CODE_W = [82, 56, 70, 44];
 
 /** Si el evento viene de un enlace o botón dentro de la tarjeta, no abrir la ficha del agente */

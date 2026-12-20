@@ -1,16 +1,16 @@
 /* The status light is painted inside the header. Keep the terminal plane opaque. */
 .hud-frame.glass-well {
-  --signal: #a6afc0;
-  border-color: color-mix(in srgb, var(--signal) 32%, #1a1b26);
+  --signal: var(--muted);
+  border-color: color-mix(in srgb, var(--signal) 32%, var(--hud-edge));
   container-type: inline-size;
 }
-.hud-frame.hud-frame--working { --signal: #34d399; }
-.hud-frame.hud-frame--blocked { --signal: #fbbf24; }
-.hud-frame.hud-frame--done { --signal: #38bdf8; }
+.hud-frame.hud-frame--working { --signal: var(--success); }
+.hud-frame.hud-frame--blocked { --signal: var(--warning); }
+.hud-frame.hud-frame--done { --signal: var(--info); }
 .hud-frame.hud-focused { box-shadow: 0 0 0 1px var(--signal); }
-.mosaic .hud-frame.hud-focused { outline: 2px solid #ff8186; outline-offset: 1px; }
+.mosaic .hud-frame.hud-focused { outline: 2px solid var(--error); outline-offset: 1px; }
 .hud-bar {
-  background: linear-gradient(115deg, color-mix(in srgb, var(--signal) 12%, #151623), #10111a 55%);
+  background: linear-gradient(115deg, color-mix(in srgb, var(--signal) 12%, var(--hud-surface)), var(--hud-bg) 55%);
   border-color: color-mix(in srgb, var(--signal) 25%, transparent);
   box-shadow: inset 0 1px 0 #ffffff15;
   font-variant-numeric: tabular-nums;

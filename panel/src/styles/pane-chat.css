@@ -1,0 +1,43 @@
+.pane-chat-user {
+  background: color-mix(in oklch, var(--accent) 15%, var(--ink-850));
+}
+.pane-chat-code {
+  border-radius: 4px;
+  padding: 0.08em 0.3em;
+  background: color-mix(in oklch, var(--warning) 12%, var(--ink-850));
+  color: var(--warning);
+}
+.pane-chat-block {
+  margin-block: 0.4rem;
+  border: 1px solid var(--ink-line);
+  border-radius: 8px;
+  padding: 0.35rem;
+  background: var(--ink-900);
+}
+
+.pane-chat-user {
+  border-inline-start: 2px solid var(--accent);
+}
+
+.pane-chat-composer {
+  border: 1px solid var(--ink-line);
+  border-radius: 10px;
+  background: var(--ink-850);
+  padding: 0.5rem;
+}
+
+.pane-chat-chip {
+  border: 1px solid var(--ink-line);
+  border-radius: 4px;
+  padding: 0.2rem 0.45rem;
+  color: var(--text);
+  background: var(--ink-700);
+  font-family: inherit;
+  font-size: 11px;
+}
+
+.pane-chat-agent {
+  padding-inline-end: 0.85rem;
+  background: color-mix(in oklch, var(--accent) 25%, var(--ink-850));
+  clip-path: polygon(0 0, calc(100% - 0.5rem) 0, 100% 50%, calc(100% - 0.5rem) 100%, 0 100%);
+}

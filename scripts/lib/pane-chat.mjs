@@ -88,7 +88,52 @@ async function threadRows(db, cwd, start) {
   return rows;
 }
 
-function parse(row, meta, add) {
+const hidden = "•••";
+const shellValue = String.raw`(?:"(?:\\.|[^"\\])*"?|'[^']*'?|\\.|[^\s"'&;|\\])+`;
+const secretName = String.raw`(?:api[_-]?key|token|key|secret|password|passwd)`;
+const secretAssignment = new RegExp(String.raw`(\b${secretName}\b["']?\s*(?:[=:]\s*|\s+))${shellValue}`, "gi");
+const quotedSecretEnv = /["'][\w]*(?:TOKEN|KEY|SECRET|PASS|AUTH|COOKIE)\w*\s*=/i;
+const secretEnv = new RegExp(String.raw`(\b[\w]*?(?:TOKEN|KEY|SECRET|PASS|AUTH|COOKIE)\w*\s*=\s*)${shellValue}`, "gi");
+
+export function redactToolDetail(value) {
+  const line = value.split(/[\r\n\u0085\u2028\u2029]/u, 1)[0]
+    .replace(/\x1b\[[0-?]*[ -/]*[@-~]/g, "")
+    .replace(/\t/g, " ")
+    .replace(/[\p{Cc}\p{Cf}]/gu, "");
+  // Header and quoted assignment syntax varies across shells and JSON. Mask the
+  // whole line when the credential boundary is ambiguous.
+  if (/\bauthorization\b|\bbearer\b/i.test(line) || quotedSecretEnv.test(line)) return hidden;
+  return Array.from(line
+    .replace(/(\b[a-z][a-z\d+.-]*:\/\/)[^\s/"']+:[^\s/"']*@/gi, "$1" + hidden + "@")
+    .replace(secretEnv, "$1" + hidden)
+    .replace(secretAssignment, "$1" + hidden)
+    .replace(/\b(?:sk-|ghp_|gho_|github_pat_|xox[abp]-|AKIA)[\w-]+/gi, hidden)
+    .replace(/[a-z\d+/_-]{32,}={0,2}/gi, hidden)
+    .trim()).slice(0, 160).join("");
+}
+
+function toolCall(block, name) {
+  let args = block.input ?? block.arguments;
+  if (typeof args === "string") {
+    try { args = JSON.parse(args); } catch { args = undefined; }
+  }
+  const command = [args?.command, args?.cmd, block.type === "custom_tool_call" ? block.input : null]
+    .find(value => typeof value === "string" && value.trim());
+  const candidate = [block.description, args?.description, command, args?.file_path, args?.path, args?.query, args?.pattern]
+    .find(value => typeof value === "string" && value.trim());
+  const detail = candidate ? redactToolDetail(candidate) : "";
+  return { name, ...(detail && { detail, ...(candidate === command && { command: true }) }) };
+}
+
+export function restrictPaneChat(result, owner) {
+  if (owner || !Array.isArray(result?.items)) return result;
+  return {
+    ...result,
+    items: result.items.map(({ calls, detail, resultBytes, ...item }) => item),
+  };
+}
+
+function parse(row, meta, add, includeDetails) {
   const p = row.type === "response_item" ? row.payload : null;
   if (row.type === "turn_context") {
     meta.model = row.payload.model ?? meta.model;
@@ -110,18 +155,20 @@ function parse(row, meta, add) {
     if (!b) continue;
     if (message && ["text","input_text","output_text"].includes(b.type)) add(role,b.text);
     if (["tool_use","function_call","custom_tool_call"].includes(b.type)) {
-      // Arguments, descriptions and paths can all contain credentials.
       const name = typeof b.name === "string" && /^[a-zA-Z0-9_.:-]{1,80}$/.test(b.name)
         && !/sk-|token=|bearer/i.test(b.name) ? b.name : "Herramienta";
-      add("tool","",name);
+      add("tool","",name,includeDetails ? toolCall(b, name) : undefined);
     }
     if (["tool_result","function_call_output","custom_tool_call_output"].includes(b.type)) {
-      add("result","");
+      const body = b.content ?? b.output;
+      const bytes = includeDetails && body != null
+        ? Buffer.byteLength(typeof body === "string" ? body : JSON.stringify(body)) : 0;
+      add("result","",undefined,undefined,bytes);
     }
   }
 }
 
-async function history(session,after,identity) {
+async function history(session,after,identity,includeDetails = false) {
   const {path,model,effort} = session;
   const file = await checkedOpen(session);
   try {
@@ -149,17 +196,23 @@ async function history(session,after,identity) {
     // Collapse a run before either cap. A result-only delta extends the
     // previous group in the browser without counting a call twice.
     let tools;
+    let calls = [];
+    let resultBytes = 0;
     function flushTools() {
       if (!tools) return;
-      push({role:"tool", text:"", tools:[...tools]});
+      push({role:"tool", text:"", tools:[...tools], ...(calls.length && {calls}), ...(resultBytes && {resultBytes})});
+      calls = [];
+      resultBytes = 0;
       tools = undefined;
     }
-    function add(role,text,name) {
+    function add(role,text,name,call,bytes = 0) {
       if (role === "tool" || role === "result") {
         tools ??= new Map();
+        resultBytes += bytes;
         if (role === "tool") {
           const label = tools.size >= 32 && !tools.has(name) ? "Otras" : name;
           tools.set(label,(tools.get(label) ?? 0)+1);
+          if (call && calls.length < 100) calls.push(call);
         }
         return;
       }
@@ -170,7 +223,7 @@ async function history(session,after,identity) {
     const lines = buf.toString("utf8",0,end).split("\n");
     if (reset && start) lines.shift();
     for (const line of lines) if (line) {
-      try { parse(JSON.parse(line),meta,add); } catch { /* malformed history row */ }
+      try { parse(JSON.parse(line),meta,add,includeDetails); } catch { /* malformed history row */ }
     }
     flushTools();
     for (const k in meta) if (typeof meta[k] !== "string" || meta[k].length > 100) delete meta[k];
@@ -209,7 +262,7 @@ export async function paneChat(proc,after,home=homedir()) {
 export function createPaneReader(lookup, home=homedir(), now=Date.now, startOf=processStart) {
   const cache = new Map();
   const running = new Map();
-  async function read(id, after) {
+  async function read(id, after, includeDetails) {
     try {
       // A live PID alone does not establish foreground ownership. Refresh the
       // pane binding even within the TTL, including when a PID is recycled.
@@ -230,20 +283,20 @@ export function createPaneReader(lookup, home=homedir(), now=Date.now, startOf=p
         if (cache.size >= 256) cache.delete(cache.keys().next().value);
         cache.set(id,entry);
       }
-      return await history(entry.session,after,pid+":"+start);
+      return await history(entry.session,after,pid+":"+start,includeDetails);
     } catch {
       cache.delete(id);
       return unavailable;
     }
   }
-  return async function poll(id, after) {
+  return async function poll(id, after, includeDetails = false) {
     while (running.has(id)) {
       const current = running.get(id);
-      if (current.after === after) return current.promise;
+      if (current.after === after && current.includeDetails === includeDetails) return current.promise;
       await current.promise;
     }
-    const promise = read(id,after).finally(()=>running.delete(id));
-    running.set(id,{after,promise});
+    const promise = read(id,after,includeDetails).finally(()=>running.delete(id));
+    running.set(id,{after,includeDetails,promise});
     return promise;
   };
 }

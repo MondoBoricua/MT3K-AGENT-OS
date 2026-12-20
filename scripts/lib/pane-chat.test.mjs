@@ -4,7 +4,7 @@ import { mkdtemp, mkdir, writeFile, appendFile, rm, symlink, rename, utimes } fr
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { execFileSync } from "node:child_process";
-import { createPaneReader, historyRoot, paneChat } from "./pane-chat.mjs";
+import { createPaneReader, historyRoot, paneChat, redactToolDetail, restrictPaneChat } from "./pane-chat.mjs";
 
 async function fixture(t) {
   const home = await mkdtemp(join(tmpdir(),"chat-"));
@@ -182,4 +182,54 @@ test("many distinct tool names stay bounded without losing call totals", async t
   assert.equal(data.items[0].tools.length,33);
   assert.equal(data.items[0].tools.reduce((n,[,count])=>n+count,0),500);
   assert.ok(Buffer.byteLength(JSON.stringify(data))<121000);
+});
+
+test("tool detail redacts credentials before truncation", () => {
+  const cases = [
+    ['curl -H "Authorization: Bearer ' + 'demoAuth" https://example.org', "demoAuth"],
+    ['curl -H "Authorization: Basic ' + 'demoBasic" https://example.org', "demoBasic"],
+    ["echo Bearer demoBearer", "demoBearer"],
+    ["export GH_TOKEN='demo token' OTHER_KEY=demoKey AUTH_COOKIE=demoCookie", "demo token", "demoKey", "demoCookie"],
+    ["git remote add origin https://demoUser:demoPass@example.org/repo", "demoUser", "demoPass"],
+    ["aws --access-key AKIAEXAMPLEKEYVALUE", "AKIAEXAMPLEKEYVALUE"],
+    ['cmd --password "two words" --PASSWD another --api_key third', "two words", "another", "third"],
+    ["cmd ToKeN=four KeY: five secret six", "four", "five", "six"],
+    ["cmd sk-demo ghp_demo gho_demo github_pat_demo xoxa-demo xoxb-demo xoxp-demo", "sk-demo", "ghp_demo", "gho_demo", "github_pat_demo", "xoxa-demo", "xoxb-demo", "xoxp-demo"],
+    ["cmd 0123456789abcdef0123456789abcdef abcdefghijklmnopqrstuvwxyz0123456789+/==", "0123456789abcdef0123456789abcdef", "abcdefghijklmnopqrstuvwxyz0123456789+/=="],
+    ["export SERVICE_SECRET=one DB_PASS=two AUTH_HEADER=three SESSION_COOKIE=four PRIVATE_KEY=five", "one", "two", "three", "four", "five"],
+    ['Authorization: "Basic mockSecret"', "mockSecret"],
+    ['{"Authorization":"Basic mockSecret"}', "mockSecret"],
+    ['echo Bearer "mockSecret"', "mockSecret"],
+    ['export "SESSION_COOKIE=mock secret"', "mock secret", "secret"],
+    ['postgres://name:with@password@example.test/db', "with", "password"],
+    ["cmd --pass\x1b[31mword\tvalue", "value"],
+  ];
+  for (const [input, ...secrets] of cases) {
+    const output = redactToolDetail(input);
+    assert.ok(output.includes("•••"));
+    for (const secret of secrets) assert.ok(!output.includes(secret), output);
+  }
+  assert.equal(redactToolDetail("echo hello\necho hidden"), "echo hello");
+  assert.equal(redactToolDetail("ab ".repeat(100)).length, 160);
+});
+
+test("concurrent owner and device readers share counts but never detail", async t => {
+  const {home,proc,file} = await fixture(t);
+  await writeFile(file,line({type:"assistant",message:{content:[
+    {type:"tool_use",name:"Bash",input:{description:"Read the config",command:"hidden command"}},
+    {type:"tool_use",name:"Bash",input:{command:"curl --token privateValue\necho hidden"}},
+    {type:"tool_use",name:"Read",input:{file_path:"/tmp/config"}},
+  ]}})+line({type:"user",message:{content:[{type:"tool_result",content:"hidden output"}]}}));
+  const read = createPaneReader(async () => proc, home, Date.now, async () => Date.now() - 500);
+  const [owner, device] = await Promise.all([read("pane", null, true), read("pane", null, false)]);
+  assert.deepEqual(owner.items[0].calls, [
+    {name:"Bash",detail:"Read the config"},
+    {name:"Bash",detail:"curl --token •••",command:true},
+    {name:"Read",detail:"/tmp/config"},
+  ]);
+  assert.equal(owner.items[0].resultBytes, 13);
+  assert.deepEqual(device.items, [{role:"tool",text:"",tools:[["Bash",2],["Read",1]]}]);
+  assert.deepEqual(restrictPaneChat(owner, false).items, device.items);
+  assert.equal(restrictPaneChat(owner, true), owner);
+  assert.ok(!JSON.stringify(owner).includes("hidden"));
 });
