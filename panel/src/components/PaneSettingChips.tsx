@@ -58,17 +58,17 @@ export function PaneSettingChips({ paneId, host, model, effort, disabledReason, 
     {kinds.map(([kind, label]) => {
       const value = confirmed[kind] ?? (kind === "model" ? model : effort);
       const reason = disabledReason || (busy ? "Esperando confirmación de la terminal" : undefined);
-      return <span key={kind} className={kind === "effort" ? "ml-auto" : undefined} title={reason || "El cambio se aplica solo a esta sesión"}>
+      return <span key={kind} className={`chat-segment chat-${kind}`} title={reason || "El cambio se aplica solo a esta sesión"}>
         <button type="button" className="pane-chat-chip disabled:opacity-60"
           disabled={Boolean(reason)} aria-label={`${label}${value ? `: ${value}` : ""}`}
           aria-expanded={menu?.kind === kind} onClick={() => {
             if (menu?.kind === kind) setMenu(undefined);
             else void request(kind, "?");
-          }}>{value || label} <span aria-hidden>▾</span></button>
+          }}>{value || label}{!reason && <span aria-hidden> ▾</span>}</button>
       </span>;
     })}
     {menu && !disabledReason && <div className="flex w-full flex-wrap items-center gap-1">
-      <select className="pane-chat-chip max-w-full" aria-label={menu.kind === "model" ? "Modelo de la sesión" : "Esfuerzo de la sesión"}
+      <select className="pane-chat-chip bg-transparent max-w-full" aria-label={menu.kind === "model" ? "Modelo de la sesión" : "Esfuerzo de la sesión"}
         disabled={busy} value="" onChange={e => void request(menu.kind, e.currentTarget.value)}>
         <option value="" disabled>{menu.kind === "model" ? "Elige un modelo" : "Elige el esfuerzo"}</option>
         {menu.options.map(option => <option key={option} value={option}>{option}</option>)}

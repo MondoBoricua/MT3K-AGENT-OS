@@ -2,7 +2,45 @@ import "../styles/pane-chat.css";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { paneMarkdown, unwrapPaneMessage } from "../lib/pane-markdown";
 import { getHistory } from "../lib/api";
-import { mergeHistory, toolSummary, userBubble, parseHistory, pollDelay, reconcile, type Item } from "../lib/chat-pending";
+import { mergeHistory, userBubble, parseHistory, pollDelay, reconcile, type Item } from "../lib/chat-pending";
+
+import { ChatIcon } from "../lib/chat-icon";
+
+function StatusDot({ failed, running }: { failed?: boolean; running?: boolean }) {
+  const state = failed ? "failed" : running ? "running" : "done";
+  return <span className={`chat-dot ${state}`} role="img" aria-label={{done:"Terminada",failed:"Fallida",running:"En curso"}[state]}>
+    {state !== "running" && <ChatIcon name={failed ? "cross" : "check"} />}
+  </span>;
+}
+
+function ToolGroup({ item, running }: { item: Item; running: boolean }) {
+  const { tools = [], calls, failed, resultBytes } = item;
+  const count = tools.reduce((sum, [, n]) => sum + n, 0);
+  return <details className="chat-tools" open={running || undefined}>
+    <summary><StatusDot failed={Boolean(failed)} running={running} /><ChatIcon name="wrench" />
+      <span>{count ? `${count} tool call${count === 1 ? "" : "s"}` : "Resultados"}{failed ? ` · ${failed} failed` : ""}</span><ChatIcon name="next" />
+    </summary>
+    <div className="chat-calls">
+      {calls ? calls.map((call, i) => {
+        const label = <><StatusDot failed={call.failed} running={running && i === calls.length - 1} />
+          <ChatIcon name={call.command ? "shell" : "wrench"} /><strong>{call.name}</strong></>;
+        return call.detail || call.description ? <details key={i} className="chat-call">
+          <summary>{label}<code className={call.command ? "pane-chat-code" : ""}>{call.detail}</code><ChatIcon name="next" /></summary>
+          <div>{call.detail && <p>{call.detail}</p>}{call.description && <p>Descripción del agente: {call.description}</p>}</div>
+        </details> : <div key={i} className="chat-call-label">{label}</div>;
+      }) : tools.map(([name, n]) => <div key={name} className="chat-call-label"><ChatIcon name="wrench" /><strong>{name}</strong> ×{n}</div>)}
+      {!calls && <p>argumentos ocultos</p>}
+      {calls && count > calls.length && <p>{count - calls.length} llamadas más</p>}
+      {Boolean(resultBytes) && <p>{resultBytes} bytes de resultados</p>}
+    </div>
+  </details>;
+}
+
+function usageLine(usage: Item["usage"]) {
+  if (!usage) return "";
+  return [usage.inputTokens != null && `${usage.inputTokens} in`, usage.outputTokens != null && `${usage.outputTokens} out`,
+    usage.costUsd != null && `$${usage.costUsd}`, usage.durationMs != null && `${usage.durationMs / 1000}s`].filter(Boolean).join(" · ");
+}
 
 type Feed = { items: Item[]; model?: string; effort?: string; mode?: string };
 function ChatView({ feed, pending, working }: { feed: Feed; pending: string[]; working: boolean }) {
@@ -27,62 +65,40 @@ function ChatView({ feed, pending, working }: { feed: Feed; pending: string[]; w
   useLayoutEffect(() => {
     if (follow.current) jump();
   }, [feed, pending, working]);
-  return <section className="pane-chat relative flex min-h-0 flex-1 flex-col overflow-hidden">
+  return <section className="pane-chat font-mono relative flex min-h-0 flex-1 flex-col overflow-hidden">
     {feedback && <p className="px-3 text-xs text-[var(--muted)]" role="status">{feedback}</p>}
-    <div ref={box} className="min-h-0 flex-1 space-y-3 overflow-y-auto overscroll-contain p-3 text-sm leading-relaxed [overflow-wrap:anywhere]"
+    <div ref={box} className="chat-scroll"
       onScroll={({ currentTarget: el }) => {
         follow.current = el.scrollHeight - el.clientHeight - el.scrollTop < 40;
         setScrolledUp(!follow.current);
       }}>
+      <div className="chat-column">
       {!feed.items.length && !pending.length && <p>Aún no hay mensajes.</p>}
-      {feed.items.map(({ role, tools, calls, resultBytes, text }, i) => {
-        if (tools) {
-          const omitted = calls ? tools.reduce((sum, [, count]) => sum + count, 0) - calls.length : 0;
-          const running = working && i === feed.items.length - 1;
-          return <details key={i} open={running || undefined} className="max-w-[72ch] rounded-lg border border-ink-line px-3 py-1.5 text-xs text-[var(--muted)]">
-            <summary className="cursor-pointer">
-              <span aria-hidden className={running ? "text-[var(--warning)]" : "text-[var(--success)]"}>{running ? "◌" : "✓"}</span>
-              {" ⚙ "}{toolSummary(tools)} · {running ? "en curso" : "terminado"}
-            </summary>
-            <ul className="space-y-1 py-1 pl-4 font-mono">
-              {calls ? calls.map(({ name, detail, description, command }, index) =>
-                <li key={index}>
-                  <div className="flex min-w-0 items-baseline gap-2">
-                  <span aria-hidden className={running && index === calls.length - 1 ? "text-[var(--warning)]" : "text-[var(--success)]"}>
-                    {running && index === calls.length - 1 ? "◌" : "✓"}
-                  </span>
-                  <span aria-hidden>⚙</span><strong className="shrink-0">{name}</strong>
-                  {detail && (command
-                    ? <code className="pane-chat-code truncate" title={detail}>{detail}</code>
-                    : <span className="truncate" title={detail}>{detail}</span>)}
-                  </div>
-                  {description && <p className="ml-6 break-words text-[var(--muted)]">descripción del agente: {description}</p>}
-                </li>) : tools.map(([name, count]) => <li key={name}><strong>{name}</strong> ×{count}</li>)}
-            </ul>
-            {omitted > 0 && <p className="pl-4">{omitted} llamadas más</p>}
-            {Boolean(resultBytes) && <p className="pl-4">{resultBytes} bytes de resultados</p>}
-            {!calls && <p className="pl-4">argumentos ocultos</p>}
-          </details>;
-        }
+      {feed.items.map((item, i) => {
+        const {role, text} = item;
+        if (item.tools) return <ToolGroup key={i} item={item} running={working && i === feed.items.length - 1} />;
         const user = role === "user";
         const bubble = user ? userBubble(text) : { text, from: undefined };
         const message = unwrapPaneMessage(bubble.text, user);
         if (!message.text.trim()) return null;
-        return <div key={i} className={`w-fit max-w-[min(100%,72ch)] whitespace-pre-wrap ${user ? "pane-chat-user ml-auto rounded-xl px-3 py-2" : ""}`}>
+        return <div key={i} className={user ? "pane-chat-user" : "chat-answer"}>
           {bubble.from && <small className="block text-[var(--muted)]">de {bubble.from}</small>}
           {message.pasted && <small className="block text-[var(--muted)]">pegado</small>}
-          {paneMarkdown(message.text, copy)}
-          <button type="button" aria-label="Copiar mensaje" onClick={() => void copy(message.text)}
-            className="mt-1 block text-xs text-[var(--muted)] hover:underline">copiar</button>
+          <div className="chat-prose">{paneMarkdown(message.text, copy)}</div>
+          <div className="chat-actions">
+            {usageLine(item.usage)}
+            <button type="button" aria-label="Copiar mensaje" onClick={() => void copy(message.text)}><ChatIcon name="copy" /></button>
+          </div>
         </div>;
       })}
-      {pending.map((text,i) => <div key={i} className="pane-chat-user ml-auto w-fit max-w-[min(100%,72ch)] rounded-xl px-3 py-2">
+      {pending.map((text,i) => <div key={i} className="pane-chat-user">
         {paneMarkdown(unwrapPaneMessage(text, true).text, copy)}
         <small className="text-[var(--muted)]">pendiente</small>
       </div>)}
-      {working && <p className="text-xs text-[var(--warning)]" role="status">◌ trabajando…</p>}
+      </div>
     </div>
-    {scrolledUp && <button type="button" onClick={jump} className="glass-pop absolute bottom-2 right-3 px-3 py-1 text-xs">↓ al final</button>}
+    {working && <p className="chat-working" role="status"><StatusDot running />Trabajando…</p>}
+    {scrolledUp && <button type="button" onClick={jump} className="chat-jump" aria-label="Ir al último mensaje"><ChatIcon name="down" /></button>}
   </section>;
 }
 
@@ -177,9 +193,6 @@ export function usePaneChat(id: string, host?: string, working = false) {
         <path d="M5 5h14a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H9l-4 3v-3a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2Z" /><path d="M8 10h8m-8 3h5" />
       </svg>}
     </button>
-    {active && <span role="img" tabIndex={0} className="grid h-6 w-5 shrink-0 place-items-center text-xs text-[var(--muted)]"
-      title="El historial del chat puede tardar unos segundos en actualizarse"
-      aria-label="El historial del chat puede tardar unos segundos en actualizarse">ⓘ</span>}
     {wanted && !active && <span className="sr-only" role="status">{status || "Cargando chat…"}</span>}
   </>;
   const view = readyFeed && <ChatView feed={readyFeed} pending={pending} working={working} />;

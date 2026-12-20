@@ -1,5 +1,7 @@
 import { createElement as h, type ReactNode } from "react";
 
+import { ChatIcon } from "./chat-icon.ts";
+
 export function unwrapPaneMessage(text: string, user: boolean) {
   if (user) text = text.replace(/<system-reminder>(?:(?!<\/?system-reminder>)[\s\S])*<\/system-reminder>/g, "");
   const pasted = user && /^\s*<pasted_content id="[^"<>\r\n]+">((?:(?!<\/?pasted_content\b)[\s\S])*)<\/pasted_content>\s*$/.exec(text);
@@ -42,7 +44,8 @@ export function paneMarkdown(text: string, copy: (text: string) => void): ReactN
       }
       const code = lines.slice(i + 1, end).join("\n");
       nodes.push(h("div", { key, className: "pane-chat-block" },
-        h("button", { type: "button", onClick: () => copy(code), className: "glass-chip px-2 py-1 text-xs" }, "copiar"),
+        h("div", { className: "chat-code-header" }, h("span", null, line.slice(3).trim() || "text"),
+          h("button", { type: "button", "aria-label": "copiar código", onClick: () => copy(code) }, h(ChatIcon, { name: "copy" }))),
         h("pre", { className: "overflow-x-auto p-2 text-xs" }, h("code", null, code))));
       i = end;
       continue;

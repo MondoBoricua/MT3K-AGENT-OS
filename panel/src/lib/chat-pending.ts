@@ -1,6 +1,16 @@
-type ToolCall = { name: string; detail?: string; description?: string; command?: boolean };
+type ToolCall = { name: string; detail?: string; description?: string; failed?: boolean; command?: boolean };
+type Usage = Partial<Record<"inputTokens" | "outputTokens" | "costUsd" | "durationMs", number>>;
+function readUsage(value: unknown): Usage | undefined {
+  if (!value || typeof value !== "object") return;
+  const usage: Usage = {};
+  for (const key of ["inputTokens", "outputTokens", "costUsd", "durationMs"] as const) {
+    const n = (value as Usage)[key];
+    if (typeof n === "number" && Number.isFinite(n) && n >= 0) usage[key] = n;
+  }
+  return Object.keys(usage).length ? usage : undefined;
+}
 type Counts = [string, number][];
-export type Item = { role: "assistant" | "user" | "tool" | "result"; text: string; name?: string; tools?: Counts; calls?: ToolCall[]; resultBytes?: number };
+export type Item = { role: "assistant" | "user" | "tool" | "result"; text: string; name?: string; tools?: Counts; calls?: ToolCall[]; failed?: number; usage?: Usage; resultBytes?: number };
 export function reconcile(pending: string[], items: Item[]) {
   const next = [...pending];
   for (const item of items) {
@@ -48,13 +58,17 @@ export function parseHistory(value: unknown): History | null {
           if (!call || typeof call.name !== "string" || !/^[a-zA-Z0-9_.:-]{1,80}$/.test(call.name) || /sk-|bearer/i.test(call.name)) continue;
           const detail = typeof call.detail === "string" ? Array.from(call.detail).slice(0, 160).join("") : undefined;
           const description = call.command === true && typeof call.description === "string" ? Array.from(call.description).slice(0, 160).join("") : undefined;
-          calls.push({ name: call.name, detail, description, command: call.command === true });
+          calls.push({ name: call.name, detail, description, ...(call.failed === true && {failed:true}), command: call.command === true });
         }
       }
       const resultBytes = Number.isSafeInteger(item.resultBytes) && item.resultBytes > 0 ? Number(item.resultBytes) : 0;
-      result.items.push({role:"tool", text:"", tools:counts, ...(calls.length && {calls}), ...(resultBytes && {resultBytes})});
+      const reportedFailures = Number.isSafeInteger(item.failed) && item.failed > 0 ? item.failed : 0;
+      const failed = Math.min(counts.reduce((sum, [, n]) => sum + n, 0),
+        Math.max(reportedFailures, calls.filter(call => call.failed).length));
+      result.items.push({...(failed && {failed}), role:"tool", text:"", tools:counts, ...(calls.length && {calls}), ...(resultBytes && {resultBytes})});
     } else {
-      result.items.push({role:item.role, text:item.text.slice(0,12000), name:item.name?.slice(0,80)});
+      const usage = item.role === "assistant" && readUsage(item.usage);
+      result.items.push({...(usage && {usage}), role:item.role, text:item.text.slice(0,12000), name:item.name?.slice(0,80)});
     }
   }
   return result;
@@ -77,7 +91,8 @@ export function mergeHistory(previous: Item[], incoming: Item[]): Item[] {
       }
       const calls = [...last.calls ?? [], ...item.calls ?? []].slice(-100);
       const resultBytes = (last.resultBytes ?? 0) + (item.resultBytes ?? 0);
-      items[items.length - 1] = {...last, tools:[...totals], ...(calls.length && {calls}), ...(resultBytes && {resultBytes})};
+      const failed = (last.failed ?? 0) + (item.failed ?? 0);
+      items[items.length - 1] = {...last, ...(failed && {failed}), tools:[...totals], ...(calls.length && {calls}), ...(resultBytes && {resultBytes})};
     } else items.push(item);
   }
   return items.slice(-100);
