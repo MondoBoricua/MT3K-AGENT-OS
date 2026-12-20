@@ -263,7 +263,8 @@ export function restrictPaneChat(result, owner) {
   return projected;
 }
 
-const LOCAL_COMMAND_RE = /^\s*<(?:command-name|command-message|command-args|local-command-stdout|local-command-stderr|local-command-caveat)>/;
+// Also the notes Claude Code writes on the user's behalf when a tool is cancelled, and the raw REPL output block.
+const LOCAL_COMMAND_RE = /^\s*(?:<(?:command-name|command-message|command-args|local-command-stdout|local-command-stderr|local-command-caveat|repl-output)>|\[Request interrupted by user)/;
 function parse(row, meta, add, includeDetails) {
   const p = row.type === "response_item" ? row.payload : null;
   if (row.type === "turn_context") {

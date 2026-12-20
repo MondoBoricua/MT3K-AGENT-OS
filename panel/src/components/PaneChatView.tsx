@@ -54,6 +54,7 @@ function usageLine(usage: Item["usage"]) {
 
 type Feed = { items: Item[]; model?: string; effort?: string; mode?: string };
 const PROGRESS_POLL_MS = 3000;
+const KEY_REREAD_MS = [300, 900];
 
 /** While the agent works, reads its status line off the screen every few seconds. */
 function usePaneProgress(id: string, host: string | undefined, enabled: boolean) {
@@ -67,7 +68,15 @@ function usePaneProgress(id: string, host: string | undefined, enabled: boolean)
     }).catch(() => { /* the pill falls back to its plain label */ });
     read();
     const timer = setInterval(read, PROGRESS_POLL_MS);
-    return () => { cancelled = true; clearInterval(timer); };
+    // After a key the selection moves on screen: read again right away instead of waiting for the next tick.
+    const soon: number[] = [];
+    const onKey = (event: Event) => {
+      const detail = (event as CustomEvent).detail;
+      if (detail?.paneId !== id || detail?.host !== host) return;
+      for (const delay of KEY_REREAD_MS) soon.push(window.setTimeout(read, delay));
+    };
+    window.addEventListener("pane-key", onKey);
+    return () => { cancelled = true; clearInterval(timer); soon.forEach(clearTimeout); window.removeEventListener("pane-key", onKey); };
   }, [id, host, enabled]);
   return progress;
 }

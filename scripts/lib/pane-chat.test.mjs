@@ -55,6 +55,7 @@ test("slash commands run in the TUI are not shown as user messages", async t => 
   const {file,read} = await fixture(t);
   await writeFile(file,user("hi")+user("<command-name>/effort</command-name>\n  <command-message>effort</command-message>\n  <command-args></command-args>")+
     user("<local-command-stdout>Set effort level to low</local-command-stdout>")+user("<local-command-caveat>The command below was run directly</local-command-caveat>")+
+    user("[Request interrupted by user for tool use]")+user("<repl-output><error>The user doesn't want to proceed</error></repl-output>")+
     user("hablo de <command-name> en medio de una frase"));
   assert.deepEqual((await read()).items.map(i=>i.text),["hi","hablo de <command-name> en medio de una frase"]);
 });

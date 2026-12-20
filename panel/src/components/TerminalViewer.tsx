@@ -550,6 +550,7 @@ export default function TerminalViewer({ agent, activePane, herdrLive, canType, 
     if (!activePane || settingBusy) return;
     const r = await sendKey(activePane.paneId, k, host);
     if (!r?.ok) onToast?.(r?.err ? `error: ${r.err}` : "no se pudo enviar la tecla", false);
+    else window.dispatchEvent(new CustomEvent("pane-key", { detail: { paneId: activePane.paneId, host } })); // the chat re-reads the screen at once
   };
 
   // Pantalla alterna: SGR solo con mouse_sgr confirmado; si no, PageUp/Down. zcode: aviso sin teclas.
