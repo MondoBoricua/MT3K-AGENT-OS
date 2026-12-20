@@ -876,7 +876,7 @@ export default function TerminalViewer({ agent, activePane, herdrLive, canType, 
             <div className="chat-entry"><span aria-hidden>❯</span><textarea ref={chatFieldRef} className="bg-transparent" value={text} onChange={e => setText(e.target.value)} onPaste={onComposePaste}
               onKeyDown={event => { if (!mention.onKeyDown(event)) onComposeKeyDown(event); }} onSelect={mention.track} rows={2}
               aria-label={`Mensaje a ${agent.name} en ${host ?? "local"}`}
-              placeholder="Escribe un mensaje"
+              placeholder="Escribe un mensaje. @ para archivos"
               /></div>
             <div className="chat-toolbar">
               {sheetAttachButton}
