@@ -1979,6 +1979,7 @@ async function api(req, res, path) {
       if (enter === false) return sendJSON(res, 400, { ok: false, err: "enviar sin Enter: " + herdrUnavailableBody().err }); // hc send siempre pulsa Enter
       if (denyUnlessCap(res, SHELL_DEF, "send")) return;
       if (!(await herdrPanes.has(paneId))) return sendJSON(res, 404, { ok: false, err: "ese pane ya no existe" });
+      if (denyPaneSettingInput(res, paneId)) return;
       const hs = await herdrPanes.send(paneId, text);
       if (!hs.ok) { const f = herdrPanes.failure(hs); return sendJSON(res, f.status, f.body); }
       logEvent(`send · ${paneId} · "${text.slice(0, 80).replace(/\s+/g, " ").trim()}"`);
@@ -1992,6 +1993,7 @@ async function api(req, res, path) {
     // confirm the pane still exists before sending
     const live = (await run(TMUX_BIN, ["list-panes", "-a", "-F", PANE_KEY_FMT], ROOT, 5000)).out.split("\n");
     if (!live.includes(paneId)) return sendJSON(res, 404, { ok: false, err: "ese pane ya no existe" });
+    if (denyPaneSettingInput(res, paneId)) return;
     const r = await pasteToPane(paneId, text, enter);
     if (!r.ok) return sendJSON(res, 500, { ok: false, err: r.err });
     markPaneSeen(paneId);
@@ -2057,6 +2059,7 @@ async function api(req, res, path) {
     if (herdrTarget) {
       if (enter === false) return sendJSON(res, 400, { ok: false, err: "enviar sin Enter: " + herdrUnavailableBody().err });
       if (!(await herdrPanes.has(paneId))) return sendJSON(res, 404, { ok: false, err: "ese pane ya no existe" });
+      if (denyPaneSettingInput(res, paneId)) return;
       const hs = await herdrPanes.send(paneId, text);
       if (!hs.ok) { const f = herdrPanes.failure(hs); return sendJSON(res, f.status, f.body); }
       const herdrSentAt = Date.now();
@@ -2066,6 +2069,7 @@ async function api(req, res, path) {
     }
     const live = (await run(TMUX_BIN, ["list-panes", "-a", "-F", PANE_KEY_FMT], ROOT, 5000)).out.split("\n");
     if (!live.includes(paneId)) return sendJSON(res, 404, { ok: false, err: "ese pane ya no existe" });
+    if (denyPaneSettingInput(res, paneId)) return;
     const r = await pasteToPane(paneId, text, enter);
     if (!r.ok) return sendJSON(res, 500, { ok: false, err: r.err });
     const sentAt = Date.now(); // the gate only trusts a manifest `working` sampled after this
@@ -2375,7 +2379,10 @@ async function api(req, res, path) {
     const inPrefix = (cwd) => typeof cwdPrefix !== "string" || !cwdPrefix || cwd === cwdPrefix || cwd.startsWith(cwdPrefix + "/");
     const locals = (await detectAgents()).flatMap((a) => a.panes).filter((p) => inPrefix(p.cwd));
     let sent = 0;
-    for (const p of locals) { if ((await pasteToPane(p.paneId, text, true)).ok) { sent++; markPaneTurnStarted(p.paneId); } }
+    for (const p of locals) {
+      if (paneSetting.isActive(p.paneId)) continue;
+      if ((await pasteToPane(p.paneId, text, true)).ok) { sent++; markPaneTurnStarted(p.paneId); }
+    }
     const flat = new URL(req.url, "http://x").searchParams.get("flat");
     if (!flat) {
       for (const h of readHosts()) {
@@ -2597,7 +2604,8 @@ async function api(req, res, path) {
   }
 
   if (path === "/api/pane-setting" && req.method === "POST") {
-    const input = await body(req);
+    const input = await smallBody(req, 1024);
+    if (!input) return sendJSON(res, 413, { ok: false, err: "Petición demasiado grande" });
     const id = input?.paneId;
     if (denyAcpId(res, id, "no aplica a sesiones de chat ACP")) return;
     if (isHerdr9Id(id) || (isHcId(id) && process.env.MT3K_HERDR === "0")) {
@@ -2623,6 +2631,7 @@ async function api(req, res, path) {
       if (!herdrKeyArgs(key)) return sendJSON(res, 400, { ok: false, err: "tecla no permitida" });
       if (denyUnlessCap(res, SHELL_DEF, "keys")) return;
       if (!(await herdrPanes.has(paneId))) return sendJSON(res, 404, { ok: false, err: "ese pane ya no existe" });
+      if (denyPaneSettingInput(res, paneId)) return;
       const hk = await herdrPanes.keys(paneId, key);
       if (!hk.ok) { const f = herdrPanes.failure(hk); return sendJSON(res, f.status, f.body); }
       logEvent(`key · ${paneId} · ${key}`);
@@ -2635,6 +2644,7 @@ async function api(req, res, path) {
     if (denyUnlessCap(res, SHELL_DEF, "keys")) return;
     const live = (await run(TMUX_BIN, ["list-panes", "-a", "-F", PANE_KEY_FMT], ROOT, 5000)).out.split("\n");
     if (!live.includes(paneId)) return sendJSON(res, 404, { ok: false, err: "ese pane ya no existe" });
+    if (denyPaneSettingInput(res, paneId)) return;
     const r = await run(TMUX_BIN, ["send-keys", "-t", paneId, ...args], ROOT, 5000);
     if (!r.ok) return sendJSON(res, 500, { ok: false, err: r.err || "send-keys falló" });
     markPaneSeen(paneId);
