@@ -163,3 +163,7 @@
 .pane-chat-composer .chat-segment.chat-model { margin-left: 0; }
 .pane-chat-composer .chat-model > button { padding-left: 10px; clip-path: polygon(0 0,calc(100% - 7px) 0,100% 50%,calc(100% - 7px) 100%,0 100%); background: color-mix(in srgb, var(--accent-bright) 72%, var(--text)); }
 .pane-chat-composer .chat-effort > button { background: color-mix(in srgb, var(--info) 62%, var(--text)); }
+/* A message typed from this chat: dashed bubble while it waits, and it keeps that look with a note once the agent has it. */
+.pane-chat-user.chat-queued { padding-left: 16px; border: 1px dashed color-mix(in srgb, var(--accent-bright) 70%, transparent); border-radius: 14px; background: transparent; }
+.pane-chat-user.chat-queued::before { content: none; }
+.chat-queued-note { display: block; margin: 2px 2px 6px 0; color: var(--muted); font-size: 12px; text-align: right; }

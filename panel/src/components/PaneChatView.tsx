@@ -1,5 +1,5 @@
 import "../styles/pane-chat.css";
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { Fragment, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { paneMarkdown, unwrapPaneMessage } from "../lib/pane-markdown";
 import { getHistory, getPane } from "../lib/api";
 import { progressLabel, readPaneActivity, readPaneProgress, type PaneProgress } from "../lib/pane-progress";
@@ -72,7 +72,7 @@ function usePaneProgress(id: string, host: string | undefined, enabled: boolean)
   return progress;
 }
 
-function ChatView({ feed, pending, working, progress }: { feed: Feed; pending: string[]; working: boolean; progress?: PaneProgress & { activity?: string[] } }) {
+function ChatView({ feed, pending, sent, working, progress }: { feed: Feed; pending: string[]; sent: string[]; working: boolean; progress?: PaneProgress & { activity?: string[] } }) {
   const [activityOpen, setActivityOpen] = useState(false);
   const box = useRef<HTMLDivElement>(null);
   const [scrolledUp, setScrolledUp] = useState(false);
@@ -111,7 +111,8 @@ function ChatView({ feed, pending, working, progress }: { feed: Feed; pending: s
         const bubble = user ? userBubble(text) : { text, from: undefined };
         const message = unwrapPaneMessage(bubble.text, user);
         if (!message.text.trim()) return null;
-        return <div key={i} className={user ? "pane-chat-user" : "chat-answer"}>
+        const sentHere = user && sent.includes(text.trim());
+        return <Fragment key={i}><div className={user ? `pane-chat-user${sentHere ? " chat-queued" : ""}` : "chat-answer"}>
           {bubble.from && <small className="block text-[var(--muted)]">de {bubble.from}</small>}
           {message.pasted && <small className="block text-[var(--muted)]">pegado</small>}
           <div className="chat-prose">{paneMarkdown(message.text, copy)}</div>
@@ -119,12 +120,11 @@ function ChatView({ feed, pending, working, progress }: { feed: Feed; pending: s
             {usageLine(item.usage)}
             <button type="button" aria-label="Copiar mensaje" onClick={() => void copy(message.text)}><ChatIcon name="copy" /></button>
           </div>
-        </div>;
+        </div>{sentHere && <small className="chat-queued-note">Leído por el agente</small>}</Fragment>;
       })}
-      {pending.map((text,i) => <div key={i} className="pane-chat-user">
+      {pending.map((text,i) => <Fragment key={i}><div className="pane-chat-user chat-queued">
         {paneMarkdown(unwrapPaneMessage(text, true).text, copy)}
-        <small className="text-[var(--muted)]">pendiente</small>
-      </div>)}
+      </div><small className="chat-queued-note">En cola</small></Fragment>)}
       </div>
     </div>
     {working && activityOpen && Boolean(progress?.activity?.length) && <pre id="chat-activity" className="chat-activity" aria-label="Lo que muestra la terminal">{progress?.activity?.join("\n")}</pre>}
@@ -141,6 +141,7 @@ export function usePaneChat(id: string, host?: string, working = false) {
   const [selected, select] = useState("");
   const [feed, setFeed] = useState<Feed & { key: string }>();
   const [pending, setPending] = useState<string[]>([]);
+  const [sent, setSent] = useState<string[]>([]); // messages typed here this visit: they keep the dashed "read" look once they land
   const [status, setStatus] = useState("");
   const toggleRef = useRef<HTMLButtonElement>(null);
   useEffect(() => {
@@ -160,6 +161,7 @@ export function usePaneChat(id: string, host?: string, working = false) {
   useEffect(() => {
     setFeed(undefined);
     setPending([]);
+    setSent([]);
     setStatus("");
     if (!wanted) return;
     const controller = new AbortController();
@@ -193,7 +195,9 @@ export function usePaneChat(id: string, host?: string, working = false) {
     };
     const sent = (e: Event) => {
       const d = (e as CustomEvent).detail;
-      if (d.paneId === id && d.host === host) setPending(prev => [...prev,d.text].slice(-50));
+      if (d.paneId !== id || d.host !== host) return;
+      setPending(prev => [...prev,d.text].slice(-50));
+      setSent(prev => [...prev, String(d.text).trim()].slice(-50));
     };
     window.addEventListener("pane-sent",sent);
     void poll();
@@ -230,6 +234,6 @@ export function usePaneChat(id: string, host?: string, working = false) {
     </button>
     {wanted && !active && <span className="sr-only" role="status">{status || "Cargando chat…"}</span>}
   </>;
-  const view = readyFeed && <ChatView feed={readyFeed} pending={pending} working={working} progress={progress} />;
+  const view = readyFeed && <ChatView feed={readyFeed} pending={pending} sent={sent} working={working} progress={progress} />;
   return { active, toggle, view, metadata: readyFeed };
 }
