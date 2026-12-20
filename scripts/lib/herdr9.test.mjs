@@ -650,3 +650,13 @@ test("fixtures sin uso previo: pane-get.json (terminal ajeno → labels vacío) 
     assert.equal(byPane[a.pane_id]?.terminalId, a.terminal_id, a.pane_id);
   }
 });
+
+test("process-info validates the requested h9 pane and rejects mismatched replies", async () => {
+  const info = {pane_id:"w1:p1", shell_pid:58880, foreground_processes:[]};
+  const { h, calls } = make({"pane process-info":{out:JSON.stringify({result:{process_info:info}})}});
+  assert.deepEqual(await h.processInfo("h9:w1:p1"),info);
+  assert.deepEqual(calls[0].argv,["pane","process-info","--pane","w1:p1"]);
+  assert.equal(await h.processInfo("h9:w1:p2"),null);
+  assert.equal(await h.processInfo("hc:t1"),null);
+  assert.equal(calls.length,2);
+});

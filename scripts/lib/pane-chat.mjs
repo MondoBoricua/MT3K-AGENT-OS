@@ -1,65 +1,79 @@
-import { open, realpath, readdir, lstat } from "node:fs/promises";
-import { join, resolve, sep } from "node:path";
+import { open, realpath, lstat } from "node:fs/promises";
+import { constants } from "node:fs";
+import { join, isAbsolute, sep } from "node:path";
 import { homedir } from "node:os";
-import { execFile } from "node:child_process";
-import { promisify } from "node:util";
 import { createHash } from "node:crypto";
+import { command, processEnv } from "./chat-process.mjs";
 
-const execute = promisify(execFile);
-async function command(bin, args) {
-  return (await execute(bin, args, { timeout: 2500, maxBuffer: 2 ** 20,
-    env: { ...process.env, LC_ALL: "C" } })).stdout;
-}
-
-export async function foreground(root) {
-  const rows = (await command("ps", ["-axo", "pid=,ppid=,pgid=,tpgid=,comm="]))
-    .trim().split("\n").map(s => s.trim().split(/\s+/));
-  const tree = new Set([root]);
-  for (let i = 0; i < 20; i++) {
-    const prev = tree.size;
-    for (const [pid, parent] of rows) if (tree.has(parent)) tree.add(pid);
-    if (prev === tree.size) break;
-  }
-  const matches = rows.filter(([pid,,group,fg,name]) =>
-    tree.has(pid) && group === fg && /(^|\/)(claude|codex)$/.test(name));
-  if (matches.length !== 1) return null;
-  const [pid,,,,name] = matches[0];
-  return { pid: Number(pid), name: name.split("/").pop() };
+export async function historyRoot(home, config) {
+  const base = await realpath(home);
+  if (!isAbsolute(config)) throw Error();
+  const root = await realpath(config);
+  if (!root.startsWith(base + sep)) throw Error();
+  return root;
 }
 
 async function inside(root, file) {
   const path = await realpath(file);
-  if (!path.startsWith(resolve(root) + sep) || !(await lstat(path)).isFile()) throw Error();
-  return path;
+  if (!path.startsWith(root + sep) || (await lstat(file)).isSymbolicLink()) throw Error();
+  const stat = await lstat(path);
+  if (!stat.isFile()) throw Error();
+  return { path, dev:stat.dev, ino:stat.ino };
 }
 
-async function claude(root, pid) {
-  const file = await inside(join(root,"sessions"), join(root,"sessions",pid+".json"));
-  if ((await lstat(file)).size > 65536) return;
-  const handle = await open(file,"r");
+async function checkedOpen({path,dev,ino}) {
+  const handle = await open(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
   try {
-    const info = JSON.parse(await handle.readFile("utf8"));
-    if (info.pid !== pid || !/^[\w-]{1,128}$/.test(info.sessionId) || typeof info.sessionId !== "string") return;
-    const projects = join(root,"projects");
-    if (!(await lstat(projects)).isDirectory()) return;
-    if (typeof info.cwd === "string") {
-      const slug = info.cwd.replace(/[^a-zA-Z0-9]/g, "-");
-      const direct = await inside(projects, join(projects,slug,info.sessionId+".jsonl")).catch(()=>null);
-      if (direct) return { path: direct };
-    }
-    const dirs = await readdir(projects,{withFileTypes:true});
-    for (const dir of dirs.slice(0,4096)) {
-      if (!dir.isDirectory()) continue;
-      const path = await inside(projects,join(projects,dir.name,info.sessionId+".jsonl")).catch(()=>null);
-      if (path) return { path };
-    }
+    const stat = await handle.stat();
+    if (!stat.isFile() || stat.dev !== dev || stat.ino !== ino) throw Error();
+    return handle;
+  } catch (error) {
+    await handle.close();
+    throw error;
+  }
+}
+
+async function claude(root, pid, start, cwd) {
+  const sessions = join(root,"sessions");
+  const handle = await checkedOpen(await inside(sessions, join(sessions,pid+".json")));
+  try {
+    const stat = await handle.stat();
+    if (stat.size > 65536 || stat.mtimeMs < start) return;
+    const buffer = Buffer.alloc(65537);
+    const { bytesRead } = await handle.read(buffer);
+    if (bytesRead > 65536) return;
+    const info = JSON.parse(buffer.toString("utf8",0,bytesRead));
+    if (info.pid !== pid || typeof info.sessionId !== "string" || !/^[\w-]{1,128}$/.test(info.sessionId)) return;
+    if (info.startedAt != null && (!Number.isFinite(info.startedAt) || info.startedAt < start)) return;
+    if (info.cwd && cwd && info.cwd !== cwd && await realpath(info.cwd) !== await realpath(cwd)) return;
+    const project = cwd || info.cwd;
+    if (!project || !isAbsolute(project)) return;
+    const slug = (info.cwd || project).replace(/[^a-zA-Z0-9]/g, "-");
+    const dir = join(root,"projects",slug);
+    return await inside(dir, join(dir,info.sessionId+".jsonl"));
   } finally { await handle.close(); }
 }
 
 async function codex(root, cwd, start) {
   if (!cwd || !Number.isSafeInteger(start)) return;
   if (!(await lstat(root)).isDirectory()) return;
-  const db = await inside(root,join(root,"state_5.sqlite"));
+  const index = await inside(root,join(root,"state_5.sqlite"));
+  const guard = await checkedOpen(index);
+  let rows;
+  try {
+    // SQLite needs its pathname for sidecar discovery. Pin the original inode
+    // and reject the result if the pathname was replaced during the query.
+    rows = await threadRows(index.path,cwd,start);
+    const check = await checkedOpen(index);
+    await check.close();
+  } finally { await guard.close(); }
+  if (rows.length !== 1) return;
+  const {rollout_path,model,reasoning_effort} = rows[0];
+  if (!isAbsolute(rollout_path)) return;
+  return {...await inside(join(root,"sessions"),rollout_path),model,effort:reasoning_effort};
+}
+
+async function threadRows(db, cwd, start) {
   const sql = "SELECT rollout_path,model,reasoning_effort FROM threads WHERE archived=0 AND originator='codex-tui' AND source IN ('cli','vscode') AND cwd=? AND created_at_ms BETWEEN ? AND ? LIMIT 2";
   let rows;
   const sqlite = await import("node:sqlite").catch(()=>null);
@@ -71,9 +85,7 @@ async function codex(root, cwd, start) {
     const args = ["CAST(X'"+Buffer.from(cwd).toString("hex")+"' AS TEXT)",start,start+30000];
     rows = JSON.parse(await command("sqlite3",["-readonly","-json",db,sql.replace(/\?/g,()=>String(args.shift()))]) || "[]");
   }
-  if (rows.length !== 1) return;
-  const {rollout_path,model,reasoning_effort} = rows[0];
-  return {path:await inside(join(root,"sessions"),rollout_path),model,effort:reasoning_effort};
+  return rows;
 }
 
 function parse(row, meta, add) {
@@ -98,10 +110,10 @@ function parse(row, meta, add) {
     if (!b) continue;
     if (message && ["text","input_text","output_text"].includes(b.type)) add(role,b.text);
     if (["tool_use","function_call","custom_tool_call"].includes(b.type)) {
-      let input = b.input;
-      if (b.arguments) try { input = JSON.parse(b.arguments); } catch {}
-      const summary = input?.description || input?.command || input?.cmd || input?.file_path || input?.query || "";
-      add("tool",String(summary).split("\n")[0].slice(0,180),String(b.name || "Herramienta").slice(0,80));
+      // Arguments, descriptions and paths can all contain credentials.
+      const name = typeof b.name === "string" && /^[a-zA-Z0-9_.:-]{1,80}$/.test(b.name)
+        && !/sk-|token=|bearer/i.test(b.name) ? b.name : "Herramienta";
+      add("tool","Argumentos ocultos",name);
     }
     if (["tool_result","function_call_output","custom_tool_call_output"].includes(b.type)) {
       const value = b.output ?? b.content ?? "";
@@ -110,8 +122,9 @@ function parse(row, meta, add) {
   }
 }
 
-async function history({path,model,effort},after) {
-  const file = await open(path,"r");
+async function history(session,after) {
+  const {path,model,effort} = session;
+  const file = await checkedOpen(session);
   try {
     const {size,ino} = await file.stat();
     const key = createHash("sha256").update(path+":"+ino).digest("hex").slice(0,20);
@@ -146,24 +159,57 @@ async function history({path,model,effort},after) {
   } finally { await file.close(); }
 }
 
+async function resolveSession(proc, home) {
+  if (!proc || !Number.isSafeInteger(proc.pid) || proc.pid <= 0) return;
+  const {pid,name,cwd} = proc;
+  const start = Date.parse((await command("ps",["-o","lstart=","-p",String(pid)])).trim());
+  if (!Number.isFinite(start)) return;
+  if (name === "claude") {
+    const env = await processEnv(pid).catch(()=>({}));
+    const root = await historyRoot(home,env.CLAUDE_CONFIG_DIR || join(home,".claude"));
+    return claude(root,pid,start,cwd);
+  }
+  if (name === "codex") return codex(await historyRoot(home,join(home,".codex")),cwd,start);
+}
+
+const unavailable = {available:false,reason:"Chat no disponible para esta sesión"};
 export async function paneChat(proc,after,home=homedir()) {
   try {
-    const {pid,name,cwd} = proc;
-    home = await realpath(home);
-    if (!Number.isSafeInteger(pid) || pid<=0) throw Error();
-    let session;
-    if (name === "claude") {
-      const env = await command("ps",["eww","-p",String(pid),"-o","command="]).catch(()=>"");
-      const argv = env && (await command("ps",["-ww","-p",String(pid),"-o","command="])).trimEnd();
-      const config = (argv && env.startsWith(argv) ? env.slice(argv.length) : "").match(/(?:^|\s)CLAUDE_CONFIG_DIR=(\S+)/)?.[1];
-      const root = config || join(home,".claude");
-      if (!(await lstat(root)).isDirectory()) throw Error();
-      session = await claude(root,pid);
-    } else if (name === "codex") {
-      const start = Date.parse((await command("ps",["-o","lstart=","-p",String(pid)])).trim());
-      session = await codex(join(home,".codex"),cwd,start);
-    }
+    const session = await resolveSession(proc, home);
     if (session) return await history(session,after);
   } catch { /* Never expose filesystem or process details. */ }
-  return {available:false,reason:"Chat no disponible para esta sesión"};
+  return unavailable;
+}
+
+// Share resolution and identical reads. Different cursors must never receive
+// another reader's delta, so serialize them and reuse the validated file identity.
+export function createPaneReader(lookup, home=homedir(), now=Date.now) {
+  const cache = new Map();
+  const running = new Map();
+  async function read(id, after) {
+    try {
+      let entry = cache.get(id);
+      if (!entry || now() >= entry.expires) {
+        const proc = await lookup(id);
+        const session = await resolveSession(proc,home);
+        entry = {pid:proc?.pid, session, expires:now()+5000};
+        if (cache.size >= 256) cache.delete(cache.keys().next().value);
+        cache.set(id,entry);
+      }
+      return entry.session ? await history(entry.session,after) : unavailable;
+    } catch {
+      cache.delete(id);
+      return unavailable;
+    }
+  }
+  return async function poll(id, after) {
+    while (running.has(id)) {
+      const current = running.get(id);
+      if (current.after === after) return current.promise;
+      await current.promise;
+    }
+    const promise = read(id,after).finally(()=>running.delete(id));
+    running.set(id,{after,promise});
+    return promise;
+  };
 }

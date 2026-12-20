@@ -100,7 +100,8 @@ import { tmuxServerAbsent } from "./lib/tmux-absent.mjs";
 import { gitRefs } from "./lib/git-refs.mjs";
 import { createKillTombstones } from "./lib/kill-tombstones.mjs";
 import { createLedgerStore } from "./lib/ledger-store.mjs";
-import { foreground, paneChat } from "./lib/pane-chat.mjs";
+import { foreground, hcProcess, h9Process } from "./lib/chat-process.mjs";
+import { createPaneReader } from "./lib/pane-chat.mjs";
 import { findHc, isHerdrId as isHcId } from "./lib/herdr.mjs";
 import { isHerdr9Id } from "./lib/herdr9.mjs";
 import { KITTY_FILTER_MODE } from "./lib/kitty-filter.mjs";
@@ -431,6 +432,23 @@ const hcPanes = createHerdrPanes({ enabled: process.env.MT3K_HERDR !== "0", colo
   agentMatchers: () => effectiveAgentDefs.map(({ id, proc }) => ({ id, proc: strongProcNames(proc) })).filter((m) => m.proc.length) });
 const herdr9Panes = createHerdr9Panes({ enabled: process.env.MT3K_HERDR !== "0" && process.env.MT3K_HERDR9 !== "0", color: herdrColor, tildify });
 const herdrPanes = createHerdrMulti({ hcPanes, h9Panes: herdr9Panes });
+const readPaneChat = createPaneReader(async id => {
+  if (isHerdrId(id)) {
+    if (!(await herdrPanes.has(id))) return null;
+    if (isHerdr9Id(id)) return h9Process(await herdr9Panes.herdr9()?.processInfo(id));
+    const hc = findHc();
+    if (!hc) return null;
+    const result = await run(hc, ["get", id.slice(3)], ROOT, 3000);
+    return hcProcess(JSON.parse(result.out));
+  }
+  const panes = await run(TMUX_BIN, ["list-panes", "-a", "-F", PANE_KEY_FMT+"|#{pane_pid}|#{pane_current_path}"], ROOT, 5000);
+  const row = panes.out.split("\n").find(line => line.startsWith(id+"|"));
+  if (!row) return null;
+  const [,pid,...cwd] = row.split("|");
+  const proc = await foreground(pid);
+  return proc && { ...proc, cwd: cwd.join("|") };
+});
+
 // el único `hc connect` (vistas en color) no sobrevive al servidor
 process.on("exit", () => herdrPanes.close());
 // Visores en vivo de Herdr Core (terminal.attach): UNA conexión enmarcada compartida, se cierra al salir.
@@ -1748,24 +1766,13 @@ async function api(req, res, path) {
     const q = new URL(req.url, "http://x").searchParams;
     const id = q.get("id") || "";
     if (denyUnlessCap(res, SHELL_DEF, "view")) return;
-    let proc;
-    if (isHcId(id) && await herdrPanes.has(id)) {
-      const hc = findHc();
-      if (hc) {
-        const result = await run(hc, ["get", id.slice(3)], ROOT, 3000);
-        try { proc = JSON.parse(result.out).foreground; } catch {}
-      }
-    } else if (!isHerdrId(id) && validatePaneId(id).ok) {
-      const panes = await run(TMUX_BIN, ["list-panes", "-a", "-F", PANE_KEY_FMT+"|#{pane_pid}|#{pane_current_path}"], ROOT, 5000);
-      const row = panes.out.split("\n").find(line => line.startsWith(id+"|"));
-      if (row) {
-        const [,pid,...cwd] = row.split("|");
-        proc = await foreground(pid).catch(() => null);
-        if (proc) proc.cwd = cwd.join("|");
-      }
+    if (denyAcpId(res, id, "sesión de chat ACP: usa /api/chat-events")) return;
+    if (!isHerdrId(id)) {
+      const check = validatePaneId(id);
+      if (!check.ok) return sendJSON(res, 400, {ok:false,err:check.err});
     }
     res.setHeader("Cache-Control", "no-store");
-    return sendJSON(res, 200, await paneChat(proc, q.get("after")));
+    return sendJSON(res, 200, await readPaneChat(id, q.get("after")));
   }
 
   if (path === "/api/pane") {

@@ -1,19 +1,20 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { mkdtemp, mkdir, writeFile, appendFile, rm, symlink } from "node:fs/promises";
+import { mkdtemp, mkdir, writeFile, appendFile, rm, symlink, rename, utimes } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { execFileSync } from "node:child_process";
-import { paneChat } from "./pane-chat.mjs";
+import { createPaneReader, historyRoot, paneChat } from "./pane-chat.mjs";
 
 async function fixture(t) {
   const home = await mkdtemp(join(tmpdir(),"chat-"));
   t.after(()=>rm(home,{recursive:true,force:true}));
-  const proc = {pid:99999999,name:"claude"};
+  const proc = {pid:process.pid,name:"claude",cwd:"/demo"};
   await mkdir(join(home,".claude/sessions"),{recursive:true});
-  await mkdir(join(home,".claude/projects/demo"),{recursive:true});
-  await writeFile(join(home,".claude/sessions/99999999.json"),JSON.stringify({pid:proc.pid,sessionId:"abc"}));
-  return {home,read:after=>paneChat(proc,after,home),file:join(home,".claude/projects/demo/abc.jsonl")};
+  await mkdir(join(home,".claude/projects/-demo"),{recursive:true});
+  const pointer = join(home,".claude/sessions",proc.pid+".json");
+  await writeFile(pointer,JSON.stringify({pid:proc.pid,sessionId:"abc",cwd:proc.cwd}));
+  return {home,proc,pointer,read:after=>paneChat(proc,after,home),file:join(home,".claude/projects/-demo/abc.jsonl")};
 }
 const line = o => JSON.stringify(o)+"\n";
 const user = text => line({type:"user",message:{content:text}});
@@ -26,7 +27,7 @@ test("Claude reports complete public blocks and resumes at the last newline",asy
     line({type:"user",message:{content:[{type:"tool_result",content:"secret"}]}})+
     line({type:"assistant",message:{model:"<synthetic>",content:"secret"}}));
   const first = await read();
-  assert.deepEqual(first.items.map(i=>i.text),["hi","hello","file","6 B"]);
+  assert.deepEqual(first.items.map(i=>i.text),["hi","hello","Argumentos ocultos","6 B"]);
   assert.equal(first.model,"m");
   assert.equal(first.effort,"high");
   assert.ok(!JSON.stringify(first).includes("secret"));
@@ -73,4 +74,62 @@ test("Codex requires one same-folder TUI in the process start window",async t=>{
   assert.equal((await read()).items[0].text,"ok");
   insert.run(home,start,file);
   assert.equal((await read()).available,false);
+});
+
+test("tool descriptions, paths, commands, queries and Codex arguments stay private", async t => {
+  const {file,read} = await fixture(t);
+  const input = {description:"private",file_path:"/secret",command:"curl -H 'Authorization: Bearer token' --token sk-test",query:"key=123"};
+  await writeFile(file,line({type:"assistant",message:{content:[{type:"tool_use",name:"Bash",input}]}})+
+    line({type:"response_item",payload:{type:"function_call",name:"shell",arguments:JSON.stringify(input)}}));
+  const {items} = await read();
+  assert.deepEqual(items.map(i=>i.name),["Bash","shell"]);
+  assert.doesNotMatch(JSON.stringify(items),/private|secret|curl|token|key=|sk-test/);
+});
+
+test("symlinked account under home works, external account and wrong project fail closed", async t => {
+  const {home,file,read,pointer,proc} = await fixture(t);
+  await writeFile(file,user("hello"));
+  await rename(join(home,".claude"),join(home,"account"));
+  await symlink("account",join(home,".claude"));
+  assert.equal((await read()).items[0].text,"hello");
+  await assert.rejects(historyRoot(home,tmpdir()));
+  await symlink(tmpdir(),join(home,"external"));
+  await assert.rejects(historyRoot(home,join(home,"external")));
+  await writeFile(pointer,JSON.stringify({pid:proc.pid,sessionId:"abc",cwd:"/other"}));
+  assert.equal((await read()).available,false);
+});
+
+test("recycled PID cannot use an older session record or stale pointer",async t=>{
+  const {file,pointer,proc,read} = await fixture(t);
+  await writeFile(file,user("old"));
+  await utimes(pointer,1,1);
+  assert.equal((await read()).available,false);
+  await writeFile(pointer,JSON.stringify({pid:proc.pid,sessionId:"abc",startedAt:1}));
+  assert.equal((await read()).available,false);
+});
+
+test("one flight per pane, independent cursors, expiry and replacement protection",async t=>{
+  const {file,home,proc} = await fixture(t);
+  await writeFile(file,user("hi"));
+  let calls = 0, clock = 0;
+  const poll = createPaneReader(async ()=>{ calls++; return proc; },home,()=>clock);
+  const [a,b] = await Promise.all([poll("x"),poll("x")]);
+  assert.equal(a.available,true);
+  assert.equal(a,b);
+  assert.equal(calls,1);
+  await appendFile(file,user("two"));
+  const [full,delta] = await Promise.all([poll("x"),poll("x",a.cursor)]);
+  assert.equal(full.items.length,2);
+  assert.deepEqual(delta.items.map(i=>i.text),["two"]);
+  assert.equal(calls,1);
+  clock = 5001;
+  await poll("x");
+  assert.equal(calls,2);
+  await rename(file,file+".saved");
+  await writeFile(file,user("replaced"));
+  assert.equal((await poll("x")).available,false);
+  await poll("x");
+  await rm(file);
+  await symlink(file+".saved",file);
+  assert.equal((await poll("x")).available,false);
 });
