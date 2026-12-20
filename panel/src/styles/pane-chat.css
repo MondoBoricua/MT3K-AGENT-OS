@@ -63,8 +63,8 @@
 .chat-dock button[aria-controls="terminal-sheet-composer"] { position: relative; top: 7px; z-index: 1; min-height: 14px; height: 14px; color: var(--muted); }
 .chat-controls { padding-inline: 0 !important; overflow-y: auto; max-height: 45dvh; }
 .pane-chat-composer { background: var(--ink-850); border: 1px solid var(--ink-line); border-radius: 4px; }
-.chat-segments { display: flex; flex-wrap: wrap; align-items: center; padding: 12px 8px 4px; row-gap: 4px; min-width: 0; }
-.pane-chat-chip { max-width: 100%; min-width: 0; font-size: 11.5px; font-weight: 600; line-height: 24px; padding: 0 8px; border-radius: 0; border: none; color: var(--ink-900); background: var(--muted); }
+.chat-segments { --chip-h: 24px; display: flex; flex-wrap: wrap; align-items: center; padding: 12px 8px 4px; row-gap: 4px; min-width: 0; }
+.pane-chat-chip { max-width: 100%; min-width: 0; font-size: 11.5px; font-weight: 600; line-height: var(--chip-h); padding: 0 8px; border-radius: 0; border: none; color: var(--ink-900); background: var(--muted); }
 .chat-segment { min-width: 0; max-width: calc(100% - 16px); }
 .chat-segment > button, .pane-chat-agent, .chat-permission { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .pane-chat-agent, .chat-segment > button { padding-right: 13px; clip-path: polygon(0 0,calc(100% - 7px) 0,100% 50%,calc(100% - 7px) 100%,0 100%); }
@@ -74,7 +74,10 @@
 .chat-model > button { background: color-mix(in srgb,var(--info) 55%,var(--text)); }
 .chat-effort > button { background: color-mix(in srgb,var(--info) 40%,var(--muted)); }
 .chat-segments button:disabled { opacity: 1; }
-.chat-segments .chat-permission { height: 24px; order: 0; background: color-mix(in srgb,var(--accent) 23%,var(--text)); }
+/* Every segment shares one height: the touch rule for sheet buttons (40px) made the selectors taller than the labels. */
+.chat-dock .chat-segments .pane-chat-chip { box-sizing: border-box; height: var(--chip-h); min-height: var(--chip-h); min-width: 0; }
+@media (pointer: coarse) { .chat-segments { --chip-h: 28px; } }
+.chat-segments .chat-permission { order: 0; background: color-mix(in srgb,var(--accent) 23%,var(--text)); }
 .chat-segments select.bg-transparent:not(.chat-permission) { background: var(--muted); }
 .chat-segments > :is(div,[role]) { order: 1; }
 .chat-entry { display: flex; align-items: baseline; gap: 8px; padding: 8px 12px; }
