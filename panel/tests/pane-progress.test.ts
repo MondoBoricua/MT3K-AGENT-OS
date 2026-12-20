@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { progressLabel, readPaneProgress } from "../src/lib/pane-progress.ts";
+import { progressLabel, readPaneActivity, readPaneProgress } from "../src/lib/pane-progress.ts";
 
 const footer = "\n\n────────\n❯ \n────────\n  ⏵⏵ bypass permissions on (shift+tab to cycle) · esc to interrupt";
 
@@ -22,6 +22,18 @@ test("reads a status line with a time and no tokens, through colour codes", () =
 test("returns nothing when no status line is on screen", () => {
   assert.equal(readPaneProgress("  Working… (ctrl+o to expand)\nsome output (see notes)" + footer), undefined);
   assert.equal(readPaneProgress(""), undefined);
+});
+
+test("keeps the lines above the prompt box and drops glyphs a web font cannot draw", () => {
+  const screen = "\x1b[1m⏺ Bash(ls)\x1b[0m\n  ⎿  file.txt\n\n· Forming… (33s · ↓ 2.3k tokens)\n        \u{10FEEE}\u0305\u{10FEEE}\u030D     [-]\n   \u{10FEEE}\u0305\n" + footer;
+  assert.deepEqual(readPaneActivity(screen), ["⏺ Bash(ls)", "  ⎿  file.txt", "· Forming… (33s · ↓ 2.3k tokens)"]);
+});
+
+test("shows at most the last ten lines and copes with a screen that has no prompt box", () => {
+  const screen = Array.from({ length: 14 }, (_, i) => "line " + i).join("\n");
+  const lines = readPaneActivity(screen);
+  assert.equal(lines.length, 10);
+  assert.equal(lines.at(-1), "line 13");
 });
 
 test("labels the pill with what was read", () => {

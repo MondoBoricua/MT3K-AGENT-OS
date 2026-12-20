@@ -19,6 +19,19 @@ export function readPaneProgress(screen: string): PaneProgress | undefined {
   }
 }
 
+const RULE_LINE = /^\s*[─━═-]{8,}\s*$/;
+// Private-use glyphs (Kitty image placeholders, icon fonts) and the marks stacked on them draw as boxes in a web font.
+const UNDRAWABLE = /[\u{E000}-\u{F8FF}\u{F0000}-\u{10FFFF}][\u0300-\u036F]*/gu;
+const ACTIVITY_LINES = 10;
+
+/** The last lines the agent printed above its prompt box, cleaned for a plain-text preview. */
+export function readPaneActivity(screen: string): string[] {
+  const lines = screen.replace(ANSI, "").split("\n").map(line => line.replace(UNDRAWABLE, "").trimEnd());
+  const rules = lines.flatMap((line, index) => RULE_LINE.test(line) ? [index] : []);
+  const promptTop = rules.length >= 2 ? rules[rules.length - 2] : lines.length;
+  return lines.slice(0, promptTop).filter(line => line.trim() && line.trim() !== "[-]").slice(-ACTIVITY_LINES);
+}
+
 export function progressLabel(progress?: PaneProgress): string {
   const parts = [progress?.elapsed, progress?.tokens && `${progress.tokens} tokens`].filter(Boolean);
   return parts.length ? `Trabajando… ${parts.join(" · ")}` : "Trabajando…";

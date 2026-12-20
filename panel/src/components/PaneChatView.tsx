@@ -2,7 +2,7 @@ import "../styles/pane-chat.css";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { paneMarkdown, unwrapPaneMessage } from "../lib/pane-markdown";
 import { getHistory, getPane } from "../lib/api";
-import { progressLabel, readPaneProgress, type PaneProgress } from "../lib/pane-progress";
+import { progressLabel, readPaneActivity, readPaneProgress, type PaneProgress } from "../lib/pane-progress";
 import { mergeHistory, userBubble, parseHistory, pollDelay, reconcile, type Item } from "../lib/chat-pending";
 
 import { ChatIcon } from "../lib/chat-icon";
@@ -55,13 +55,13 @@ const PROGRESS_POLL_MS = 3000;
 
 /** While the agent works, reads its status line off the screen every few seconds. */
 function usePaneProgress(id: string, host: string | undefined, enabled: boolean) {
-  const [progress, setProgress] = useState<PaneProgress>();
+  const [progress, setProgress] = useState<PaneProgress & { activity?: string[] }>();
   useEffect(() => {
     setProgress(undefined);
     if (!enabled) return;
     let cancelled = false;
     const read = () => void getPane(id, host, true).then(result => {
-      if (!cancelled && result?.ok) setProgress(readPaneProgress(result.content));
+      if (!cancelled && result?.ok) setProgress({ ...readPaneProgress(result.content), activity: readPaneActivity(result.content) });
     }).catch(() => { /* the pill falls back to its plain label */ });
     read();
     const timer = setInterval(read, PROGRESS_POLL_MS);
@@ -70,7 +70,8 @@ function usePaneProgress(id: string, host: string | undefined, enabled: boolean)
   return progress;
 }
 
-function ChatView({ feed, pending, working, progress }: { feed: Feed; pending: string[]; working: boolean; progress?: PaneProgress }) {
+function ChatView({ feed, pending, working, progress }: { feed: Feed; pending: string[]; working: boolean; progress?: PaneProgress & { activity?: string[] } }) {
+  const [activityOpen, setActivityOpen] = useState(false);
   const box = useRef<HTMLDivElement>(null);
   const [scrolledUp, setScrolledUp] = useState(false);
   const [feedback, setFeedback] = useState("");
@@ -124,7 +125,11 @@ function ChatView({ feed, pending, working, progress }: { feed: Feed; pending: s
       </div>)}
       </div>
     </div>
-    {working && <p className="chat-working" role="status"><StatusDot running />{progressLabel(progress)}</p>}
+    {working && activityOpen && Boolean(progress?.activity?.length) && <pre id="chat-activity" className="chat-activity" aria-label="Lo que muestra la terminal">{progress?.activity?.join("\n")}</pre>}
+    {working && <button type="button" className="chat-working" aria-expanded={activityOpen} aria-controls="chat-activity"
+      title={activityOpen ? "Ocultar lo que hace la sesión" : "Ver lo que hace la sesión"} onClick={() => setActivityOpen(open => !open)}>
+      <StatusDot running /><span role="status">{progressLabel(progress)}</span><ChatIcon name={activityOpen ? "down" : "next"} />
+    </button>}
     {scrolledUp && <button type="button" onClick={jump} className="chat-jump" aria-label="Ir al último mensaje"><ChatIcon name="down" /></button>}
   </section>;
 }
