@@ -108,6 +108,10 @@ const credentialOptions = new Map([
   ["ftp", { short: "u", bundle: "niv", user: true }],
   ["lftp", { short: "u", user: true }],
   ["smbclient", { short: "U" }],
+  ["openssl", { short: "k" }],
+  ["unzip", { short: "P" }],
+  ["7z", { short: "p" }],
+  ["sqlcmd", { short: "P" }],
 ]);
 
 function commandWords(line) {

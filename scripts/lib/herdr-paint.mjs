@@ -10,7 +10,7 @@ const dimension = (n, fallback, max) => Number.isFinite(n) ? Math.max(1, Math.mi
 
 /** Interpret a bounded attach repaint as history + screen, with only SGR escapes. */
 export function paintToAnsiLines(bytes, options = {}) {
-  let { cols = 200, rows = 120 } = options ?? {};
+  let { cols = 200, rows = 120, preserveCursorPadding = false } = options ?? {};
   let complete = true;
   if ((Number.isFinite(cols) && cols > 1000) || (Number.isFinite(rows) && rows > 5000)) complete = false;
   cols = dimension(cols, 200, 1000); rows = dimension(rows, 120, 5000);
@@ -179,9 +179,11 @@ export function paintToAnsiLines(bytes, options = {}) {
       }
     }
   }
-  const lines = s.grid.map(r => {
+  const lines = s.grid.map((r, index) => {
     let end = r.length;
     while (end && (!r[end - 1] || r[end - 1].ch === ' ')) end--;
+    // A repaint can omit trailing typed spaces while retaining the cursor position.
+    if (preserveCursorPadding && index === s.top + s.y) end = Math.max(end, s.x);
     let text = '', attr = '';
     for (let i = 0; i < end; i++) {
       const cell = r[i], next = cell ? cell.sgr : (r.pad ?? '');

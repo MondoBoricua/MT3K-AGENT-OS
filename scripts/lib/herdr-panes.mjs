@@ -357,7 +357,7 @@ export function createHerdrPanes({
           if (g.ok && (g.cols !== size.cols || g.rows !== size.rows)) { resized = true; after = { cols: g.cols, rows: g.rows }; }
         }
         const t0 = perfNow();
-        const p = paint(snap.bytes, { cols: snap.cols, rows: snap.rows });
+        const p = paint(snap.bytes, { cols: snap.cols, rows: snap.rows, preserveCursorPadding: visibleOnly });
         if (p.complete && p.lines.length > 0 && perfNow() - t0 <= PAINT_SLOW_MS) {
           text = (visibleOnly ? p.lines.slice(-snap.rows) : p.lines).join("\n");
           wheelState.set(address, { on: mouseReportingOf(snap.bytes), at: now() });

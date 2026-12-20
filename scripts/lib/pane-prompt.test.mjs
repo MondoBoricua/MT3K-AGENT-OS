@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
+import { paintToAnsiLines } from "./herdr-paint.mjs";
 import { readPanePrompt } from "./pane-prompt.mjs";
 
 for (const agent of ["claude", "codex"]) {
@@ -60,4 +61,24 @@ test("post-turn styled suggestion text needs dim paint and no normal draft cells
   assert.equal(readPanePrompt(candidate, "claude", {styled:true})?.empty, true);
   assert.equal(readPanePrompt(candidate.replace(/\x1b\[2m/g, ""), "claude", {styled:true})?.empty, false);
   assert.equal(readPanePrompt(candidate, "claude", {styled:false})?.empty, false);
+});
+
+test("whitespace drafts remain busy even when all visible draft cells are spaces", () => {
+  for (const [agent, marker] of [["claude", "❯ "], ["codex", "› "]]) {
+    for (const styled of [true, false]) {
+      assert.equal(readPanePrompt(marker, agent, {styled})?.empty, true);
+      assert.equal(readPanePrompt(marker + " ", agent, {styled})?.empty, false);
+      assert.equal(readPanePrompt(marker + "   \n", agent, {styled})?.empty, false);
+      assert.equal(readPanePrompt(marker + "\n    ", agent, {styled})?.empty, false);
+    }
+    assert.equal(readPanePrompt(marker + "\x1b[2m   \x1b[0m", agent, {styled:true})?.empty, false);
+  }
+});
+
+test("Herdr paint recovers spaces elided from Claude’s prompt using the cursor column", () => {
+  for (const [column, empty] of [[3, true], [4, false], [6, false]]) {
+    const bytes = `❯ \r\n──────\r\n  ⏵⏵ auto mode on\x1b[1;${column}H`;
+    const { lines } = paintToAnsiLines(bytes, { cols: 80, rows: 10, preserveCursorPadding: true });
+    assert.equal(readPanePrompt(lines.join("\n"), "claude", { styled: true })?.empty, empty);
+  }
 });
