@@ -233,6 +233,54 @@ test("tool detail redacts credentials before truncation", () => {
   assert.equal(redactToolDetail("ab ".repeat(100)).length, 160);
 });
 
+test("ordinary short flags remain readable outside credential-taking commands", () => {
+  for (const command of [
+    "ls -la /tmp", "mkdir -p demo", "git push -u origin branch", "grep -a needle sample",
+    "cp -a src dst", "tar -p -xf backup.tar", "ssh -p 22 example.org", "rsync -a src dst",
+    "docker run -p 80:80 example", "curl -XPUT https://example.org", "curl -zu https://example.org",
+  ]) assert.equal(redactToolDetail(command), command);
+});
+
+test("credential flags retain recognizable command prefixes", () => {
+  for (const [command, prefix] of [
+    ["curl -sSu sample:fixture", "curl"],
+    ["curl -4u sample:fixture", "curl"],
+    ["curl -gu sample:fixture", "curl"],
+    ["mysql -vvpfixture", "mysql"],
+    ["curl -b fixture", "curl"],
+    ["mysql -pfixture", "mysql"],
+    ["mariadb -pfixture", "mariadb"],
+    ["psql -p fixture", "psql"],
+    ["sshpass -p fixture", "sshpass"],
+    ["docker login -u fixture", "docker login"],
+    ["docker login -p fixture", "docker login"],
+    ["redis-cli -a fixture", "redis-cli"],
+    ["htpasswd -b names user fixture", "htpasswd"],
+    ["mongo -p fixture", "mongo"],
+    ["mongosh -u fixture", "mongosh"],
+    ["mongosh -p x", "mongosh"],
+    ["smbclient -U user%pass", "smbclient"],
+    ["ftp -u fixture", "ftp"],
+    ["lftp -u fixture", "lftp"],
+    ["wget --password fixture", "wget"],
+    ["wget --user fixture", "wget"],
+    ["custom-cli --password fixture", "custom-cli"],
+    ["export GH_TOKEN=fixture", "export"],
+    ["sudo -n curl -u sample:fixture", "curl"],
+    ["sudo -u root mysql -pfixture", "mysql"],
+    ["docker --config /tmp login -p fixture", "docker login"],
+    ["docker --context staging login -p fixture", "docker login"],
+    ["FOO=bar curl -u sample:fixture", "curl"],
+    ["AWS_SECRET_ACCESS_KEY=synthetic/path/FRAGMENT aws s3 ls", "aws s3"],
+    ['TOKEN="synthetic/path/quoted fragment" env sudo -u nobody time -f elapsed nohup curl example.org', "curl"],
+    ["ONE=alpha/key TOKEN=beta/path/SUFFIX THREE=yes /usr/bin/redis-cli -a x", "redis-cli"],
+    ["git config --password fixture", "git config"],
+    ["echo `curl -u sample:fixture`", "echo"],
+    ["echo x | curl -u sample:fixture", "echo"],
+  ]) assert.equal(redactToolDetail(command), prefix + " •••", command);
+  assert.equal(redactToolDetail('{"Authorization":"Basic fixture"}'), "•••");
+});
+
 test("concurrent owner and device readers share counts but never detail", async t => {
   const {home,proc,file} = await fixture(t);
   await writeFile(file,line({type:"assistant",message:{content:[

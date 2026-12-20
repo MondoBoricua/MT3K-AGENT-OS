@@ -90,19 +90,113 @@ async function threadRows(db, cwd, start) {
 
 const hidden = "•••";
 // Credential-bearing commands retain only a known program and fixed subcommand.
-const credentialMarker = /\b(?:authorization|bearer|(?:set-)?cookie)\b|(?:^|[\s"'?&#])(?:[\w-]*(?:token|key|secret|pass(?:word|wd|phrase)?|auth|cookie|sig|pwd)[\w-]*)["']?\s*[:=]|(?:^|[\s"'`])--[\w-]*(?:token|key|secret|pass(?:word|wd|phrase)?|auth|cookie|sig|pwd|user)[\w-]*\b|\b(?:token|key|secret|password|passwd|passphrase|pwd)\s+|_authToken\b|\b[a-z][\w+.-]*:\/\/[^\s/]+:[^\s/]*@|(?:^|[\s"'`])-(?!-)[a-z]*(?:u|p|a|b)\S*/i;
-const safePrograms = new Set(["curl", "wget", "mysql", "mysqldump", "sshpass", "docker", "redis-cli", "htpasswd", "npm", "git", "aws", "export"]);
-const safeSubcommands = new Set(["docker login", "npm config", "git remote"]);
+const credentialMarker = /\b(?:authorization|bearer|(?:set-)?cookie)\b|(?:^|[\s"'?&#])(?:[\w-]*(?:token|key|secret|pass(?:word|wd|phrase)?|auth|cookie|sig|pwd)[\w-]*)["']?\s*[:=]|(?:^|[\s"'`])--[\w-]*(?:token|key|secret|pass(?:word|wd|phrase)?|auth|cookie|sig|pwd)[\w-]*\b|\b(?:token|key|secret|password|passwd|passphrase|pwd)\s+|_authToken\b|\b[a-z][\w+.-]*:\/\/[^\s/]+:[^\s/]*@/i;
+const safeSubcommands = new Set(["docker login", "docker run", "docker compose", "npm config", "git remote", "git push", "git config", "aws s3"]);
+const credentialOptions = new Map([
+  ["curl", { short: "ub", bundle: "sSkviILlfqNO46g", user: true }],
+  ["wget", { user: true }],
+  ["mysql", { short: "p", bundle: "NBAstv", user: true }],
+  ["mysqldump", { short: "p", user: true }],
+  ["mariadb", { short: "p", bundle: "NBAstv", user: true }],
+  ["psql", { short: "p", bundle: "qXtA", user: true }],
+  ["sshpass", { short: "p" }],
+  ["docker login", { short: "pu", user: true }],
+  ["redis-cli", { short: "a", bundle: "cn" }],
+  ["htpasswd", { short: "b", bundle: "cnmBsdDv" }],
+  ["mongo", { short: "pu", user: true }],
+  ["mongosh", { short: "pu", user: true }],
+  ["ftp", { short: "u", bundle: "niv", user: true }],
+  ["lftp", { short: "u", user: true }],
+  ["smbclient", { short: "U" }],
+]);
+
+function commandWords(line) {
+  return line.match(/(?:"(?:\\.|[^"\\])*"|'[^']*'|[^\s"';&|()`])+|[;&|()`]+/g) ?? [];
+}
+
+function commandName(word) {
+  if (!word || word.includes("=") || /^[a-z][a-z\d+.-]*:\/\//i.test(word)) return "";
+  const name = word.split("/").at(-1);
+  return name && /^[a-z0-9._-]{1,31}$/i.test(name) && !/^(?:sk-|ghp_|gho_|github_pat_|npm_|xox[abp]-|AKIA)/i.test(name)
+    ? name : "";
+}
+
+const unquote = word => word?.replace(/^(["'])(.*)\1$/, "$2");
+
+const assignment = /^[a-z_]\w*=/i;
+const sudoValueOption = /^(?:-[ughpCDRT]|--(?:user|group|host|prompt|chdir|chroot|role|type))$/;
+const environmentValueOption = /^(?:-u|--unset|-C|--chdir)$/;
+const timeValueOption = /^(?:-f|-o|--format|--output)$/;
+const dockerValueOption = /^(?:-H|-c|--(?:host|context|config|log-level|tlscacert|tlscert|tlskey))$/;
+
+function skipOptions(words, index, takesValue) {
+  while (words[index]?.startsWith("-")) {
+    const option = words[index++];
+    if (option === "--") break;
+    if (takesValue.test(option)) index++;
+  }
+  return index;
+}
+
+function firstProgram(words) {
+  let index = 0;
+  while (assignment.test(unquote(words[index]) ?? "")) index++;
+  return index;
+}
+
+function commandPrefix(words) {
+  const index = firstProgram(words);
+  const name = commandName(unquote(words[index]));
+  if (!name) return "";
+  const subcommand = name === "docker" ? skipOptions(words, index + 1, dockerValueOption) : index + 1;
+  const pair = name + " " + unquote(words[subcommand]);
+  return safeSubcommands.has(pair) ? pair : name;
+}
+
+function unwrapCommand(words) {
+  let args = words.slice(firstProgram(words));
+  for (;;) {
+    const head = commandName(unquote(args[0]));
+    if (!["sudo", "env", "time", "command", "exec", "nohup"].includes(head)) return args;
+    const takesValue = head === "sudo" ? sudoValueOption
+      : head === "time" ? timeValueOption : environmentValueOption;
+    args = args.slice(skipOptions(args, 1, takesValue));
+    args = args.slice(firstProgram(args));
+  }
+}
+
+function hasCredentialOption(words) {
+  let start = 0;
+  for (let end = 0; end <= words.length; end++) {
+    if (end !== words.length && !/^[;&|()`]+$/.test(words[end])) continue;
+    const args = unwrapCommand(words.slice(start, end));
+    start = end + 1;
+    const prefix = commandPrefix(args);
+    const options = credentialOptions.get(prefix);
+    if (!options) continue;
+    const optionsStart = prefix === "docker login" ? skipOptions(args, 1, dockerValueOption) + 1 : 1;
+    for (const raw of args.slice(optionsStart)) {
+      const word = unquote(raw);
+      if (word === "--") break;
+      if (options.user && /^--user(?:=|$)/.test(word)) return true;
+      if (!options.short || !/^-[a-z46]/i.test(word)) continue;
+      for (const flag of word.slice(1)) {
+        if (options.short.includes(flag)) return true;
+        if (!options.bundle?.includes(flag)) break;
+      }
+    }
+  }
+  return false;
+}
 
 export function redactToolDetail(value) {
   const line = value.split(/[\r\n\u0085\u2028\u2029]/u, 1)[0]
     .replace(/\x1b\[[0-?]*[ -/]*[@-~]/g, "")
     .replace(/\t/g, " ")
     .replace(/[\p{Cc}\p{Cf}]/gu, "").trim();
-  if (credentialMarker.test(line)) {
-    const [program, subcommand] = line.split(/\s+/, 2);
-    const pair = program + " " + subcommand;
-    const prefix = safeSubcommands.has(pair) ? pair : safePrograms.has(program) ? program : "";
+  const words = commandWords(line);
+  if (credentialMarker.test(line) || hasCredentialOption(words)) {
+    const prefix = commandPrefix(unwrapCommand(words));
     return prefix ? prefix + " " + hidden : hidden;
   }
   return Array.from(line
