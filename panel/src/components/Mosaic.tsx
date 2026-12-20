@@ -264,7 +264,7 @@ function MosaicBody({ sessions, onClose, onExpand, onToast, onOpenPath, herdrLiv
 
   return (
     <div
-      className="mosaic fixed inset-0 z-[60] flex flex-col bg-black"
+      className="mosaic fixed inset-0 z-[60] flex flex-col bg-[var(--terminal-bg)]"
       style={{ paddingTop: "env(safe-area-inset-top)", paddingBottom: "env(safe-area-inset-bottom)", paddingLeft: "env(safe-area-inset-left)", paddingRight: "env(safe-area-inset-right)" }}
     >
       <header className="mosaic-band glass-chrome rounded-2xl flex shrink-0 items-center justify-between gap-3 border-b border-ink-line px-4 py-2.5">

@@ -19,9 +19,9 @@ function ChatView({ feed, pending, working }: { feed: Feed; pending: string[]; w
   const copy = async (value: string) => {
     try {
       await navigator.clipboard.writeText(value);
-      setFeedback("Código copiado");
+      setFeedback("Copiado");
     } catch {
-      setFeedback("No se pudo copiar el código");
+      setFeedback("No se pudo copiar");
     }
   };
   useLayoutEffect(() => {
@@ -73,6 +73,8 @@ function ChatView({ feed, pending, working }: { feed: Feed; pending: string[]; w
           {bubble.from && <small className="block text-[var(--muted)]">de {bubble.from}</small>}
           {message.pasted && <small className="block text-[var(--muted)]">pegado</small>}
           {paneMarkdown(message.text, copy)}
+          <button type="button" aria-label="Copiar mensaje" onClick={() => void copy(message.text)}
+            className="mt-1 block text-xs text-[var(--muted)] hover:underline">copiar</button>
         </div>;
       })}
       {pending.map((text,i) => <div key={i} className="pane-chat-user ml-auto w-fit max-w-[min(100%,72ch)] rounded-xl px-3 py-2">
@@ -156,7 +158,7 @@ export function usePaneChat(id: string, host?: string, working = false) {
   const view = <>
     <div ref={bar} className="flex shrink-0 items-center gap-2 px-2 text-xs">
       {["Terminal","Chat"].map((label,i) => <button key={label} type="button" aria-pressed={wanted === !!i}
-        className="rounded-lg px-3 py-2 text-white/70 aria-pressed:bg-accent/20 aria-pressed:text-white"
+        className={`rounded-lg px-3 py-2 text-white/70 ${i ? "aria-pressed:bg-accent/20 aria-pressed:text-white" : "aria-pressed:bg-sky-400/20 aria-pressed:text-sky-100"}`}
         onClick={e => {
           e.stopPropagation();
           if (i) localStorage.setItem(key,"1"); else localStorage.removeItem(key);
@@ -166,5 +168,5 @@ export function usePaneChat(id: string, host?: string, working = false) {
     </div>
     {readyFeed && <ChatView feed={readyFeed} pending={pending} working={working} />}
   </>;
-  return { active, view };
+  return { active, view, metadata: readyFeed };
 }

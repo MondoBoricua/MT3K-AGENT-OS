@@ -110,3 +110,14 @@ html[data-theme="navy"] {
 .theme-swatch[data-swatch="neon"] { --swatch-bg: #0d0d14; --swatch-color: #e83842; }
 .theme-swatch[data-swatch="graphite"] { --swatch-bg: #101114; --swatch-color: #7aa7e8; }
 .theme-swatch[data-swatch="navy"] { --swatch-bg: #10111a; --swatch-color: #cf5f68; }
+
+/* Keep the softer text roles readable on both tinted palettes. */
+html:is([data-theme="graphite"], [data-theme="navy"]) :is(
+  .text-white\/40, .text-white\/45, .text-white\/50, .text-white\/55,
+  .text-white\/60, .text-white\/65, .text-white\/70
+) { color: var(--muted); }
+html:is([data-theme="graphite"], [data-theme="navy"]) .text-white { color: var(--text); }
+html[data-theme="navy"] .text-accent { color: var(--accent-bright); }
+html:is([data-theme="graphite"], [data-theme="navy"]) .glass-solid {
+  --glass-tint-pop: var(--ink-850);
+}

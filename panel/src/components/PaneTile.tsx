@@ -20,7 +20,7 @@ import { PathPreviewCard } from "./PathPreviewCard";
 
 import { useTermRenderer, useHerdrLive, useKittyImages, TerminalBoundary, type TermRenderer } from "../lib/term-renderer";
 import { LIVE_SCROLLBACK, isLiveViewActive, shouldShowLiveFallback, shouldUseHerdrLive } from "../lib/pane-live";
-import { TERMINAL_DEFAULT_CANVAS_BG, detectTerminalCanvasBgFromLines, resolvedTerminalCanvasBg } from "../lib/terminal-canvas-bg";
+import { detectTerminalCanvasBgFromLines } from "../lib/terminal-canvas-bg";
 import { useLiveFit, useLiveFitSync } from "../lib/use-live-fit";
 import { usePaneLive } from "../lib/use-pane-live";
 import { LiveFitButton } from "./LiveFitButton";
@@ -177,8 +177,8 @@ function TerminalPaneTile({ slotNumber, session, focused, tickMs, onFocus, onExp
   const [failed, setFailed] = useState(false);
   const renderer: TermRenderer = failed ? "html" : preference;
   const htmlCanvasBg = useMemo(() => {
-    if (renderer !== "html") return TERMINAL_DEFAULT_CANVAS_BG;
-    return resolvedTerminalCanvasBg(detectTerminalCanvasBgFromLines(term));
+    if (renderer !== "html") return undefined;
+    return detectTerminalCanvasBgFromLines(term) ?? "var(--terminal-bg)";
   }, [term, renderer]);
   const previewRef = useRef<HTMLDivElement>(null);
   const xtermRef = useRef<XtermViewHandle>(null);
@@ -433,7 +433,7 @@ function TerminalPaneTile({ slotNumber, session, focused, tickMs, onFocus, onExp
         )}
         {renderer === "xterm" ? (
           <TerminalBoundary onFailure={() => setFailed(true)}>
-            <Suspense fallback={<div className="flex-1 bg-black" />}>
+            <Suspense fallback={<div className="flex-1 bg-[var(--terminal-bg)]" />}>
               {liveActive ? (
                 <XtermView
                   key={`${host}|${pane.paneId}|live`}
