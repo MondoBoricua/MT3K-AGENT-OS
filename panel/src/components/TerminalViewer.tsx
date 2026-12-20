@@ -274,6 +274,29 @@ export default function TerminalViewer({ agent, activePane, herdrLive, canType, 
     return () => window.removeEventListener("resize", onResize);
   }, []);
   const narrowViewportForFit = isNarrowViewport(sheetViewportW);
+  const sheetRoot = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const element = sheetRoot.current;
+    const viewport = window.visualViewport;
+    if (!element || !viewport || !narrowViewportForFit) return;
+    const accommodateKeyboard = () => {
+      // Some mobile browsers shrink only the visual viewport when the keyboard
+      // opens. Pinching should continue to zoom the existing sheet.
+      const keyboard = Math.abs(viewport.scale - 1) < 0.01 && viewport.height < window.innerHeight - 1;
+      element.style.height = keyboard ? `${Math.floor(viewport.height)}px` : "";
+      element.style.top = keyboard ? `${viewport.offsetTop}px` : "";
+    };
+    accommodateKeyboard();
+    viewport.addEventListener("resize", accommodateKeyboard);
+    viewport.addEventListener("scroll", accommodateKeyboard);
+    return () => {
+      viewport.removeEventListener("resize", accommodateKeyboard);
+      viewport.removeEventListener("scroll", accommodateKeyboard);
+      element.style.height = "";
+      element.style.top = "";
+    };
+  }, [narrowViewportForFit, Boolean(sheet)]);
+  const bottomAnchor = Boolean(sheet);
   const liveFit = useLiveFit({
     containerRef: previewRef,
     resetKey: `${host ?? ""}|${paneToWatch ?? ""}`,
@@ -632,7 +655,7 @@ export default function TerminalViewer({ agent, activePane, herdrLive, canType, 
   );
 
     return (
-      <div className={sheet ? "terminal-sheet fixed inset-0 z-[60] flex flex-col bg-ink-900" : "flex min-h-0 min-w-0 flex-1 flex-col bg-ink-900"}
+      <div ref={sheet ? sheetRoot : undefined} className={sheet ? "terminal-sheet fixed inset-0 z-[60] flex flex-col bg-ink-900" : "flex min-h-0 min-w-0 flex-1 flex-col bg-ink-900"}
         style={{ paddingTop: "env(safe-area-inset-top)", paddingBottom: "env(safe-area-inset-bottom)" }}>
         {sheet ? <>
         <div aria-hidden className="mx-auto my-1 h-1 w-10 shrink-0 rounded-full bg-white/25 sm:hidden" />
@@ -733,6 +756,7 @@ export default function TerminalViewer({ agent, activePane, herdrLive, canType, 
                   branches={links.branches}
                   onLinkClick={links.onClick}
                   scrollback={LIVE_SCROLLBACK}
+                  bottomAnchor={bottomAnchor}
                   onScrolledUp={setScrolledUp}
                   onWidth={(width) => {
                     setTermWide(width >= 900);
@@ -751,7 +775,7 @@ export default function TerminalViewer({ agent, activePane, herdrLive, canType, 
                   }}
                 />
               ) : (
-                <XtermView ref={xtermCopyRef} key={`${host}|${paneToWatch}|snap`} lines={term} fontSize={termFont} branches={links.branches} onLinkClick={links.onClick} onScrolledUp={setScrolledUp} altTui={altTui} onWheel={onTermWheel} onWidth={(width, cols) => {
+                <XtermView ref={xtermCopyRef} key={`${host}|${paneToWatch}|snap`} lines={term} fontSize={termFont} bottomAnchor={bottomAnchor} branches={links.branches} onLinkClick={links.onClick} onScrolledUp={setScrolledUp} altTui={altTui} onWheel={onTermWheel} onWidth={(width, cols) => {
                   setTermWide(width >= 900);
                   if (width < 900) setFittedMobileFont(Math.max(11, Math.min(20, Math.floor((width - 24) / (cols * 0.62)))));
                 }} />
@@ -763,25 +787,29 @@ export default function TerminalViewer({ agent, activePane, herdrLive, canType, 
             onTouchStart={onTermTouchStart} onTouchEnd={onTermTouchEnd} onTouchCancel={onTermTouchEnd}
             style={{ fontSize: termFont, backgroundColor: htmlCanvasBg }}
             className={`flex-1 overflow-y-auto overscroll-contain px-3 py-2 font-mono leading-none text-white/90 ${termWide ? "overflow-x-hidden whitespace-pre-wrap break-words" : "overflow-x-auto whitespace-pre [&>span]:whitespace-pre [&>span]:[overflow-wrap:normal]"}`}>
-            {term.length > 0 && !(term.length === 1 && term[0] === "")
-              ? term.map((line, index) => <TerminalLine key={index} line={line} last={index === term.length - 1} branches={links.branches} />)
-              : <span style={{ opacity: .4 }}>cargando terminal…</span>}
+            <span className={bottomAnchor ? "flex min-h-full flex-col justify-end" : "contents"}>
+              <span className={!termWide ? "whitespace-pre [&>span]:whitespace-pre [&>span]:[overflow-wrap:normal]" : undefined}>
+                {term.length > 0 && !(term.length === 1 && term[0] === "")
+                  ? term.map((line, index) => <TerminalLine key={index} line={line} last={index === term.length - 1} branches={links.branches} />)
+                  : <span style={{ opacity: .4 }}>cargando terminal…</span>}
+              </span>
+            </span>
           </pre>
           </>}
           <PathPreviewCard {...pathPreview} />
         </div>
 
-        <div className="relative shrink-0">
-          {sheet && <button type="button"
-            className={composerHidden
-              ? "glass-pop glass-solid grid h-8 w-full place-items-center rounded-xl text-white/75"
-              : "glass-chip absolute -top-2 right-4 z-10 grid h-6 w-10 place-items-center text-white/75"}
-            aria-expanded={!composerHidden} aria-controls="terminal-sheet-composer"
-            aria-label={composerHidden ? "Mostrar controles de envío" : "Plegar controles de envío"}
-            title={composerHidden ? "Mostrar controles de envío" : "Plegar controles de envío"}
-            onClick={toggleComposer}>
-            <span aria-hidden>{composerHidden ? "⌃" : "⌄"}</span>
-          </button>}
+        <div className="shrink-0">
+          {sheet && <div className={`flex justify-center ${composerHidden ? "glass-pop glass-solid rounded-xl" : ""}`}>
+            <button type="button"
+              className="grid min-h-[44px] min-w-16 place-items-center rounded-xl text-white/55 transition hover:text-white focus-visible:outline focus-visible:outline-accent"
+              aria-expanded={!composerHidden} aria-controls="terminal-sheet-composer"
+              aria-label={composerHidden ? "Mostrar controles de envío" : "Plegar controles de envío"}
+              title={composerHidden ? "Mostrar controles de envío" : "Plegar controles de envío"}
+              onClick={toggleComposer}>
+              <span aria-hidden className="h-1 w-7 rounded-full bg-current" />
+            </button>
+          </div>}
           <div ref={composerRef} id={sheet ? "terminal-sheet-composer" : undefined}
             className="glass-pop glass-solid sheet-controls shrink-0 rounded-2xl p-2"
             style={{ display: composerHidden ? "none" : undefined, paddingLeft: "calc(0.75rem + env(safe-area-inset-left))", paddingRight: "calc(0.75rem + env(safe-area-inset-right))" }}>

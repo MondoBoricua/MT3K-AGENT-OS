@@ -60,6 +60,7 @@ type Props = {
   branches: BranchTitles;
   onLinkClick: React.MouseEventHandler<HTMLElement>;
   scrollback?: number;
+  bottomAnchor?: boolean;
   onScrolledUp?: (up: boolean) => void;
   altTui?: boolean;
   onWheel?: (event: WheelEvent, element: HTMLElement) => void;
@@ -778,7 +779,10 @@ const XtermView = forwardRef<XtermViewHandle, Props>(function XtermView(props, r
             term.write("", () => {
               if (disposed) return;
               if (term.cols !== cols || term.rows !== rows) {
+                const buffer = term.buffer.active;
+                const follow = buffer.viewportY === buffer.baseY && !term.getSelection();
                 term.resize(cols, rows);
+                if (follow) term.scrollToBottom();
               }
               fitLiveFont(true);
               latest.current.onWidth?.(wrap.clientWidth, term.cols);
@@ -1033,9 +1037,12 @@ const XtermView = forwardRef<XtermViewHandle, Props>(function XtermView(props, r
         const dims = fit.proposeDimensions();
         if (!dims) return;
         const cols = Math.max(widest, dims.cols);
-        if (cols !== term.cols || dims.rows !== term.rows) {
+        const rows = latest.current.bottomAnchor && trimmed.length
+          ? Math.max(1, Math.min(dims.rows, trimmed.length))
+          : dims.rows;
+        if (cols !== term.cols || rows !== term.rows) {
           clearHover();
-          term.resize(cols, dims.rows);
+          term.resize(cols, rows);
           previous = null;
         }
         const bytes = xtermFrame(previous, lines, term.rows);
@@ -1092,7 +1099,9 @@ const XtermView = forwardRef<XtermViewHandle, Props>(function XtermView(props, r
       style={{ backgroundColor: canvasBg }}
       className={`flex-1 min-h-0 min-w-0 px-3 pt-2 pb-0 font-mono sm:pb-2 ${isLive ? "live-term-scroll overflow-x-auto overflow-y-hidden overscroll-contain" : "overflow-x-auto overflow-y-hidden"}`}
     >
-      <div ref={container} className={isLive ? "min-h-full min-w-full w-max" : "h-full w-full"} />
+      <div ref={container} className={`${isLive ? "min-h-full min-w-full w-max" : "h-full w-full"} ${
+        props.bottomAnchor ? "flex flex-col justify-end [&>.xterm]:shrink-0" : ""
+      }`} />
     </div>
   );
 });

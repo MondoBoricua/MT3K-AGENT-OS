@@ -250,7 +250,11 @@ export function useLiveFitSync(
 
     const el = fit.containerRef.current;
     const ro = el ? new ResizeObserver(scheduleMeasure) : null;
-    if (el && ro) ro.observe(el);
+    if (el && ro) {
+      ro.observe(el);
+      const terminal = el.querySelector<HTMLElement>('[data-live="1"]');
+      if (terminal) ro.observe(terminal);
+    }
 
     const vv = typeof window !== "undefined" ? window.visualViewport : null;
     vv?.addEventListener("resize", scheduleMeasure);
@@ -280,6 +284,7 @@ export function useLiveFitSync(
     };
   }, [
     fit.active,
+    liveActive,
     fit.containerRef,
     fit.fontPx,
     fit.measureGrid,
