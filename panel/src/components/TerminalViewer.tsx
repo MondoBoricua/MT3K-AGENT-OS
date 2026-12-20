@@ -76,6 +76,19 @@ export default function TerminalViewer({ agent, activePane, herdrLive, canType, 
     try { return localStorage.getItem("mt3k.sheetExtrasOpen") === "true"; }
     catch { return false; }
   });
+  const [composerCollapsed, setComposerCollapsed] = useState(() => {
+    try { return localStorage.getItem("mt3k.sheetComposerCollapsed") === "true"; }
+    catch { return false; }
+  });
+  const composerRef = useRef<HTMLDivElement>(null);
+  const toggleComposer = () => {
+    if (!composerCollapsed && document.activeElement instanceof HTMLElement &&
+      composerRef.current?.contains(document.activeElement)) document.activeElement.blur();
+    const collapsed = !composerCollapsed;
+    setComposerCollapsed(collapsed);
+    try { localStorage.setItem("mt3k.sheetComposerCollapsed", String(collapsed)); } catch { /* modo privado */ }
+  };
+  const composerHidden = Boolean(sheet && composerCollapsed);
   const [sending, setSending] = useState(false);
   const [toolsOpen, setToolsOpen] = useState(false);
   const [term, setTerm] = useState<string[]>([]);
@@ -758,8 +771,20 @@ export default function TerminalViewer({ agent, activePane, herdrLive, canType, 
           <PathPreviewCard {...pathPreview} />
         </div>
 
-        <div className="glass-pop glass-solid sheet-controls shrink-0 rounded-2xl p-2"
-          style={{ paddingLeft: "calc(0.75rem + env(safe-area-inset-left))", paddingRight: "calc(0.75rem + env(safe-area-inset-right))" }}>
+        <div className="relative shrink-0">
+          {sheet && <button type="button"
+            className={composerHidden
+              ? "glass-pop glass-solid grid h-8 w-full place-items-center rounded-xl text-white/75"
+              : "glass-chip absolute -top-2 right-4 z-10 grid h-6 w-10 place-items-center text-white/75"}
+            aria-expanded={!composerHidden} aria-controls="terminal-sheet-composer"
+            aria-label={composerHidden ? "Mostrar controles de envío" : "Plegar controles de envío"}
+            title={composerHidden ? "Mostrar controles de envío" : "Plegar controles de envío"}
+            onClick={toggleComposer}>
+            <span aria-hidden>{composerHidden ? "⌃" : "⌄"}</span>
+          </button>}
+          <div ref={composerRef} id={sheet ? "terminal-sheet-composer" : undefined}
+            className="glass-pop glass-solid sheet-controls shrink-0 rounded-2xl p-2"
+            style={{ display: composerHidden ? "none" : undefined, paddingLeft: "calc(0.75rem + env(safe-area-inset-left))", paddingRight: "calc(0.75rem + env(safe-area-inset-right))" }}>
           {(altPane || tuiWheel || scrolledUp || altTui) && (
             <div className="mb-1 flex items-center gap-2 text-[11px] text-white/75">
               {(altPane || tuiWheel) && <span className="min-w-0 flex-1 truncate">
@@ -887,6 +912,7 @@ export default function TerminalViewer({ agent, activePane, herdrLive, canType, 
             </div>
           </div>
           </>}
+          </div>
         </div>
       </div>
     );
