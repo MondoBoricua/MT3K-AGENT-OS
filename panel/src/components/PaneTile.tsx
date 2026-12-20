@@ -1,3 +1,4 @@
+import { usePaneChat } from "./PaneChatView";
 import { basenamePath } from "../lib/agents-spaces";
 import { lazy, Suspense, useEffect, useMemo, useRef, useState } from "react";
 import { paneResize, sendKey, setPaneLabel, type PaneEvent } from "../lib/api";
@@ -227,7 +228,8 @@ function TerminalPaneTile({ slotNumber, session, focused, tickMs, onFocus, onExp
     setTerm(next);
   };
 
-  const liveEligible = shouldUseHerdrLive({
+  const chat = usePaneChat(pane.paneId, host);
+  const liveEligible = !chat.active && shouldUseHerdrLive({
     paneId: pane.paneId,
     host,
     allowLive,
@@ -267,7 +269,7 @@ function TerminalPaneTile({ slotNumber, session, focused, tickMs, onFocus, onExp
   usePaneStream({
     paneId: pane.paneId,
     host,
-    enabled: !liveActive,
+    enabled: !chat.active && !liveActive,
     tickMs,
     onEvent,
     onTuiWheel: setTuiWheel,
@@ -414,7 +416,8 @@ function TerminalPaneTile({ slotNumber, session, focused, tickMs, onFocus, onExp
         </div>
       </header>
 
-      <div ref={previewRef} data-tui-wheel={tuiWheel ? "1" : undefined} className="relative flex min-h-0 flex-1 flex-col" style={renderer === "xterm" ? { fontSize: fontPx, lineHeight: 1 } : undefined}>
+      {chat.view}
+      <div ref={previewRef} data-tui-wheel={tuiWheel ? "1" : undefined} className="relative flex min-h-0 flex-1 flex-col" style={chat.active ? { display: "none" } : renderer === "xterm" ? { fontSize: fontPx, lineHeight: 1 } : undefined}>
         {showLiveFallback && (
           <div role="status" aria-live="polite" className="flex shrink-0 items-center justify-between gap-2 border-b border-amber-400/20 bg-amber-400/10 px-2.5 py-1 font-mono text-[11px] text-amber-200/90">
             <span>en vivo no disponible</span>

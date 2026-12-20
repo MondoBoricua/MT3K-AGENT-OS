@@ -75,7 +75,14 @@ export const getLogs = (days?: number) => jget<{ logs: LogEntry[] }>(`/api/logs$
 // quota per agent account on this host; `fresh` asks the server to measure again (it keeps a floor between runs)
 export const getUsage = (fresh = false) => jget<UsageReport>(`/api/usage${fresh ? "?fresh=1" : ""}`);
 export const askQuery = (projectId: string, q: string) => jpost<{ ok: boolean; answer: string }>("/api/query", { projectId, q });
-export const sendToPane = (paneId: string, text: string, enter = true, host?: string) => jpost<{ ok: boolean; paneId?: string; err?: string }>(`/api/send${hostQ(host)}`, { paneId, text, enter });
+export const getHistory = (id: string, host: string | undefined, after: string, signal: AbortSignal) =>
+  jget<{ available: boolean; reason?: string; items: import("./chat-pending").Item[]; reset: boolean; cursor: string }>(
+    `/api/chat?id=${encodeURIComponent(id)}${hostAmp(host)}&after=${encodeURIComponent(after)}`, signal);
+export const sendToPane = async (paneId: string, text: string, enter = true, host?: string) => {
+  const result = await jpost<{ ok: boolean; paneId?: string; err?: string }>(`/api/send${hostQ(host)}`, { paneId, text, enter });
+  if (result?.ok && enter) window.dispatchEvent(new CustomEvent("pane-sent", { detail: { paneId, text, host } }));
+  return result;
+};
 export const getPane = (paneId: string, host?: string) => jget<{ ok: boolean; content: string; alternate?: boolean; mouse_sgr?: boolean; tui_wheel?: boolean }>(`/api/pane?id=${encodeURIComponent(paneId)}${host ? `&host=${encodeURIComponent(host)}` : ""}`);
 export const sendKey = (paneId: string, key: string, host?: string) => jpost<{ ok: boolean; paneId?: string; key?: string; err?: string }>(`/api/key${hostQ(host)}`, { paneId, key });
 export const killPane = (paneId: string, host?: string, force?: boolean) =>

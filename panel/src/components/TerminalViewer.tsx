@@ -1,3 +1,4 @@
+import { usePaneChat } from "./PaneChatView";
 import { lazy, Suspense, useEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
 import type { AgentRow, PaneRef, PaneEvent } from "../lib/api";
 import { sendToPane, sendKey, getMacros, uploadFile, UPLOAD_MAX_MB, paneResize } from "../lib/api";
@@ -186,7 +187,8 @@ export default function TerminalViewer({ agent, activePane, herdrLive, canType, 
       return 13;
     }
   });
-  const liveEligible = !!(
+  const chat = usePaneChat(paneToWatch, host);
+  const liveEligible = !chat.active && !!(
     paneToWatch &&
     shouldUseHerdrLive({
       paneId: paneToWatch,
@@ -240,7 +242,7 @@ export default function TerminalViewer({ agent, activePane, herdrLive, canType, 
   usePaneStream({
     paneId: paneToWatch ?? null,
     host,
-    enabled: !!(paneToWatch && !liveActive),
+    enabled: !chat.active && !!(paneToWatch && !liveActive),
     onEvent: applyTerm,
     onAlt: (alt, sgr) => {
       if (alt !== null) setAltPane(alt);
@@ -639,7 +641,8 @@ export default function TerminalViewer({ agent, activePane, herdrLive, canType, 
         )}
 
         {/* sanitized HTML: ansiToHtml escapes all text; spans carry only numeric-derived colors */}
-        <div ref={previewRef} className="glass-well relative my-1 flex min-h-0 flex-1 flex-col overflow-hidden" style={renderer === "xterm" ? { fontSize: termFont, lineHeight: 1 } : undefined}>
+        {chat.view}
+        <div ref={previewRef} className="glass-well relative my-1 flex min-h-0 flex-1 flex-col overflow-hidden" style={chat.active ? { display: "none" } : renderer === "xterm" ? { fontSize: termFont, lineHeight: 1 } : undefined}>
           {showLiveFallback && (
             <div role="status" aria-live="polite" className="flex shrink-0 items-center justify-between gap-2 border-b border-amber-400/20 bg-amber-400/10 px-3 py-1 font-mono text-[11px] text-amber-200/90">
               <span>en vivo no disponible</span>
