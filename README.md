@@ -423,16 +423,14 @@ and create a code. The device opens the link (`…/#pair=CODE`) or types the cod
 screen and receives a token of its own.
 
 - **Permissions:** `read` (status and session output), `run` (send text and keys: equal to a shell
-  on that machine), `terminal` (launch and resume sessions). Files, uploads, web tools, hosts,
+  on that machine), `terminal` (launch and resume sessions), `detail` (tool arguments in the chat view, see below). Files, uploads, web tools, hosts,
   network and updates stay owner-only. A permission can be removed later, never added: pair again.
-- **Tool detail:** the chat view shows the tool calls an agent made. Their redacted arguments
-  (commands, paths, queries) go to the machine itself, to the master token, and to a paired device
-  granted **Detalle de herramientas** (`detail`) when it was paired. The permission unlocks no route
-  and cannot be added to a device later: pair it again. Other network clients see tool names only.
 - **Scope:** a paired device acts on that host only; none of its requests are forwarded to
   federated hosts.
-- **Chat tool details:** redacted details are owner-only. Without a master token, only loopback
-  requests count as owner. A phone on the LAN sees tool names and counts.
+- **Chat tool details:** the redacted arguments of tool calls (commands, paths, queries) go to the
+  owner and to a paired device granted `detail` (**Detalle de herramientas**). The permission
+  unlocks no route by itself, so pair it together with `read`. Without a master token, only
+  loopback requests count as owner: an unpaired phone on the LAN sees tool names and counts.
 - **Codes:** 10 characters, single use, 10 minutes, 5 wrong tries per minute per address.
 - **Storage:** `data/devices.json` (mode 0600) keeps SHA-256 hashes only. The device token is never
   put in a URL: live streams use a 30-second, single-use ticket.
