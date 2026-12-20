@@ -175,6 +175,7 @@
 /* Usage of the agent's account: one slim line that never wraps. */
 .chat-usage { display: flex; flex: none; flex-wrap: nowrap; justify-content: flex-end; gap: 12px; overflow: hidden; padding: 4px 12px 0; color: var(--muted); font-family: ui-monospace, monospace; font-size: 11px; line-height: 16px; }
 .chat-usage-meter { display: inline-flex; flex: none; align-items: center; gap: 5px; }
+.chat-usage-reset { flex: none; }
 .chat-usage-bar { width: 32px; height: 4px; border-radius: 2px; background: var(--ink-700); overflow: hidden; }
 .chat-usage-bar > span { display: block; height: 100%; }
 @media (max-width: 479px) { .chat-usage-name { max-width: 9ch; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; } }

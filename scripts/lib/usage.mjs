@@ -34,7 +34,10 @@ function isoOrNull(v) {
 
 function normalizeWindow(w) {
   if (!w || typeof w !== "object") return null;
-  if (w.informational === true || w.applicable === false) return null;
+  // An informational row is not shown, except a model's own share of the weekly limit ("7 días Fable"):
+  // agent-usage marks it informational so the selector ignores it, and names the model in model_scope.
+  const modelShare = w.informational === true && typeof w.model_scope === "string" && w.model_scope.trim() !== "";
+  if ((w.informational === true && !modelShare) || w.applicable === false) return null;
   const pct = w.used_pct;
   if (typeof pct !== "number" || !Number.isFinite(pct)) return null;
   return {

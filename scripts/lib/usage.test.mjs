@@ -27,6 +27,16 @@ test("normalizeUsage keeps measured windows and maps accounts to panel agents", 
   assert.deepEqual(claude.windows[0], { bucket: "seven_day", window: "7 días", usedPct: 28, resetsAt: "2026-11-15T15:59:59.879Z", state: "available" });
 });
 
+test("normalizeUsage keeps a model's own weekly share although it is informational", () => {
+  const [account] = normalizeUsage({ claude: { windows: [
+    { bucket: "seven_day", window: "7 días", used_pct: 73, state: "available" },
+    { bucket: "seven_day_fable", window: "7 días Fable", used_pct: 80, state: "available", informational: true, model_scope: "Fable" },
+    { bucket: "extra_usage", window: "extra (informativo)", used_pct: 3, state: "unknown", informational: true },
+    { bucket: "seven_day_x", window: "7 días X", used_pct: 5, state: "available", informational: true, model_scope: "  " },
+  ] } });
+  assert.deepEqual(account.windows.map((w) => [w.window, w.usedPct]), [["7 días", 73], ["7 días Fable", 80]]);
+});
+
 test("normalizeUsage clamps percentages and rejects bad dates and states", () => {
   const codex = normalizeUsage(RAW).find((a) => a.id === "codex");
   assert.equal(codex.plan, "prolite");
