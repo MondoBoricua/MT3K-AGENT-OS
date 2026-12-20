@@ -132,7 +132,7 @@ export function touchPixelsToScrollLines(deltaPx: number, rowHeightPx: number): 
   return Math.round(raw);
 }
 
-const HC_LOCAL_ID_RE = /^hc:t[0-9]{1,6}[a-z]?$/;
+const HC_LOCAL_ID_RE = /^hc:t[0-9a-z]{1,8}$/;
 
 export function isLocalHcPaneId(paneId?: string | null, host?: string | null): boolean {
   return !host && typeof paneId === "string" && HC_LOCAL_ID_RE.test(paneId);

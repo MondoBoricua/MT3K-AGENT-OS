@@ -13,7 +13,7 @@ const APP_LS_TIMEOUT_MS = 4000;
 const APP_DO_TIMEOUT_MS = 8000;
 const APP_MAX_BUFFER = 512 * 1024;
 const NAME_ATTEMPTS = 2;
-const ADDRESS_RE = /^t[0-9]{1,6}[a-z]?$/;
+const ADDRESS_RE = /^t[0-9a-z]{1,8}$/;
 const AGENT_SLUG_MAX = 12;
 
 /** `env` de `exec` de un `execFile`-like: (file, args, opts, cb). Devuelve { ok, out, code }. */

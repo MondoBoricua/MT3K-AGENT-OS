@@ -20,8 +20,8 @@ const READ_LINES_MAX = 2000;
 const KEYS_MAX = 32;
 // sin "-" inicial: `hc keys t1 -h` lo toma como opción; además se pasa tras `--`
 const KEY_RE = /^[A-Za-z0-9+_][A-Za-z0-9+_-]{0,23}$/;
-const ADDRESS_RE = /^t[0-9]{1,6}[a-z]?$/;
-const HERDR_ID_RE = /^hc:t[0-9]{1,6}[a-z]?$/;
+const ADDRESS_RE = /^t[0-9a-z]{1,8}$/;
+const HERDR_ID_RE = /^hc:t[0-9a-z]{1,8}$/;
 const HC_RUN_TIMEOUT_MS = 8000;
 const RUN_MAX_BUFFER = 256 * 1024;
 const RUN_ARGV_MAX = 64;

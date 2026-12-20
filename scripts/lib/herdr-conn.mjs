@@ -3,7 +3,7 @@ import { locateHcCore } from './herdr.mjs';
 
 const MAX_BYTES = 2 * 1024 * 1024;
 const CONTROL_MAX = 64 * 1024;
-const ADDRESS = /^t[0-9]{1,6}[a-z]?$/;
+const ADDRESS = /^t[0-9a-z]{1,8}$/;
 const clamp = (v, lo, hi, fallback) => Number.isFinite(v) ? Math.max(lo, Math.min(hi, Math.trunc(v))) : fallback;
 
 /** @internal Single outbound encoder. No generic raw-write escape hatch. */

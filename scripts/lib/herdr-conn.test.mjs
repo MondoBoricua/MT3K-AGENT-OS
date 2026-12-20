@@ -98,7 +98,7 @@ test('byte-fragmented hello, frame headers and payloads', async t => {
 });
 test('validation never spawns, dimensions are clamped, history defaults to 1000', async t => {
   const { fake, conn } = setup(t);
-  for (const invalid of ['t', 't1234567', 't9AA', '../t9', 't9\n', null, 9]) assert.equal((await conn.snapshot(invalid)).ok, false);
+  for (const invalid of ['t', 't123456789', 't9AA', '../t9', 't9\n', null, 9]) assert.equal((await conn.snapshot(invalid)).ok, false);
   assert.equal(fake.children.length, 0);
   await conn.snapshot('t123456a', { cols: 2, rows: 999, history: 9999 });
   assert.deepEqual(fake.calls[1].params, { terminal: 't123456a', observe: true, resize_notifications: true, cols: 20, rows: 300, history: 2000 });
