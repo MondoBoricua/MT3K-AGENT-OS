@@ -51,6 +51,14 @@ test("Code Mode: the tools run inside a REPL call are listed, their synthetic ro
   assert.ok(!JSON.stringify(chat).includes("secret"));
 });
 
+test("slash commands run in the TUI are not shown as user messages", async t => {
+  const {file,read} = await fixture(t);
+  await writeFile(file,user("hi")+user("<command-name>/effort</command-name>\n  <command-message>effort</command-message>\n  <command-args></command-args>")+
+    user("<local-command-stdout>Set effort level to low</local-command-stdout>")+user("<local-command-caveat>The command below was run directly</local-command-caveat>")+
+    user("hablo de <command-name> en medio de una frase"));
+  assert.deepEqual((await read()).items.map(i=>i.text),["hi","hablo de <command-name> en medio de una frase"]);
+});
+
 test("no history, unrelated process and symlink escape fail closed",async t=>{
   const {home,file,read} = await fixture(t);
   assert.equal((await read()).available,false);

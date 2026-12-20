@@ -263,6 +263,7 @@ export function restrictPaneChat(result, owner) {
   return projected;
 }
 
+const LOCAL_COMMAND_RE = /^\s*<(?:command-name|command-message|command-args|local-command-stdout|local-command-stderr|local-command-caveat)>/;
 function parse(row, meta, add, includeDetails) {
   const p = row.type === "response_item" ? row.payload : null;
   if (row.type === "turn_context") {
@@ -286,6 +287,8 @@ function parse(row, meta, add, includeDetails) {
   const blocks = message ? (Array.isArray(content) ? content : [{type:"text",text:content}]) : [p];
   for (const b of blocks) {
     if (!b || (virtualCall && b.type !== "tool_use")) continue; // a virtual row contributes its tool call and nothing else
+    // Slash commands run in the TUI (/effort, /model, /exit) are stored as user rows; they are not something the user said.
+    if (role === "user" && typeof b.text === "string" && LOCAL_COMMAND_RE.test(b.text)) continue;
     if (message && ["text","input_text","output_text"].includes(b.type)) add(role,b.text);
     if (["tool_use","function_call","custom_tool_call"].includes(b.type)) {
       const name = safeToolName(b.name);
