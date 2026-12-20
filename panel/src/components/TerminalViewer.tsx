@@ -831,7 +831,7 @@ export default function TerminalViewer({ agent, activePane, herdrLive, canType, 
           {/* hidden file input behind 📎 — image/* opens galería/cámara on the phone; pdf/audio add Archivos */}
           <input ref={fileRef} type="file" accept="image/*,application/pdf,.pdf,audio/*,.mp3,.m4a,.wav" className="hidden"
             onChange={(e) => { const f = e.target.files?.[0]; if (f) void attachFile(f); e.target.value = ""; }} />
-          {chat.active ? <div className="pane-chat-composer">
+          {chat.active ? <div className="pane-chat-composer" data-pet={working ? "typing" : paneState === "blocked" ? "failed" : "idle"}>
             <div className="chat-segments">
               <span className="pane-chat-chip pane-chat-agent">{agent.name}</span>
               <PaneSettingChips key={modeTarget} paneId={paneToWatch} host={host}

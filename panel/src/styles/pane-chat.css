@@ -63,6 +63,17 @@
 .chat-dock button[aria-controls="terminal-sheet-composer"] { position: relative; top: 7px; z-index: 1; min-height: 14px; height: 14px; color: var(--muted); }
 .chat-controls { padding-inline: 0 !important; overflow-y: auto; max-height: 45dvh; }
 .pane-chat-composer { background: var(--ink-850); border: 1px solid var(--ink-line); border-radius: 4px; }
+/* The pet stands on the composer's top right corner: idle, typing while the agent works, upset when it waits on a dialog.
+   It hangs from the fold-handle row because the controls below scroll and would clip it. */
+.chat-dock:has(.pane-chat-composer) > div:first-child:has([aria-controls="terminal-sheet-composer"]) { position: relative; }
+.chat-dock:has(.pane-chat-composer) > div:first-child:has([aria-controls="terminal-sheet-composer"])::after { content: ""; position: absolute; right: 14px; bottom: 0; width: 58px; height: 74px; background: url(/sprites/pet-idle.webp) 0 0 / 348px 74px no-repeat; pointer-events: none; z-index: 2; }
+.chat-dock:has(.pane-chat-composer[data-pet=typing]) > div:first-child::after { background-image: url(/sprites/pet-typing.webp); }
+.chat-dock:has(.pane-chat-composer[data-pet=failed]) > div:first-child::after { background-image: url(/sprites/pet-failed.webp); }
+@media (prefers-reduced-motion: no-preference) {
+  .chat-dock:has(.pane-chat-composer) > div:first-child:has([aria-controls="terminal-sheet-composer"])::after { animation: chat-pet 1.8s steps(6) infinite; }
+  .chat-dock:has(.pane-chat-composer[data-pet=typing]) > div:first-child::after { animation-duration: 1.08s; }
+}
+@keyframes chat-pet { from { background-position-x: 0; } to { background-position-x: -348px; } }
 .chat-segments { --chip-h: 24px; display: flex; flex-wrap: wrap; align-items: center; padding: 12px 8px 4px; row-gap: 4px; min-width: 0; }
 .pane-chat-chip { max-width: 100%; min-width: 0; font-size: 11.5px; font-weight: 600; line-height: var(--chip-h); padding: 0 8px; border-radius: 0; border: none; color: var(--ink-900); background: var(--muted); }
 .chat-segment { min-width: 0; max-width: calc(100% - 16px); }
