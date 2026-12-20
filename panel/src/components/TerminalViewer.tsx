@@ -1,3 +1,4 @@
+import { ChatIcon } from "../lib/chat-icon";
 import { PaneSettingChips } from "./PaneSettingChips";
 import { CLAUDE_PANE_MODES, readClaudePaneMode, type ClaudePaneMode } from "../lib/claude-pane-mode";
 import { usePaneChat } from "./PaneChatView";
@@ -650,7 +651,7 @@ export default function TerminalViewer({ agent, activePane, herdrLive, canType, 
   const sheetAttachButton = (
     <button type="button" onClick={() => fileRef.current?.click()} disabled={uploading} title="adjuntar screenshot, PDF o audio"
       className="rounded-lg border border-ink-line px-2.5 py-1.5 font-mono text-sm text-white/70 transition hover:border-accent/50 hover:text-accent disabled:opacity-40">
-      {uploading ? "…" : "📎"}
+      {uploading ? "…" : chat.active ? <ChatIcon name="attach" /> : "📎"}
     </button>
   );
 
@@ -686,6 +687,7 @@ export default function TerminalViewer({ agent, activePane, herdrLive, canType, 
               className="glass-chip px-2 sm:hidden" onClick={() => setToolsOpen(open => !open)}>•••</button>
           </div>
           <div className={`sheet-actions shrink-0 items-center gap-1.5 ${toolsOpen ? "flex" : "hidden sm:flex"}`}>
+            {toolsOpen && chat.active && <p className="chat-menu-hint">El historial del chat puede tardar unos segundos en actualizarse.</p>}
             <button type="button" onClick={() => void sheet.onRename(activePane)} disabled={isHerdrPane(activePane)} title={isHerdrPane(activePane) ? HERDR_UNAVAILABLE_TITLE : "renombrar esta sesión"}
               className="rounded-lg border border-ink-line px-2 py-1 font-mono text-[11px] text-white/55 transition hover:border-accent/50 hover:text-accent disabled:cursor-not-allowed disabled:opacity-40 disabled:hover:border-ink-line disabled:hover:text-white/55">
               ✎
@@ -799,7 +801,7 @@ export default function TerminalViewer({ agent, activePane, herdrLive, canType, 
           <PathPreviewCard {...pathPreview} />
         </div>
 
-        <div className="shrink-0">
+        <div className={chat.active ? "chat-dock font-mono" : "shrink-0"}>
           {sheet && <div className={`flex justify-center ${composerHidden ? "glass-pop glass-solid rounded-xl" : ""}`}>
             <button type="button"
               className="grid min-h-[44px] min-w-16 place-items-center rounded-xl text-white/55 transition hover:text-white focus-visible:outline focus-visible:outline-accent"
@@ -811,7 +813,7 @@ export default function TerminalViewer({ agent, activePane, herdrLive, canType, 
             </button>
           </div>}
           <div ref={composerRef} id={sheet ? "terminal-sheet-composer" : undefined}
-            className="glass-pop glass-solid sheet-controls shrink-0 rounded-2xl p-2"
+            className={chat.active ? "chat-controls" : "glass-pop glass-solid sheet-controls shrink-0 rounded-2xl p-2"}
             style={{ display: composerHidden ? "none" : undefined, paddingLeft: "calc(0.75rem + env(safe-area-inset-left))", paddingRight: "calc(0.75rem + env(safe-area-inset-right))" }}>
           {(altPane || tuiWheel || scrolledUp || altTui) && (
             <div className="mb-1 flex items-center gap-2 text-[11px] text-white/75">
@@ -830,7 +832,7 @@ export default function TerminalViewer({ agent, activePane, herdrLive, canType, 
           <input ref={fileRef} type="file" accept="image/*,application/pdf,.pdf,audio/*,.mp3,.m4a,.wav" className="hidden"
             onChange={(e) => { const f = e.target.files?.[0]; if (f) void attachFile(f); e.target.value = ""; }} />
           {chat.active ? <div className="pane-chat-composer">
-            <div className="flex flex-wrap items-center gap-1 font-mono text-[11px]">
+            <div className="chat-segments">
               <span className="pane-chat-chip pane-chat-agent">{agent.name}</span>
               <PaneSettingChips key={modeTarget} paneId={paneToWatch} host={host}
                 model={chat.metadata?.model} effort={chat.metadata?.effort}
@@ -841,31 +843,32 @@ export default function TerminalViewer({ agent, activePane, herdrLive, canType, 
                   : paneState === "working" ? "La sesión está trabajando"
                   : paneState === "blocked" ? "Resuelve el diálogo en la terminal"
                   : paneState !== "idle" ? "La sesión debe estar inactiva" : undefined} />
-            </div>
-            <textarea value={text} onChange={e => setText(e.target.value)} onPaste={onComposePaste}
-              onKeyDown={onComposeKeyDown} rows={2}
-              aria-label={`Mensaje a ${agent.name} en ${host ?? "local"}`}
-              placeholder="Escribe un mensaje"
-              className="w-full resize-none bg-transparent px-2 py-2 text-base text-white placeholder:text-[var(--muted)] focus:outline-none sm:text-sm" />
-            <div className="flex flex-wrap items-center gap-2 border-t border-ink-line pt-2">
-              {sheetAttachButton}
               {paneMode && canSelectMode ? <select aria-label="Modo de permisos"
-                className="pane-chat-chip max-w-full" value={paneMode} disabled={modeChanging || settingBusy}
+                className="pane-chat-chip chat-permission bg-transparent max-w-full" value={paneMode} disabled={modeChanging || settingBusy}
                 onChange={e => void changeMode(e.target.value as ClaudePaneMode)}>
                 {paneMode === "bypass permissions on" && <option value={paneMode} disabled>Omitir permisos (actual)</option>}
                 {CLAUDE_PANE_MODES.map(([value, label]) => <option key={value} value={value}>{label}</option>)}
-              </select> : chat.metadata?.mode && <span className="pane-chat-chip" title={
+              </select> : chat.metadata?.mode && <span className="pane-chat-chip chat-permission" title={
                 working ? "La sesión está trabajando" : paneState === "blocked"
                   ? "Resuelve el diálogo en la terminal" : "El modo actual no se pudo verificar en la terminal"
               }>{chat.metadata.mode}</span>}
-              <button type="button" className="glass-chip px-2 py-1 text-xs" aria-expanded={sheetExtrasOpen}
-                aria-controls="chat-compose-extras" onClick={toggleSheetExtras}>extras</button>
+            </div>
+            <div className="chat-entry"><span aria-hidden>❯</span><textarea className="bg-transparent" value={text} onChange={e => setText(e.target.value)} onPaste={onComposePaste}
+              onKeyDown={onComposeKeyDown} rows={2}
+              aria-label={`Mensaje a ${agent.name} en ${host ?? "local"}`}
+              placeholder="Escribe un mensaje"
+              /></div>
+            <div className="chat-toolbar">
+              {sheetAttachButton}
+              <button type="button" className="chat-extra" title="Más controles" aria-label="Más controles" aria-expanded={sheetExtrasOpen}
+                aria-controls="chat-compose-extras" onClick={toggleSheetExtras}><ChatIcon name="options" /></button>
               <div className="ml-auto flex items-center gap-2">
                 {working && agent.id === "claude" && <button type="button" onClick={() => key("SendNow")}
-                  className="glass-chip px-2 py-1 text-xs" title="Enviar lo encolado ahora">⚡ ya</button>}
+                  title="Enviar lo encolado ahora">↳ Send now</button>}
+                {working && <button type="button" className="chat-stop" disabled={!canType || settingBusy} aria-label="Interrumpir (Escape)" title="Interrumpir (Escape)" onClick={() => key("Escape")}>■</button>}
                 <button type="button" onClick={() => void send()} disabled={!text.trim() || sending || uploading || settingBusy}
-                  className="agent-send px-3 py-1.5 text-sm disabled:opacity-40">
-                  {sending ? "enviando…" : uploading ? "subiendo…" : "enviar"}
+                  className="chat-send">
+                  {sending ? "enviando…" : uploading ? "subiendo…" : "[↑ Send]"}
                 </button>
               </div>
             </div>
