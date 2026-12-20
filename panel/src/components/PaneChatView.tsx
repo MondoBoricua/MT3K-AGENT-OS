@@ -13,6 +13,13 @@ function StatusDot({ failed, running }: { failed?: boolean; running?: boolean })
   </span>;
 }
 
+function resultSize(bytes: number) {
+  if (bytes >= 1024 ** 3) return `${Math.round(bytes / 1024 ** 3)} GB`;
+  if (bytes >= 1024 ** 2) return `${Math.round(bytes / 1024 ** 2)} MB`;
+  if (bytes >= 1024) return `${Math.round(bytes / 1024)} KB`;
+  return `${bytes} B`;
+}
+
 function ToolGroup({ item, running }: { item: Item; running: boolean }) {
   const { tools = [], calls, failed, resultBytes } = item;
   const count = tools.reduce((sum, [, n]) => sum + n, 0);
@@ -26,12 +33,12 @@ function ToolGroup({ item, running }: { item: Item; running: boolean }) {
           <ChatIcon name={call.command ? "shell" : "wrench"} /><strong>{call.name}</strong></>;
         return call.detail || call.description ? <details key={i} className="chat-call">
           <summary>{label}<code className={call.command ? "pane-chat-code" : ""}>{call.detail}</code><ChatIcon name="next" /></summary>
-          <div>{call.detail && <p>{call.detail}</p>}{call.description && <p>Descripción del agente: {call.description}</p>}</div>
+          <div>{call.detail && <p title={call.detail}>{call.detail}</p>}{call.description && <p title={call.description}>Descripción del agente: {call.description}</p>}</div>
         </details> : <div key={i} className="chat-call-label">{label}</div>;
       }) : tools.map(([name, n]) => <div key={name} className="chat-call-label"><ChatIcon name="wrench" /><strong>{name}</strong> ×{n}</div>)}
       {!calls && <p>argumentos ocultos</p>}
       {calls && count > calls.length && <p>{count - calls.length} llamadas más</p>}
-      {Boolean(resultBytes) && <p>{resultBytes} bytes de resultados</p>}
+      {!!resultBytes && <p>{resultSize(resultBytes)} de resultados</p>}
     </div>
   </details>;
 }

@@ -236,7 +236,7 @@ test("tool detail redacts credentials before truncation", () => {
 test("ordinary short flags remain readable outside credential-taking commands", () => {
   for (const command of [
     "ls -la /tmp", "mkdir -p demo", "git push -u origin branch", "grep -a needle sample",
-    "cp -a src dst", "tar -p -xf backup.tar", "ssh -p 22 example.org", "rsync -a src dst",
+    "cp -a src dst", "tar -p -xf backup.tar", "ssh -p 22 example.org", "scp -P 22 local example.org:remote", "rsync -a src dst",
     "docker run -p 80:80 example", "curl -XPUT https://example.org", "curl -zu https://example.org",
   ]) assert.equal(redactToolDetail(command), command);
 });
@@ -260,6 +260,10 @@ test("credential flags retain recognizable command prefixes", () => {
     ["mongosh -u fixture", "mongosh"],
     ["mongosh -p x", "mongosh"],
     ["smbclient -U user%pass", "smbclient"],
+    ["openssl enc -aes-256-cbc -k x", "openssl"],
+    ["unzip -P x archive.zip", "unzip"],
+    ["7z -pX x archive.7z", "7z"],
+    ["sqlcmd -P x -S localhost", "sqlcmd"],
     ["ftp -u fixture", "ftp"],
     ["lftp -u fixture", "lftp"],
     ["wget --password fixture", "wget"],

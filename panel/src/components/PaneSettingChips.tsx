@@ -6,6 +6,19 @@ const kinds = [
   ["effort", "Esfuerzo"],
 ] as const;
 
+const claudeModelLabels: Readonly<Record<string, string>> = {
+  "fable-5-2": "Fable 5.2",
+  "opus-5-5": "Opus 5.5",
+  "sonnet-5-5": "Sonnet 5.5",
+  "haiku-5-5": "Haiku 5.5",
+};
+
+function modelLabel(value: string) {
+  if (!value.startsWith("claude-")) return value;
+  const id = value.slice("claude-".length);
+  return claudeModelLabels[id.replace(/-\d{8}$/, "")] ?? id;
+}
+
 type Props = {
   paneId: string;
   host?: string;
@@ -57,14 +70,15 @@ export function PaneSettingChips({ paneId, host, model, effort, disabledReason, 
   return <>
     {kinds.map(([kind, label]) => {
       const value = confirmed[kind] ?? (kind === "model" ? model : effort);
+      const display = kind === "model" && value ? modelLabel(value) : value;
       const reason = disabledReason || (busy ? "Esperando confirmación de la terminal" : undefined);
       return <span key={kind} className={`chat-segment chat-${kind}`} title={reason || "El cambio se aplica solo a esta sesión"}>
         <button type="button" className="pane-chat-chip disabled:opacity-60"
-          disabled={Boolean(reason)} aria-label={`${label}${value ? `: ${value}` : ""}`}
+          disabled={Boolean(reason)} aria-label={`${label}${display ? `: ${display}` : ""}`}
           aria-expanded={menu?.kind === kind} onClick={() => {
             if (menu?.kind === kind) setMenu(undefined);
             else void request(kind, "?");
-          }}>{value || label}{!reason && <span aria-hidden> ▾</span>}</button>
+          }}>{display || label}{!reason && <span aria-hidden> ▾</span>}</button>
       </span>;
     })}
     {menu && !disabledReason && <div className="flex w-full flex-wrap items-center gap-1">

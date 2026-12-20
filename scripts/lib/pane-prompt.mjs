@@ -108,13 +108,13 @@ function styledContent(cells, agent, { decoratedHint = false, allowCursor = fals
     seenText = true;
     whitespace = 0;
   }
-  return !inverseCursor || ghostTail;
+  return seenText && (!inverseCursor || ghostTail);
 }
 
 export function readPanePrompt(screen, agent, {styled = /\x1b\[[\d;:]*m/.test(screen)} = {}) {
   if (typeof screen !== "string" || screen.length > MAX_SCREEN ||
       (agent !== "claude" && agent !== "codex")) return null;
-  const rows = renderedRows(screen.trimEnd());
+  const rows = renderedRows(screen.replace(/\r?\n+$/u, ""));
   const lines = rows.map(row => row.map(cell => cell.character).join(""));
   const prompt = agent === "claude" ? /^❯/u : /^›/u;
   let index = lines.findLastIndex(line => prompt.test(line));
@@ -126,8 +126,9 @@ export function readPanePrompt(screen, agent, {styled = /\x1b\[[\d;:]*m/.test(sc
     const upperBorder = lowerBorder > index ? lines.findLastIndex((line, offset) => offset < index && separator.test(line)) : -1;
     if (upperBorder >= 0) index = lines.findIndex((line, offset) => offset > upperBorder && prompt.test(line));
   }
-  const markEnd = lines[index].match(prompt)[0].length;
-  const text = lines[index].slice(markEnd).trim();
+  // The first space after the marker is the prompt widget’s separator.
+  const markEnd = /^[❯›][ \u00a0]?/u.exec(lines[index])[0].length;
+  const text = lines[index].slice(markEnd);
   const decoratedHint = agent === "codex" && codexHints.has(text.replace(/[\u2800-\u28ff]+/gu, "").trim());
   let empty = !text || (styled
     ? styledContent(rows[index].slice(markEnd), agent, {decoratedHint, allowCursor:true})
@@ -137,8 +138,8 @@ export function readPanePrompt(screen, agent, {styled = /\x1b\[[\d;:]*m/.test(sc
   for (let next = index + 1; empty && next < lines.length; next++) {
     const line = lines[next];
     if (agent === "claude" ? separator.test(line) || claudeFooter.test(line) : codexFooter.test(line)) break;
-    const particles = decoratedHint && rows[next].every(cell => /^\s$/u.test(cell.character) || brailleParticle(cell));
-    if (line.trim() && (!styled || !particles && !styledContent(rows[next], agent))) empty = false;
+    const particles = decoratedHint && rows[next].some(brailleParticle) && rows[next].every(cell => /^\s$/u.test(cell.character) || brailleParticle(cell));
+    if (line.length && (!styled || !particles && !styledContent(rows[next], agent))) empty = false;
   }
   return {lines, index, empty};
 }

@@ -483,9 +483,7 @@ async function readSettingScreen(id, deadline) {
   if (isHcId(id)) {
     if (herdrColor) {
       const view = await beforeSettingDeadline(() => hcPanes.view(id, { visibleOnly: true }), deadline);
-      // If the color transport temporarily falls back to plain text, do not
-      // infer that an otherwise editable line is a placeholder from its words.
-      return view.ok ? { text: view.text, styled: true } : null;
+      return view.ok ? { text: view.text, styled: view.colored === true } : null;
     }
     const hc = findHc();
     return hc ? { text: await settingCommand(hc, ["read", "--lines", "0", id.slice(3)], deadline), styled: false } : null;
