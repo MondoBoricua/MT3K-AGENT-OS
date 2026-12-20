@@ -82,6 +82,15 @@
   .mosaic-band button { padding: 0 8px; }
 }
 
+/* Fixed-cell TUI controls and spinner glyphs missing on some Android devices.
+   Keep the subset external so text-only views do not download it. */
+@font-face {
+  font-family: "Panel Terminal Symbols";
+  src: url("/fonts/PanelTerminalSymbols.woff2") format("woff2");
+  font-display: swap;
+  unicode-range: U+23BF, U+23CE, U+23ED-23EF, U+23F5-23FA, U+2722, U+2733-2734, U+2736, U+273B, U+273D;
+}
+
 /* Nerd Font icons only (Powerline separators, file/git/clock glyphs from statuslines and
    prompts). Listed LAST in the mono stack, so text keeps its font and only the private-use
    glyphs fall through to this. Symbols Nerd Font Mono v3.5.1, MIT — license beside the file.
