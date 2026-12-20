@@ -100,6 +100,7 @@ import { tmuxServerAbsent } from "./lib/tmux-absent.mjs";
 import { gitRefs } from "./lib/git-refs.mjs";
 import { createKillTombstones } from "./lib/kill-tombstones.mjs";
 import { createLedgerStore } from "./lib/ledger-store.mjs";
+import { foreground, paneChat } from "./lib/pane-chat.mjs";
 import { findHc, isHerdrId as isHcId } from "./lib/herdr.mjs";
 import { isHerdr9Id } from "./lib/herdr9.mjs";
 import { KITTY_FILTER_MODE } from "./lib/kitty-filter.mjs";
@@ -1743,6 +1744,30 @@ async function api(req, res, path) {
   }
 
   // live read of an agent's tmux pane — capture the rendered screen (with ANSI colors) for the terminal viewer
+  if (path === "/api/chat" && req.method === "GET") {
+    const q = new URL(req.url, "http://x").searchParams;
+    const id = q.get("id") || "";
+    if (denyUnlessCap(res, SHELL_DEF, "view")) return;
+    let proc;
+    if (isHcId(id) && await herdrPanes.has(id)) {
+      const hc = findHc();
+      if (hc) {
+        const result = await run(hc, ["get", id.slice(3)], ROOT, 3000);
+        try { proc = JSON.parse(result.out).foreground; } catch {}
+      }
+    } else if (!isHerdrId(id) && validatePaneId(id).ok) {
+      const panes = await run(TMUX_BIN, ["list-panes", "-a", "-F", PANE_KEY_FMT+"|#{pane_pid}|#{pane_current_path}"], ROOT, 5000);
+      const row = panes.out.split("\n").find(line => line.startsWith(id+"|"));
+      if (row) {
+        const [,pid,...cwd] = row.split("|");
+        proc = await foreground(pid).catch(() => null);
+        if (proc) proc.cwd = cwd.join("|");
+      }
+    }
+    res.setHeader("Cache-Control", "no-store");
+    return sendJSON(res, 200, await paneChat(proc, q.get("after")));
+  }
+
   if (path === "/api/pane") {
     const paneId = new URL(req.url, "http://x").searchParams.get("id") || "";
     if (denyAcpId(res, paneId, "sesión de chat ACP: usa /api/chat-events")) return;
