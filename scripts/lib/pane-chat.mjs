@@ -61,8 +61,8 @@ async function codex(root, cwd, start) {
   const guard = await checkedOpen(index);
   let rows;
   try {
-    // SQLite needs its pathname for sidecar discovery. Pin the original inode
-    // and reject the result if the pathname was replaced during the query.
+    // SQLite reopens the pathname for sidecar discovery. These checks detect
+    // persistent replacements, not a swap restored before the second check.
     rows = await threadRows(index.path,cwd,start);
     const check = await checkedOpen(index);
     await check.close();
@@ -122,12 +122,12 @@ function parse(row, meta, add) {
   }
 }
 
-async function history(session,after) {
+async function history(session,after,identity) {
   const {path,model,effort} = session;
   const file = await checkedOpen(session);
   try {
     const {size,ino} = await file.stat();
-    const key = createHash("sha256").update(path+":"+ino).digest("hex").slice(0,20);
+    const key = createHash("sha256").update(identity+":"+path+":"+ino).digest("hex").slice(0,20);
     const offset = Number(after?.split(":")[1]);
     let reset = !after?.startsWith(key+":") || !Number.isSafeInteger(offset) || offset < 0 || offset > size || size-offset > 2097152;
     // A caller cannot start parsing inside a JSON string or other partial record.
@@ -159,11 +159,14 @@ async function history(session,after) {
   } finally { await file.close(); }
 }
 
-async function resolveSession(proc, home) {
+async function processStart(proc) {
   if (!proc || !Number.isSafeInteger(proc.pid) || proc.pid <= 0) return;
-  const {pid,name,cwd} = proc;
-  const start = Date.parse((await command("ps",["-o","lstart=","-p",String(pid)])).trim());
+  return Date.parse((await command("ps",["-o","lstart=","-p",String(proc.pid)])).trim());
+}
+
+async function resolveSession(proc, home, start) {
   if (!Number.isFinite(start)) return;
+  const {pid,name,cwd} = proc;
   if (name === "claude") {
     const env = await processEnv(pid).catch(()=>({}));
     const root = await historyRoot(home,env.CLAUDE_CONFIG_DIR || join(home,".claude"));
@@ -175,28 +178,40 @@ async function resolveSession(proc, home) {
 const unavailable = {available:false,reason:"Chat no disponible para esta sesión"};
 export async function paneChat(proc,after,home=homedir()) {
   try {
-    const session = await resolveSession(proc, home);
-    if (session) return await history(session,after);
+    const start = await processStart(proc);
+    const session = await resolveSession(proc, home, start);
+    if (session) return await history(session,after,proc.pid+":"+start);
   } catch { /* Never expose filesystem or process details. */ }
   return unavailable;
 }
 
 // Share resolution and identical reads. Different cursors must never receive
 // another reader's delta, so serialize them and reuse the validated file identity.
-export function createPaneReader(lookup, home=homedir(), now=Date.now) {
+export function createPaneReader(lookup, home=homedir(), now=Date.now, startOf=processStart) {
   const cache = new Map();
   const running = new Map();
   async function read(id, after) {
     try {
+      // A live PID alone does not establish foreground ownership. Refresh the
+      // pane binding even within the TTL, including when a PID is recycled.
+      const proc = await lookup(id);
+      const start = proc && await startOf(proc);
+      if (!proc || !Number.isFinite(start)) {
+        cache.delete(id);
+        return unavailable;
+      }
+      const {pid,name,cwd} = proc;
       let entry = cache.get(id);
-      if (!entry || now() >= entry.expires) {
-        const proc = await lookup(id);
-        const session = await resolveSession(proc,home);
-        entry = {pid:proc?.pid, session, expires:now()+5000};
+      if (!entry || now() >= entry.expires || entry.pid !== pid || entry.start !== start ||
+          entry.name !== name || entry.cwd !== cwd) {
+        cache.delete(id);
+        const session = await resolveSession(proc,home,start);
+        if (!session) return unavailable;
+        entry = {pid,start,name,cwd,session,expires:now()+5000};
         if (cache.size >= 256) cache.delete(cache.keys().next().value);
         cache.set(id,entry);
       }
-      return entry.session ? await history(entry.session,after) : unavailable;
+      return await history(entry.session,after,pid+":"+start);
     } catch {
       cache.delete(id);
       return unavailable;

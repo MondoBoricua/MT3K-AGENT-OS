@@ -121,10 +121,10 @@ test("one flight per pane, independent cursors, expiry and replacement protectio
   const [full,delta] = await Promise.all([poll("x"),poll("x",a.cursor)]);
   assert.equal(full.items.length,2);
   assert.deepEqual(delta.items.map(i=>i.text),["two"]);
-  assert.equal(calls,1);
+  assert.equal(calls,3);
   clock = 5001;
   await poll("x");
-  assert.equal(calls,2);
+  assert.equal(calls,4);
   await rename(file,file+".saved");
   await writeFile(file,user("replaced"));
   assert.equal((await poll("x")).available,false);
@@ -132,4 +132,25 @@ test("one flight per pane, independent cursors, expiry and replacement protectio
   await rm(file);
   await symlink(file+".saved",file);
   assert.equal((await poll("x")).available,false);
+});
+
+test("a pane swap or PID reuse invalidates the binding before TTL expiry", async t => {
+  const {home,proc,file,pointer} = await fixture(t);
+  await writeFile(file,user("previous"));
+  let current = proc;
+  let start = 1000;
+  const poll = createPaneReader(async () => current,home,()=>0,async()=>start);
+  const first = await poll("pane");
+  assert.equal(first.items[0].text,"previous");
+  await writeFile(pointer,JSON.stringify({pid:proc.pid,sessionId:"new",cwd:proc.cwd}));
+  await writeFile(join(home,".claude/projects/-demo/new.jsonl"),user("replacement"));
+  assert.equal((await poll("pane")).items[0].text,"previous"); // same binding is cached
+  start++;
+  const reused = await poll("pane",first.cursor);
+  assert.equal(reused.reset,true);
+  assert.deepEqual(reused.items.map(i=>i.text),["replacement"]);
+  current = {...proc,pid:proc.pid+1};
+  assert.equal((await poll("pane")).available,false);
+  current = null;
+  assert.equal((await poll("pane")).available,false);
 });
