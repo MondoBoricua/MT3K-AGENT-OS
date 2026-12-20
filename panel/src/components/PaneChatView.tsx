@@ -1,6 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { getHistory } from "../lib/api";
-import { reconcile, type Item } from "../lib/chat-pending";
+import { parseHistory, pollDelay, reconcile, type Item } from "../lib/chat-pending";
 
 type Feed = { items: Item[]; model?: string; effort?: string; mode?: string };
 function ChatView({ feed, pending }: { feed: Feed; pending: string[] }) {
@@ -57,13 +57,15 @@ export function usePaneChat(id: string, host?: string) {
     const controller = new AbortController();
     let cursor = "";
     let timer: number;
+    let delay = 1500;
     const poll = async () => {
       if (!document.hidden && bar.current?.getClientRects().length) {
-        const data = await getHistory(id, host, cursor, controller.signal);
+        const data = parseHistory(await getHistory(id, host, cursor, controller.signal));
         if (controller.signal.aborted) return;
-        if (!data?.available) {
+        delay = pollDelay(delay, cursor, data?.cursor ?? "");
+        if (!data) {
           setFeed(undefined);
-          setStatus(data?.reason || "Chat no disponible");
+          setStatus("Chat no disponible");
           cursor = "";
         } else {
           setStatus("");
@@ -77,7 +79,7 @@ export function usePaneChat(id: string, host?: string) {
           }
         }
       }
-      timer = window.setTimeout(poll, cursor ? 1500 : 4500);
+      timer = window.setTimeout(poll, delay);
     };
     const sent = (e: Event) => {
       const d = (e as CustomEvent).detail;

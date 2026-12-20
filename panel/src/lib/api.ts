@@ -76,7 +76,7 @@ export const getLogs = (days?: number) => jget<{ logs: LogEntry[] }>(`/api/logs$
 export const getUsage = (fresh = false) => jget<UsageReport>(`/api/usage${fresh ? "?fresh=1" : ""}`);
 export const askQuery = (projectId: string, q: string) => jpost<{ ok: boolean; answer: string }>("/api/query", { projectId, q });
 export const getHistory = (id: string, host: string | undefined, after: string, signal: AbortSignal) =>
-  jget<{ available: boolean; reason?: string; items: import("./chat-pending").Item[]; reset: boolean; cursor: string }>(
+  jget<unknown>(
     `/api/chat?id=${encodeURIComponent(id)}${hostAmp(host)}&after=${encodeURIComponent(after)}`, signal);
 export const sendToPane = async (paneId: string, text: string, enter = true, host?: string) => {
   const result = await jpost<{ ok: boolean; paneId?: string; err?: string }>(`/api/send${hostQ(host)}`, { paneId, text, enter });
