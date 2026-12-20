@@ -1,3 +1,5 @@
+import { readPanePrompt } from "./pane-prompt.mjs";
+
 const OPEN = {
   effort: ["/", "e", "f", "f", "o", "r", "t"],
   model: ["/", "m", "o", "d", "e", "l"],
@@ -6,7 +8,8 @@ const TIME_LIMIT_MS = 15000;
 const MAX_KEYS = 28;
 const LIST_COOLDOWN_MS = 2000;
 
-const screenLines = (screen) => String(screen ?? "")
+const screenText = screen => typeof screen === "string" ? screen : screen?.text ?? "";
+const screenLines = (screen) => screenText(screen)
   .replace(/\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)/g, "")
   .replace(/\x1b\[[0-?]*[ -/]*[@-~]/g, "")
   .replace(/\r/g, "")
@@ -20,18 +23,15 @@ function codexFooter(lines) {
 }
 
 export function emptyPaneSettingPrompt(screen, name) {
-  const lines = screenLines(screen);
-  let index = lines.length - 1;
-  while (index >= 0 && !/^\s*[❯›]/.test(lines[index])) index--;
-  if (index < 0) return false;
+  const prompt = readPanePrompt(screenText(screen), name, { styled: screen?.styled });
+  if (!prompt?.empty) return false;
+  const { lines, index } = prompt;
   const footer = lines.slice(index + 1).filter(line => line.trim());
   if (footer.length > 5 || footer.some(line => /enter to (?:confirm|select)|esc (?:to cancel|back)|to queue message/i.test(line))) return false;
   if (name === "claude") {
-    return /^\s*❯\s*$/.test(lines[index]) && footer.some(line =>
-      /^\s*[⏵⏸]+\s+(?:manual mode on|accept edits on|plan mode on|auto mode on)\b/.test(line));
+    return footer.some(line => /^\s*[⏵⏸]+\s+(?:manual mode on|accept edits on|plan mode on|auto mode on)\b/.test(line));
   }
-  return /^\s*›\s+(?:Ask Codex to do anything|Find and fix a bug in @filename|Improve documentation in @filename|Explain this codebase|Summarize recent commits)\s*$/.test(lines[index]) &&
-    Boolean(codexFooter(lines)) && !lines.slice(Math.max(0, index - 7), index).some(line => /^\s*• Working\b/.test(line));
+  return Boolean(codexFooter(lines)) && !lines.slice(Math.max(0, index - 7), index).some(line => /^\s*• Working\b/.test(line));
 }
 
 function exactCommandDraft(screen, name, command) {
@@ -53,9 +53,15 @@ function slashSuggestion(screen, name, kind) {
       Boolean(codexFooter(lines));
   }
   const selected = lines.findLastIndex(line => /^\s{2,}❯\s+/.test(line));
+  const prompt = lines.findLastIndex(line => /^❯\s+\/\w+\s*$/.test(line));
   const description = kind === "effort" ? "Set the model's effort level" : "Switch model";
-  return selected > 1 && lines[selected].trim().startsWith(`❯ ${command} `) &&
-    lines[selected].includes(description) && lines[selected - 2].trim().replace(/\s+/g, " ") === `❯ ${command}`;
+  if (selected < 0 || prompt < 0 || lines[prompt].trim().replace(/\s+/g, " ") !== `❯ ${command}` ||
+      !lines[selected].trim().startsWith(`❯ ${command} `) || !lines[selected].includes(description)) return false;
+  if (selected === prompt + 2) return /^\s*─{3,}\s*$/.test(lines[prompt + 1]);
+  // Claude can render the filtered menu above its composer when it is pinned
+  // to the bottom. Require the separator and only neighboring slash entries.
+  return selected < prompt - 1 && /^\s*─{3,}\s*$/.test(lines[prompt - 1]) &&
+    lines.slice(selected + 1, prompt - 1).every(line => /^\s{2,}\/[\w-]+\s+/.test(line));
 }
 
 function parsePicker(screen, stage) {

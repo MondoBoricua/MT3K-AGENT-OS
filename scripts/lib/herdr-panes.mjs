@@ -313,7 +313,7 @@ export function createHerdrPanes({
     return d.cols && d.rows ? { cols: d.cols, rows: d.rows } : null;
   }
 
-  async function colored(h, id, address) {
+  async function colored(h, id, address, visibleOnly = false) {
     if (typeof h.coreAlive === "function" && !(await h.coreAlive())) { dropState(); return null; }
     const st = colorState.get(address) || { fails: 0, until: 0 };
     if (now() < st.until) return null;
@@ -349,7 +349,7 @@ export function createHerdrPanes({
       // attach (y con un `hc get` tras el primer snapshot) y, si cambió, se pausa la vista en color de ese
       // terminal 10 min. Peor caso aceptado: un resize por terminal sin visor cada 10 min; `MT3K_HERDR_COLOR=0`
       // lo evita por completo.
-      const snap = await conn.snapshot(address, { cols: size.cols, rows: size.rows, history: READ_HISTORY_LINES });
+      const snap = await conn.snapshot(address, { cols: size.cols, rows: size.rows, history: visibleOnly ? 0 : READ_HISTORY_LINES });
       if (snap.ok) {
         if (!headless && (snap.cols !== size.cols || snap.rows !== size.rows)) { resized = true; after = { cols: snap.cols, rows: snap.rows }; }
         if (!headless && !resized && !guard?.verified) {
@@ -359,7 +359,7 @@ export function createHerdrPanes({
         const t0 = perfNow();
         const p = paint(snap.bytes, { cols: snap.cols, rows: snap.rows });
         if (p.complete && p.lines.length > 0 && perfNow() - t0 <= PAINT_SLOW_MS) {
-          text = p.lines.join("\n");
+          text = (visibleOnly ? p.lines.slice(-snap.rows) : p.lines).join("\n");
           wheelState.set(address, { on: mouseReportingOf(snap.bytes), at: now() });
         }
       }
@@ -385,12 +385,12 @@ export function createHerdrPanes({
   }
 
   /** Vista del terminal para /api/pane y SSE: SGR vía snapshot; texto plano de `hc read` si falla o está apagado. */
-  async function view(id) {
+  async function view(id, { visibleOnly = false } = {}) {
     const h = client();
     if (!h) return { ok: false, err: "hc no disponible" };
     const address = addressOf(id);
     if (color && address) {
-      const text = await colored(h, id, address);
+      const text = await colored(h, id, address, visibleOnly);
       if (text !== null) return { ok: true, text, colored: true, tuiWheel: wheelState.get(address)?.on === true };
     }
     // texto plano: no hay modos que leer. Se conserva el último valor medido unos segundos; después la rueda
@@ -398,7 +398,7 @@ export function createHerdrPanes({
     const known = address ? wheelState.get(address) : null;
     const recent = !!known && now() - known.at <= WHEEL_STATE_TTL_MS;
     if (known && !recent) wheelState.delete(address);
-    const plain = await read(id);
+    const plain = await read(id, visibleOnly ? 0 : READ_HISTORY_LINES);
     return plain.ok && recent && known.on ? { ...plain, tuiWheel: true } : plain;
   }
 

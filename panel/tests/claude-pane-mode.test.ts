@@ -13,3 +13,9 @@ test("does not interpret an occupied prompt or modal as safe to cycle", () => {
   assert.equal(readClaudePaneMode("❯ \n───\n  ⏵⏵ auto mode on\nenter to confirm · esc to cancel"), undefined);
   assert.equal(readClaudePaneMode("❯ \n───\n  unknown footer"), undefined);
 });
+
+test("the mode selector accepts the painted hint and refuses the same editable text", () => {
+  const footer = "\n───\n  ⏵⏵ auto mode on (shift+tab to cycle)";
+  assert.equal(readClaudePaneMode('❯ \x1b[7mT\x1b[0m\x1b[2mry "how does this work?"\x1b[0m' + footer, true), "auto mode on");
+  assert.equal(readClaudePaneMode('❯ Try "how does this work?"' + footer, true), undefined);
+});
