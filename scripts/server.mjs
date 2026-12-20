@@ -502,13 +502,16 @@ function normalizePaneSettingId(id) {
     .replace(/(:)0+(?=\d+\.\d+$)|([.])0+(?=\d+$)/g, "$1$2");
 }
 
+// A finished turn that nobody has looked at yet reports "done": for the session selectors that is as idle as "idle"
+// (the prompt is back and the empty-prompt check on the screen still decides).
+const settingStatus = (status) => (status === "done" ? "idle" : status);
 const paneSetting = createPaneSetting({
   normalizePaneId: normalizePaneSettingId,
   async inspect(id, deadline) {
     const detail = isHcId(id) ? await getSettingHcDetail(id, deadline) : null;
     const proc = await lookupChatProcess(id, detail, deadline);
     if (!proc) return null;
-    const status = detail ? mapStatus(detail.status) : readPaneWaitStatus(id)?.status;
+    const status = settingStatus(detail ? mapStatus(detail.status) : readPaneWaitStatus(id)?.status);
     return { ...proc, status, screen: status === "idle" ? await readSettingScreen(id, deadline) : null };
   },
   read: readSettingScreen,
@@ -520,7 +523,7 @@ const paneSetting = createPaneSetting({
     const detail = isHcId(id) ? await getSettingHcDetail(id, deadline) : null;
     const proc = await lookupChatProcess(id, detail, deadline);
     if (!proc || proc.pid !== identity.pid || proc.name !== identity.name) return false;
-    if ((opening || keys[0] === "ctrl+u") && (detail ? mapStatus(detail.status) : readPaneWaitStatus(id)?.status) !== "idle") return false;
+    if ((opening || keys[0] === "ctrl+u") && settingStatus(detail ? mapStatus(detail.status) : readPaneWaitStatus(id)?.status) !== "idle") return false;
     if (expected && !expected(await readSettingScreen(id, deadline))) return false;
     if (Date.now() >= deadline) return false;
     if (isHcId(id)) {

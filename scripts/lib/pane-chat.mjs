@@ -272,8 +272,11 @@ function parse(row, meta, add, includeDetails) {
   }
   if (row.type === "permission-mode") meta.mode = row.permissionMode;
   if (row.type === "mode") meta.mode = row.mode;
-  if (row.message?.model === "<synthetic>" || row.isMeta || row.isSidechain) return;
-  if (row.type === "assistant") {
+  // Code Mode runs its tools inside one REPL call and records each of them as a virtual assistant row with a
+  // synthetic model: the calls are real (Bash, Read, Edit), so they are listed, but the row carries no model or text.
+  const virtualCall = row.isVirtual === true && row.type === "assistant" && row.message?.model === "<synthetic>";
+  if ((row.message?.model === "<synthetic>" && !virtualCall) || row.isMeta || row.isSidechain) return;
+  if (row.type === "assistant" && !virtualCall) {
     meta.model = row.message.model ?? meta.model;
     meta.effort = row.effort ?? meta.effort;
   }
@@ -282,7 +285,7 @@ function parse(row, meta, add, includeDetails) {
   const message = role === "assistant" || role === "user";
   const blocks = message ? (Array.isArray(content) ? content : [{type:"text",text:content}]) : [p];
   for (const b of blocks) {
-    if (!b) continue;
+    if (!b || (virtualCall && b.type !== "tool_use")) continue; // a virtual row contributes its tool call and nothing else
     if (message && ["text","input_text","output_text"].includes(b.type)) add(role,b.text);
     if (["tool_use","function_call","custom_tool_call"].includes(b.type)) {
       const name = safeToolName(b.name);

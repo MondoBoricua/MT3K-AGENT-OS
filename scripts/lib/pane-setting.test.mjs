@@ -86,7 +86,8 @@ test("option listing closes both Codex picker levels", async () => {
 });
 
 test("working / populated prompt / open dialog refuse without sending keys", async () => {
-  for (const opts of [{ status: "working" }, { start: claudeIdle.replace("❯ ", "❯ draft") }, { start: claudeIdle + "\nenter to confirm" }]) {
+  for (const opts of [{ status: "working" }, { start: claudeIdle.replace("❯ ", "❯ draft") }, { start: claudeIdle + "\nenter to confirm" },
+    { start: claudeIdle + " · esc to interrupt" }]) { // status still idle (a stale "done" sample) but the footer shows a running turn
     const { run, sent } = fixture("claude", "effort", opts);
     assert.equal((await run("medium")).ok, false);
     assert.deepEqual(sent, []);

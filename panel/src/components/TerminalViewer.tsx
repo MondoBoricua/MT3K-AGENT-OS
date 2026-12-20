@@ -220,7 +220,9 @@ export default function TerminalViewer({ agent, activePane, herdrLive, canType, 
   // "Steer" on a queued bubble is the same chord as "Send now": Claude Code delivers what is queued at once.
   const chat = usePaneChat(paneToWatch, host, working, agent.id === "claude" && canType ? () => key("SendNow") : undefined);
   const paneState = paneStatus(activePane);
-  const canSelectMode = chat.active && canType && agent.id === "claude" && paneState === "idle";
+  // "done" is a finished turn nobody has opened yet: the prompt is as free as when the status says "idle".
+  const paneSettled = paneState === "idle" || paneState === "done";
+  const canSelectMode = chat.active && canType && agent.id === "claude" && paneSettled && !working;
   const modeTarget = JSON.stringify([host, paneToWatch]);
   const [settingTargets, setSettingTargets] = useState<string[]>([]);
   const settingBusy = settingTargets.includes(modeTarget);
@@ -860,9 +862,9 @@ export default function TerminalViewer({ agent, activePane, herdrLive, canType, 
                 disabledReason={!["claude", "codex"].includes(agent.id) ? "Este agente no admite cambios de sesión"
                   : !canType ? "Este dispositivo no puede escribir en la sesión"
                   : modeChanging ? "Se está cambiando el modo de permisos"
-                  : paneState === "working" ? "La sesión está trabajando"
+                  : working || paneState === "working" ? "La sesión está trabajando"
                   : paneState === "blocked" ? "Resuelve el diálogo en la terminal"
-                  : paneState !== "idle" ? "La sesión debe estar inactiva" : undefined} />
+                  : !paneSettled ? "La sesión debe estar inactiva" : undefined} />
               {paneMode && canSelectMode ? <select aria-label="Modo de permisos"
                 className="pane-chat-chip chat-permission bg-transparent max-w-full" value={paneMode} disabled={modeChanging || settingBusy}
                 onChange={e => void changeMode(e.target.value as ClaudePaneMode)}>

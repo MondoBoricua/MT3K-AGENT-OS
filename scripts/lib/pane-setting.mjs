@@ -27,7 +27,8 @@ export function emptyPaneSettingPrompt(screen, name) {
   if (!prompt?.empty) return false;
   const { lines, index } = prompt;
   const footer = lines.slice(index + 1).filter(line => line.trim());
-  if (name === "claude") return Boolean(readClaudeFooterMode(footer));
+  // "esc to interrupt" in the footer means a turn is running, whatever the polled status still says.
+  if (name === "claude") return !footer.some(line => /esc to interrupt/i.test(line)) && Boolean(readClaudeFooterMode(footer));
   if (footer.length > 5 || footer.some(line => /enter to (?:confirm|select)|esc (?:to cancel|back)|to queue message/i.test(line))) return false;
   return Boolean(codexFooter(lines)) && !lines.slice(Math.max(0, index - 7), index).some(line => /^\s*• Working\b/.test(line));
 }

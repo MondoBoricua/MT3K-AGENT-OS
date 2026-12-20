@@ -38,6 +38,19 @@ test("Claude reports complete public blocks and resumes at the last newline",asy
   assert.deepEqual((await read(first.cursor)).items.map(i=>i.text),["new"]);
 });
 
+test("Code Mode: the tools run inside a REPL call are listed, their synthetic row adds no model or text", async t => {
+  const {file,read} = await fixture(t);
+  await writeFile(file,user("hi")+line({type:"assistant",message:{model:"m",content:[{type:"tool_use",name:"REPL",input:{code:"x"}}]}})+
+    line({type:"assistant",isVirtual:true,message:{model:"<synthetic>",content:[{type:"text",text:"secret"},{type:"tool_use",name:"Bash",input:{command:"ls"}},
+      {type:"function_call",name:"Bash",arguments:"{}"},{type:"custom_tool_call",name:"Bash",input:"x"},{type:"tool_result",content:"secret"}]}})+
+    line({type:"user",isVirtual:true,message:{content:[{type:"tool_result",content:"out"}]}})+
+    line({type:"assistant",message:{model:"<synthetic>",content:[{type:"tool_use",name:"Edit",input:{}}]}}));
+  const chat = await read();
+  assert.deepEqual(chat.items.at(-1).tools,[["REPL",1],["Bash",1]]);
+  assert.equal(chat.model,"m");
+  assert.ok(!JSON.stringify(chat).includes("secret"));
+});
+
 test("no history, unrelated process and symlink escape fail closed",async t=>{
   const {home,file,read} = await fixture(t);
   assert.equal((await read()).available,false);
