@@ -209,10 +209,10 @@ html, body, #root { height: 100%; }
 body {
   margin: 0;
   background:
-    radial-gradient(1000px 620px at 92% -8%, oklch(55% 0.2 25 / 0.11), transparent 55%),
+    radial-gradient(1000px 620px at 92% -8%, var(--body-glow), transparent 55%),
     radial-gradient(820px 600px at 4% 108%, oklch(45% 0.13 270 / 0.14), transparent 60%),
-    oklch(13% 0.012 270);
-  color: oklch(95% 0.01 260);
+    var(--ink-900);
+  color: var(--text);
   font-family: -apple-system, "Inter", system-ui, sans-serif;
   -webkit-font-smoothing: antialiased;
 }

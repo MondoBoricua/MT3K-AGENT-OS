@@ -1,3 +1,4 @@
+import { ThemeSelector } from "../components/ThemeSelector";
 import { useEffect, useState } from "react";
 import type { Manifest } from "../types";
 import { herdrChoice } from "../lib/herdr-pane";
@@ -190,6 +191,8 @@ export default function Settings({ manifest, onChanged }: { manifest: Manifest |
         <h1 className="text-xl font-semibold">Settings</h1>
         <p className="font-mono text-xs text-white/45">configuración del OS · todo file-based</p>
       </div>
+
+      <div className="mb-5"><ThemeSelector /></div>
 
       {/* appearance: device-local, changes nothing on the server */}
       <div className="surface mb-5 p-5">
