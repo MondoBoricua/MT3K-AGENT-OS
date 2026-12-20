@@ -1,7 +1,8 @@
 import "../styles/pane-chat.css";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { paneMarkdown, unwrapPaneMessage } from "../lib/pane-markdown";
-import { getHistory } from "../lib/api";
+import { getHistory, getPane } from "../lib/api";
+import { progressLabel, readPaneProgress, type PaneProgress } from "../lib/pane-progress";
 import { mergeHistory, userBubble, parseHistory, pollDelay, reconcile, type Item } from "../lib/chat-pending";
 
 import { ChatIcon } from "../lib/chat-icon";
@@ -50,7 +51,26 @@ function usageLine(usage: Item["usage"]) {
 }
 
 type Feed = { items: Item[]; model?: string; effort?: string; mode?: string };
-function ChatView({ feed, pending, working }: { feed: Feed; pending: string[]; working: boolean }) {
+const PROGRESS_POLL_MS = 3000;
+
+/** While the agent works, reads its status line off the screen every few seconds. */
+function usePaneProgress(id: string, host: string | undefined, enabled: boolean) {
+  const [progress, setProgress] = useState<PaneProgress>();
+  useEffect(() => {
+    setProgress(undefined);
+    if (!enabled) return;
+    let cancelled = false;
+    const read = () => void getPane(id, host, true).then(result => {
+      if (!cancelled && result?.ok) setProgress(readPaneProgress(result.content));
+    }).catch(() => { /* the pill falls back to its plain label */ });
+    read();
+    const timer = setInterval(read, PROGRESS_POLL_MS);
+    return () => { cancelled = true; clearInterval(timer); };
+  }, [id, host, enabled]);
+  return progress;
+}
+
+function ChatView({ feed, pending, working, progress }: { feed: Feed; pending: string[]; working: boolean; progress?: PaneProgress }) {
   const box = useRef<HTMLDivElement>(null);
   const [scrolledUp, setScrolledUp] = useState(false);
   const [feedback, setFeedback] = useState("");
@@ -104,7 +124,7 @@ function ChatView({ feed, pending, working }: { feed: Feed; pending: string[]; w
       </div>)}
       </div>
     </div>
-    {working && <p className="chat-working" role="status"><StatusDot running />Trabajando…</p>}
+    {working && <p className="chat-working" role="status"><StatusDot running />{progressLabel(progress)}</p>}
     {scrolledUp && <button type="button" onClick={jump} className="chat-jump" aria-label="Ir al último mensaje"><ChatIcon name="down" /></button>}
   </section>;
 }
@@ -180,6 +200,7 @@ export function usePaneChat(id: string, host?: string, working = false) {
   // until a validated response for this exact pane can replace it.
   const readyFeed = wanted && feed?.key === key ? feed : undefined;
   const active = !!readyFeed;
+  const progress = usePaneProgress(id, host, active && working);
   const label = wanted ? "Cambiar a Terminal" : "Cambiar a Chat";
   const toggle = <>
     <button ref={toggleRef} type="button" aria-label={label} aria-pressed={wanted}
@@ -195,13 +216,13 @@ export function usePaneChat(id: string, host?: string, working = false) {
         }
       }}>
       {wanted ? <svg aria-hidden viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="1.75" strokeLinecap="round" strokeLinejoin="round">
-        <rect x="3" y="5" width="18" height="14" rx="2" /><path d="m7 9 3 3-3 3m6 0h4" />
+        <rect x="3" y="5" width="18" height="14" rx="2" /><path d="m7 9 3 3-3 3" /><path className="chat-cursor-blink" d="M13 15h4" />
       </svg> : <svg aria-hidden viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="1.75" strokeLinecap="round" strokeLinejoin="round">
         <path d="M5 5h14a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H9l-4 3v-3a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2Z" /><path d="M8 10h8m-8 3h5" />
       </svg>}
     </button>
     {wanted && !active && <span className="sr-only" role="status">{status || "Cargando chat…"}</span>}
   </>;
-  const view = readyFeed && <ChatView feed={readyFeed} pending={pending} working={working} />;
+  const view = readyFeed && <ChatView feed={readyFeed} pending={pending} working={working} progress={progress} />;
   return { active, toggle, view, metadata: readyFeed };
 }
