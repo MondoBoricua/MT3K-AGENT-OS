@@ -138,3 +138,25 @@
 @media (max-width: 639px) {
   .sheet-controls:has(.term-composer) { padding: 0 8px 8px !important; border: 0; border-radius: 0; background: transparent; box-shadow: none; backdrop-filter: none; }
 }
+/* Composer polish: roomier frame, softer labels with the mode on the right, and toolbar buttons with their own surface. */
+.pane-chat-composer .chat-segments { padding: 12px 14px 4px; }
+.pane-chat-composer .pane-chat-chip { font-size: 12.5px; padding: 0 10px; }
+.pane-chat-composer .pane-chat-agent { background: color-mix(in srgb, var(--accent-bright) 72%, var(--text)); }
+.pane-chat-composer .chat-model > button { background: color-mix(in srgb, var(--info) 62%, var(--text)); }
+.pane-chat-composer .chat-effort > button { background: color-mix(in srgb, var(--info) 42%, var(--muted)); }
+.pane-chat-composer .chat-segments .chat-permission { margin-left: auto; background: color-mix(in srgb, #b98cff 62%, var(--text)); }
+.pane-chat-composer .chat-entry { gap: 10px; padding: 10px 14px 12px; }
+.pane-chat-composer .chat-entry > span { font-size: 17px; font-weight: 700; color: color-mix(in srgb, var(--accent-bright) 72%, var(--text)); }
+.pane-chat-composer .chat-entry textarea { font-size: 16px; line-height: 1.5; }
+.pane-chat-composer .chat-toolbar { gap: 8px; padding: 8px 12px; }
+.pane-chat-composer .chat-toolbar button { min-height: 36px; font-size: 14px; border-radius: 3px; }
+.pane-chat-composer .chat-toolbar > button:first-child { width: 36px; color: var(--text); }
+.pane-chat-composer .chat-toolbar svg { width: 18px; height: 18px; }
+.pane-chat-composer .chat-toolbar .chat-sendnow { padding: 4px 12px; background: var(--ink-700); }
+.pane-chat-composer .chat-toolbar .chat-stop { width: 36px; min-width: 36px; padding: 0; border-radius: 50%; background: color-mix(in srgb, var(--error) 22%, transparent); font-size: 15px; }
+.pane-chat-composer .chat-toolbar .chat-send { font-size: 15.5px; letter-spacing: .02em; }
+/* The header already names the agent, so the row starts at the model. */
+.pane-chat-composer .pane-chat-agent { display: none; }
+.pane-chat-composer .chat-segment.chat-model { margin-left: 0; }
+.pane-chat-composer .chat-model > button { padding-left: 10px; clip-path: polygon(0 0,calc(100% - 7px) 0,100% 50%,calc(100% - 7px) 100%,0 100%); background: color-mix(in srgb, var(--accent-bright) 72%, var(--text)); }
+.pane-chat-composer .chat-effort > button { background: color-mix(in srgb, var(--info) 62%, var(--text)); }

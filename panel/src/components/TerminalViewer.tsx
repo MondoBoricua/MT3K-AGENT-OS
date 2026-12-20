@@ -846,7 +846,7 @@ export default function TerminalViewer({ agent, activePane, herdrLive, canType, 
               {paneMode && canSelectMode ? <select aria-label="Modo de permisos"
                 className="pane-chat-chip chat-permission bg-transparent max-w-full" value={paneMode} disabled={modeChanging || settingBusy}
                 onChange={e => void changeMode(e.target.value as ClaudePaneMode)}>
-                {paneMode === "bypass permissions on" && <option value={paneMode} disabled>Omitir permisos (actual)</option>}
+                {paneMode === "bypass permissions on" && <option value={paneMode} disabled>Omitir permisos</option>}
                 {CLAUDE_PANE_MODES.map(([value, label]) => <option key={value} value={value}>{label}</option>)}
               </select> : chat.metadata?.mode && <span className="pane-chat-chip chat-permission" title={
                 working ? "La sesión está trabajando" : paneState === "blocked"
@@ -863,7 +863,7 @@ export default function TerminalViewer({ agent, activePane, herdrLive, canType, 
               <button type="button" className="chat-extra" title="Más controles" aria-label="Más controles" aria-expanded={sheetExtrasOpen}
                 aria-controls="chat-compose-extras" onClick={toggleSheetExtras}><ChatIcon name="options" /></button>
               <div className="ml-auto flex items-center gap-2">
-                {working && agent.id === "claude" && <button type="button" onClick={() => key("SendNow")}
+                {working && agent.id === "claude" && <button type="button" className="chat-sendnow" onClick={() => key("SendNow")}
                   title="Enviar lo encolado ahora">↳ Send now</button>}
                 {working && <button type="button" className="chat-stop" disabled={!canType || settingBusy} aria-label="Interrumpir (Escape)" title="Interrumpir (Escape)" onClick={() => key("Escape")}>■</button>}
                 <button type="button" onClick={() => void send()} disabled={!text.trim() || sending || uploading || settingBusy}
