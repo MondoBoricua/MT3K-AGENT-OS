@@ -1,3 +1,5 @@
+import EmbeddedPane from "./components/EmbeddedPane";
+import { parseEmbedQuery } from "./lib/embed-query";
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { Manifest, ProjectData } from "./types";
 import { refreshProject, getStatus, getToken, setToken, agentKey, redeemPairing, authHeaders, isDeviceToken, whoAmI, type AgentRow, type PaneRef, type SearchHit, type FocusProject } from "./lib/api";
@@ -60,6 +62,7 @@ const SOCIALS = [
 ];
 
 export default function App() {
+  const [embed] = useState(() => parseEmbedQuery(window.location.search));
   const [page, setPage] = useState<Page>("Agents View"); // the room is the home screen (Mondo, 2026-11-07)
   const [manifest, setManifest] = useState<Manifest | null>(null);
   const [selected, setSelected] = useState("");
@@ -207,6 +210,7 @@ export default function App() {
 
   // daemon: poll system status on an interval (configurable in Settings) → live agent status
   useEffect(() => {
+    if (embed) return;
     let timer: ReturnType<typeof setInterval> | undefined;
     let cancelled = false; // el cleanup del efecto (incl. StrictMode) descarta respuestas en vuelo
     let issued = 0; // número de cada request
@@ -243,10 +247,11 @@ export default function App() {
     start();
     window.addEventListener("mt3k:refresh-change", start);
     return () => { cancelled = true; clearInterval(timer); window.removeEventListener("mt3k:refresh-change", start); };
-  }, []);
+  }, [embed]);
 
   // keyboard shortcuts: Cmd/Ctrl+K or "/" → search · 1-9 → switch project
   useEffect(() => {
+    if (embed) return;
     const onKey = (e: KeyboardEvent) => {
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k") { e.preventDefault(); setPaletteOpen(true); return; }
       const tag = (e.target as HTMLElement)?.tagName;
@@ -259,7 +264,7 @@ export default function App() {
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [manifest]);
+  }, [embed, manifest]);
 
   const loadManifest = useCallback((bust = "") => {
     fetch(`${BASE}data/manifest.json${bust}`, { headers: authHeaders() }).then((r) => {
@@ -272,7 +277,7 @@ export default function App() {
     }).catch(() => setManifest({ projects: [], builtAt: null }));
   }, []);
 
-  useEffect(() => { loadManifest(); }, [loadManifest]);
+  useEffect(() => { if (!embed) loadManifest(); }, [embed, loadManifest]);
 
   // on first manifest load, a device with focus lands on ITS project (manual browsing after that wins)
   const didInitSelect = useRef(false);
@@ -346,6 +351,9 @@ export default function App() {
 
   return (
     <div className="app-root relative flex h-screen supports-[height:100dvh]:h-dvh overflow-hidden text-white">
+      {embed ? (
+        !authNeeded && !pairCode && <EmbeddedPane query={embed} canType={canType} onToast={pushToast} />
+      ) : <>
       <div className="ambient" aria-hidden><i className="orb-a" /><i className="orb-b" /><i className="orb-c" /><i className="grain" /></div>
       {/* mobile backdrop */}
       {navOpen && <div className="backdrop-enter fixed inset-0 z-30 bg-black/55 lg:hidden" onClick={() => setNavOpen(false)} />}
@@ -571,6 +579,8 @@ export default function App() {
           </div>
         </>
       )}
+
+      </>}
 
       {/* token gate — shows when the server requires MT3K_TOKEN and ours is missing/wrong */}
       {pairCode && (
