@@ -187,7 +187,8 @@ export default function TerminalViewer({ agent, activePane, herdrLive, canType, 
       return 13;
     }
   });
-  const chat = usePaneChat(paneToWatch, host);
+  const working = paneStatus(activePane) === "working";
+  const chat = usePaneChat(paneToWatch, host, working);
   const liveEligible = !chat.active && !!(
     paneToWatch &&
     shouldUseHerdrLive({
@@ -743,6 +744,8 @@ export default function TerminalViewer({ agent, activePane, herdrLive, canType, 
                 {sheetAttachButton}
                 {sheetEnterChecks}
               </div>
+              {chat.active && working && agent.id === "claude" && <button type="button" onClick={() => key("SendNow")}
+                className="glass-chip shrink-0 px-3 py-2 text-xs" title="Enviar lo encolado ahora">⚡ ya</button>}
               <button type="button" onClick={() => void send()} disabled={!text.trim() || sending || uploading}
                 className="agent-send px-4 py-2 text-sm font-medium transition hover:bg-accent/30 disabled:opacity-40">
                 {sending ? "enviando…" : uploading ? "subiendo…" : "enviar"}
@@ -782,6 +785,8 @@ export default function TerminalViewer({ agent, activePane, herdrLive, canType, 
                 placeholder={enterSends ? "Mensaje · Enter para enviar" : "Mensaje · ⌘/Ctrl+Enter para enviar"}
                 className="glass-field sheet-compose-field min-h-10 min-w-0 flex-1 resize-none px-3 py-2 text-base text-white placeholder:text-white/60 focus:border-accent/50 focus:outline-none" />
               {sheetAttachButton}
+              {chat.active && working && agent.id === "claude" && <button type="button" onClick={() => key("SendNow")}
+                className="glass-chip shrink-0 px-3 py-2 text-xs" title="Enviar lo encolado ahora">⚡ ya</button>}
               <button type="button" onClick={() => void send()} disabled={!text.trim() || sending || uploading}
                 className="agent-send shrink-0 px-4 py-2 text-sm font-medium transition hover:bg-accent/30 disabled:opacity-40">
                 {sending ? "…" : uploading ? "…" : "enviar"}

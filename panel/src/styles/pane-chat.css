@@ -1,0 +1,16 @@
+.pane-chat-user {
+  background: color-mix(in oklch, var(--accent) 15%, var(--ink-850));
+}
+.pane-chat-code {
+  border-radius: 4px;
+  padding: 0.08em 0.3em;
+  background: color-mix(in oklch, var(--warning) 12%, var(--ink-850));
+  color: var(--warning);
+}
+.pane-chat-block {
+  margin-block: 0.4rem;
+  border: 1px solid var(--ink-line);
+  border-radius: 8px;
+  padding: 0.35rem;
+  background: var(--ink-900);
+}

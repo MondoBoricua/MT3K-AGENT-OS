@@ -228,7 +228,7 @@ function TerminalPaneTile({ slotNumber, session, focused, tickMs, onFocus, onExp
     setTerm(next);
   };
 
-  const chat = usePaneChat(pane.paneId, host);
+  const chat = usePaneChat(pane.paneId, host, paneStatus(pane) === "working");
   const liveEligible = !chat.active && shouldUseHerdrLive({
     paneId: pane.paneId,
     host,
