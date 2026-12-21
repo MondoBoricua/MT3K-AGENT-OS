@@ -74,10 +74,10 @@
 .chat-dock button[aria-controls="terminal-sheet-composer"] { position: relative; top: 7px; z-index: 1; min-height: 14px; height: 14px; color: var(--muted); }
 .chat-controls { padding-inline: 0 !important; overflow-y: auto; max-height: 45dvh; }
 .pane-chat-composer { background: var(--ink-850); border: 1px solid var(--ink-line); border-radius: 4px; }
-/* The pet stands on the composer's top edge, left of the working pill: idle, typing while the agent works, upset when it waits on a dialog.
+/* The pet stands on the right end of the composer's top edge, under the working pill: idle, typing while the agent works, upset when it waits on a dialog.
    It hangs from the fold-handle row because the controls below scroll and would clip it. */
 .chat-dock:has(.pane-chat-composer) > div:first-child:has([aria-controls="terminal-sheet-composer"]) { position: relative; }
-.chat-dock:has(.pane-chat-composer) > div:first-child:has([aria-controls="terminal-sheet-composer"])::after { content: ""; position: absolute; right: 116px; bottom: 0; width: 58px; height: 74px; background: url(/sprites/pet-idle.webp) 0 0 / 348px 74px no-repeat; pointer-events: none; z-index: 2; }
+.chat-dock:has(.pane-chat-composer) > div:first-child:has([aria-controls="terminal-sheet-composer"])::after { content: ""; position: absolute; right: 16px; bottom: 0; width: 58px; height: 74px; background: url(/sprites/pet-idle.webp) 0 0 / 348px 74px no-repeat; pointer-events: none; z-index: 2; }
 .chat-dock:has(.pane-chat-composer[data-pet=typing]) > div:first-child::after { background-image: url(/sprites/pet-typing.webp); }
 .chat-dock:has(.pane-chat-composer[data-pet=failed]) > div:first-child::after { background-image: url(/sprites/pet-failed.webp); }
 @media (prefers-reduced-motion: no-preference) {
